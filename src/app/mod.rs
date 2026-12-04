@@ -1,12 +1,20 @@
-use xilem::view::canvas;
 use xilem::{AppState, WindowId, WindowView, window};
 
-pub use crate::engine::Canvas;
+pub use crate::canvas::Canvas;
+
+pub mod screens;
+pub mod widgets;
+
+use screens::{MainMenu, Screen, WorkArea};
 
 pub struct App {
     running: bool,
     main_window_id: WindowId,
-    canvas: Canvas,
+    current_screen: Screen,
+
+    // Screens
+    main_menu: MainMenu,
+    work_area: WorkArea,
 }
 
 impl AppState for App {
@@ -20,12 +28,11 @@ impl App {
         Self {
             running: true,
             main_window_id: WindowId::next(),
-            canvas: Canvas::default(),
-        }
-    }
+            current_screen: Screen::MainMenu,
 
-    pub fn get_canvas(&self) -> &Canvas {
-        &self.canvas
+            main_menu: MainMenu::new(),
+            work_area: WorkArea::new(),
+        }
     }
 
     pub fn run(state: &mut App) -> impl Iterator<Item = WindowView<App>> + use<> {
@@ -33,14 +40,18 @@ impl App {
             window(
                 state.main_window_id,
                 "Insomnia",
-                canvas(|state: &mut Self, _ctx, scene, size| {
-                    state.canvas.render(scene, size);
-                }),
+                state.current_screen.content(),
             )
             .with_options(|o| {
                 o.with_transparent(true)
                     .on_close(|state: &mut App| state.running = false)
             }),
         )
+    }
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
     }
 }
