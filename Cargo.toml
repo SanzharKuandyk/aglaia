@@ -5,4 +5,8 @@ edition = "2024"
 
 [dependencies]
 jiff = "1.0.1"
+uuid = { version = "1.29.3", features = ["v4"] }
 xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
+
+[lints.clippy]
+new_without_default = "allow"

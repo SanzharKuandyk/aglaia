@@ -8,6 +8,8 @@ pub mod canvas;
 pub mod config;
 pub mod document;
 pub mod render;
+pub mod session;
+pub mod workspace;
 
 use app::App;
 

@@ -11,9 +11,9 @@ use xilem::{Pod, ViewCtx};
 
 use crate::App;
 
-pub struct EditorArea;
+pub struct PointerArea;
 
-impl Widget for EditorArea {
+impl Widget for PointerArea {
     type Action = Point;
 
     fn on_pointer_event(
@@ -59,19 +59,22 @@ impl Widget for EditorArea {
     fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, _: &mut Node) {}
 }
 
-pub struct EditorAreaView<F>(pub F);
+pub struct PointerAreaView<F>(pub F);
 
-impl<F> ViewMarker for EditorAreaView<F> {}
+impl<F> ViewMarker for PointerAreaView<F> {}
 
-impl<F> View<App, (), ViewCtx> for EditorAreaView<F>
+impl<F> View<App, (), ViewCtx> for PointerAreaView<F>
 where
     F: Fn(&mut App, Point) + Send + Sync + 'static,
 {
-    type Element = Pod<EditorArea>;
+    type Element = Pod<PointerArea>;
     type ViewState = ();
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut App) -> (Self::Element, ()) {
-        (ctx.with_action_widget(|ctx| ctx.create_pod(EditorArea)), ())
+        (
+            ctx.with_action_widget(|ctx| ctx.create_pod(PointerArea)),
+            (),
+        )
     }
 
     fn rebuild(

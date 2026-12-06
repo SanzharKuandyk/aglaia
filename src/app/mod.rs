@@ -2,6 +2,7 @@ use xilem::{AppState, WindowId, WindowView, window};
 
 pub use crate::canvas::Canvas;
 
+pub mod components;
 pub mod screens;
 pub mod widgets;
 

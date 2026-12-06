@@ -6,11 +6,13 @@ use xilem::{Color, WidgetView};
 
 use crate::App;
 use crate::app::Canvas;
-use crate::app::widgets::editor_area::EditorAreaView;
+use crate::app::widgets::pointer_tracker::PointerAreaView;
+use crate::session::Session;
 
 pub struct WorkArea {
     canvas: Option<Canvas>,
     pointer_position: Option<Point>,
+    active_sessions: Vec<Session>,
 }
 
 impl WorkArea {
@@ -18,11 +20,14 @@ impl WorkArea {
         Self {
             canvas: None,
             pointer_position: None,
+            active_sessions: Vec::new(),
         }
     }
 
-    pub fn create_document(&mut self, width: u32, height: u32) {
+    pub fn create_session(&mut self, name: String, width: u32, height: u32) {
+        let session = Session::new(name, width, height);
         self.canvas = Some(Canvas::new(width, height));
+        self.active_sessions.push(session);
     }
 
     pub fn content() -> impl WidgetView<App> + use<> {
@@ -40,7 +45,7 @@ impl WorkArea {
                     );
                 }
             }),
-            EditorAreaView(|app: &mut App, point: Point| {
+            PointerAreaView(|app: &mut App, point: Point| {
                 app.work_area.pointer_position = Some(point);
             }),
         ))
