@@ -1,12 +1,10 @@
 use xilem::{AppState, WindowId, WindowView, window};
 
-pub use crate::canvas::Canvas;
-
 pub mod components;
 pub mod screens;
 pub mod widgets;
 
-use screens::{MainMenu, Screen, WorkArea};
+use screens::{EditorScreen, MainMenu, Screen};
 
 pub struct App {
     running: bool,
@@ -15,7 +13,7 @@ pub struct App {
 
     // Screens
     main_menu: MainMenu,
-    work_area: WorkArea,
+    editor_screen: EditorScreen,
 }
 
 impl AppState for App {
@@ -32,7 +30,7 @@ impl App {
             current_screen: Screen::MainMenu,
 
             main_menu: MainMenu::new(),
-            work_area: WorkArea::new(),
+            editor_screen: EditorScreen::new(),
         }
     }
 

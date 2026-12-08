@@ -1,1 +1,3 @@
-pub mod pointer_tracker;
+pub mod pointer_area;
+
+pub use pointer_area::*;

@@ -1418,6 +1418,7 @@ name = "insomnia"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "understory_view2d",
  "uuid",
  "xilem",
 ]
@@ -3511,6 +3512,15 @@ dependencies = [
  "ui-events",
  "web-time",
  "winit",
+]
+
+[[package]]
+name = "understory_view2d"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1963c2efba155369442ad0b5d76b0169de2566c0c8cda1dab72b3fb1720571c4"
+dependencies = [
+ "kurbo",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 jiff = "1.0.1"
+understory_view2d = "0.1.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
 

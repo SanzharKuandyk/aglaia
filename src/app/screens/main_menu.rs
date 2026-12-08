@@ -21,6 +21,11 @@ impl MainMenu {
     }
 
     pub fn content() -> impl WidgetView<App> + use<> {
+        // I always have to remind myself how the fuck this `lens` thing work; quite complicated
+        // adapter(+description example does not help at all), but in any way it reduces boilerplate
+        // of passing state down to child components and lets me make decision at higher level; lets
+        // just keep it at that; in this case I don't have to pass the `&app` down to NewDocumentForm, so
+        // fine enough I guess
         let form = lens(NewDocumentForm::content, |app: &mut App| {
             &mut app.main_menu.new_document_form
         });
@@ -34,9 +39,9 @@ impl MainMenu {
                 return;
             };
 
-            app.work_area
+            app.editor_screen
                 .create_session(draft.name.clone(), width.get(), height.get());
-            app.current_screen = Screen::Workarea;
+            app.current_screen = Screen::EditorScreen;
         });
 
         flex_col((form, draw))

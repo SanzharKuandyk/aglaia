@@ -2,8 +2,9 @@ use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::kurbo::{Axis, Point, Size};
 use xilem::masonry::accesskit::{Node, Role};
 use xilem::masonry::core::{
-    AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerEvent, PointerUpdate,
-    PropertiesMut, PropertiesRef, RegisterCtx, Widget,
+    AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerEvent,
+    PointerScrollEvent, PointerUpdate, PropertiesMut, PropertiesRef, RegisterCtx, ScrollDelta,
+    Widget,
 };
 use xilem::masonry::imaging::Painter;
 use xilem::masonry::layout::{LenReq, Length};
@@ -11,10 +12,20 @@ use xilem::{Pod, ViewCtx};
 
 use crate::App;
 
+const LOGICAL_PIXELS_PER_ZOOM_STEP: f64 = 40.0;
+const MAX_ZOOM_STEPS_PER_EVENT: f64 = 8.0;
+const ZOOM_FACTOR_PER_STEP: f64 = 1.1;
+
+#[derive(Debug, Clone, Copy)]
+pub enum PointerAreaAction {
+    Moved(Point),
+    Zoom { anchor: Point, factor: f64 },
+}
+
 pub struct PointerArea;
 
 impl Widget for PointerArea {
-    type Action = Point;
+    type Action = PointerAreaAction;
 
     fn on_pointer_event(
         &mut self,
@@ -22,9 +33,29 @@ impl Widget for PointerArea {
         _: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
-        if let PointerEvent::Move(PointerUpdate { current, .. }) = event {
-            let position = ctx.local_position(current.position);
-            ctx.submit_action::<Self::Action>(position);
+        match event {
+            PointerEvent::Move(PointerUpdate { current, .. }) => {
+                let point = ctx.local_position(current.position);
+                ctx.submit_action::<Self::Action>(PointerAreaAction::Moved(point));
+            }
+            PointerEvent::Scroll(PointerScrollEvent { state, delta, .. }) => {
+                let steps = match delta {
+                    ScrollDelta::LineDelta(_, y) => f64::from(*y),
+                    ScrollDelta::PixelDelta(pixels) => {
+                        pixels.y / (LOGICAL_PIXELS_PER_ZOOM_STEP * ctx.scale_factor())
+                    }
+                    ScrollDelta::PageDelta(..) => return,
+                };
+
+                if steps != 0.0 {
+                    let anchor = ctx.local_position(state.position);
+                    let factor = ZOOM_FACTOR_PER_STEP
+                        .powf(steps.clamp(-MAX_ZOOM_STEPS_PER_EVENT, MAX_ZOOM_STEPS_PER_EVENT));
+                    ctx.submit_action::<Self::Action>(PointerAreaAction::Zoom { anchor, factor });
+                    ctx.set_handled();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -44,7 +75,7 @@ impl Widget for PointerArea {
     ) -> Length {
         match len_req {
             LenReq::FitContent(available) => available,
-            _ => Length::px(300.0),
+            _ => Length::px(0.0),
         }
     }
 
@@ -65,7 +96,7 @@ impl<F> ViewMarker for PointerAreaView<F> {}
 
 impl<F> View<App, (), ViewCtx> for PointerAreaView<F>
 where
-    F: Fn(&mut App, Point) + Send + Sync + 'static,
+    F: Fn(&mut App, PointerAreaAction) + Send + Sync + 'static,
 {
     type Element = Pod<PointerArea>;
     type ViewState = ();
@@ -98,9 +129,9 @@ where
         _: Mut<'_, Self::Element>,
         app: &mut App,
     ) -> MessageResult<()> {
-        match message.take_message::<Point>() {
-            Some(position) => {
-                (self.0)(app, *position);
+        match message.take_message::<PointerAreaAction>() {
+            Some(action) => {
+                (self.0)(app, *action);
                 MessageResult::Action(())
             }
             None => MessageResult::Stale,
