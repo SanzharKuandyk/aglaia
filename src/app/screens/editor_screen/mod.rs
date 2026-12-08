@@ -1,8 +1,6 @@
 use xilem::WidgetView;
 use xilem::kurbo::Point;
-use xilem::masonry::layout::AsUnit;
-use xilem::style::Style;
-use xilem::view::{CrossAxisAlignment, flex_col};
+use xilem::view::zstack;
 
 use crate::App;
 use crate::session::Session;
@@ -34,9 +32,7 @@ impl EditorScreen {
     }
 
     pub fn content() -> impl WidgetView<App> + use<> {
-        // dims() is the way to provide size, but would require bounds Widget: Sized
-        flex_col(CanvasView::content().dims((600.px(), 350.px())))
-            .cross_axis_alignment(CrossAxisAlignment::Start)
+        zstack(CanvasView::content())
     }
 }
 

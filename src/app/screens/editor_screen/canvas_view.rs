@@ -30,6 +30,10 @@ impl CanvasView {
         // Strictly canvas area
         zstack((
             canvas(|app: &mut App, _ctx, scene: &mut Scene, size| {
+                // The canvas widget’s size after layout. In this editor I think it's better when
+                // canvas fills the window’s content area. (Should be carefull how parent sets up
+                // canvas). Right now it's just takes available space cause it's in topmost(for this
+                // editor screen) zstack.
                 if let Some(canvas_view) = app.editor_screen.canvas_view.as_mut() {
                     canvas_view.render(scene, size);
                 }
@@ -55,9 +59,11 @@ impl CanvasView {
     }
 
     pub fn render(&mut self, scene: &mut Scene, widget_size: Size) {
+        // Canvas View
         let view_rect = widget_size.to_rect();
         self.viewport.set_view_rect(view_rect);
 
+        // Actual canvas (white blank page)
         let page_in_view = self.viewport.world_to_view_rect(self.page);
 
         let mut painter = Painter::new(scene);
