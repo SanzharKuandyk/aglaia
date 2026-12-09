@@ -25,7 +25,10 @@ pub enum PointerAreaAction {
 pub struct PointerArea;
 
 impl Widget for PointerArea {
-    type Action = PointerAreaAction;
+    type Action
+        = PointerAreaAction
+    where
+        Self: Sized;
 
     fn on_pointer_event(
         &mut self,

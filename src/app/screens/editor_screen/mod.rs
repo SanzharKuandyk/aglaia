@@ -3,7 +3,7 @@ use xilem::kurbo::Point;
 use xilem::view::zstack;
 
 use crate::App;
-use crate::session::Session;
+use crate::editor::Session;
 
 mod canvas_view;
 

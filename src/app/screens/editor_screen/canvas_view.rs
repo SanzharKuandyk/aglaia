@@ -8,6 +8,9 @@ use xilem::{Color, WidgetView};
 use crate::App;
 use crate::app::widgets::{PointerAreaAction, PointerAreaView};
 
+const MIN_ZOOM: f64 = 0.5;
+const MAX_ZOOM: f64 = 1.5;
+
 // Covers drawable space = document(canvas) + space around it
 pub struct CanvasView {
     // document bounds
@@ -19,6 +22,7 @@ impl CanvasView {
     pub fn new(width: u32, height: u32) -> Self {
         let mut viewport = Viewport2D::new(Rect::ZERO);
         viewport.set_zoom(0.5);
+        viewport.set_zoom_limits(MIN_ZOOM, MAX_ZOOM);
 
         Self {
             page: Size::new(f64::from(width), f64::from(height)).to_rect(),
@@ -26,7 +30,7 @@ impl CanvasView {
         }
     }
 
-    pub fn content() -> impl WidgetView<App, Widget: Sized> + use<> {
+    pub fn content() -> impl WidgetView<App> + use<> {
         // Strictly canvas area
         zstack((
             canvas(|app: &mut App, _ctx, scene: &mut Scene, size| {

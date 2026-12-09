@@ -1,9 +1,12 @@
+use root::AppRootView;
 use xilem::{AppState, WindowId, WindowView, window};
 
 pub mod components;
+pub mod root;
 pub mod screens;
 pub mod widgets;
 
+pub use root::AppRoot;
 use screens::{EditorScreen, MainMenu, Screen};
 
 pub struct App {
@@ -39,7 +42,7 @@ impl App {
             window(
                 state.main_window_id,
                 "Insomnia",
-                state.current_screen.content(),
+                AppRootView(state.current_screen.content(), |app: &mut App, event| {}),
             )
             .with_options(|o| {
                 o.with_transparent(true)

@@ -6,8 +6,8 @@ pub mod app;
 pub mod brush;
 pub mod config;
 pub mod document;
+pub mod editor;
 pub mod render;
-pub mod session;
 pub mod workspace;
 
 use app::App;

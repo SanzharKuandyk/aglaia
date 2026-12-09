@@ -1,0 +1,195 @@
+// Main root widget for app
+// Made to be the main source of events app can handle
+// For example app-wide hotkeys handling
+
+use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewId, ViewMarker, ViewPathTracker};
+use xilem::kurbo::{Axis, Point, Size};
+use xilem::masonry::accesskit::{Node, Role};
+use xilem::masonry::core::{
+    AccessCtx, ChildrenIds, EventCtx, KeyboardEvent, LayoutCtx, MeasureCtx, NewWidget, PaintCtx,
+    PointerEvent, PointerUpdate, PropertiesMut, PropertiesRef, RegisterCtx, TextEvent, Widget,
+    WidgetMut, WidgetPod,
+};
+use xilem::masonry::imaging::Painter;
+use xilem::masonry::layout::{LenReq, Length};
+use xilem::{Pod, ViewCtx, WidgetView};
+
+use super::App;
+
+#[derive(Debug, Clone)]
+pub enum AppEvents {
+    PointerMoved(Point),
+    KeyboardEvent(KeyboardEvent),
+    FocusChanged(bool),
+}
+
+pub struct AppRoot {
+    child: WidgetPod<dyn Widget>,
+}
+
+impl AppRoot {
+    fn new(child: NewWidget<impl Widget + ?Sized>) -> Self {
+        Self {
+            child: child.erased().to_pod(),
+        }
+    }
+
+    fn child_mut<'a>(root: &'a mut WidgetMut<'_, Self>) -> WidgetMut<'a, dyn Widget> {
+        root.ctx.get_mut(&mut root.widget.child)
+    }
+}
+
+impl Widget for AppRoot {
+    type Action
+        = AppEvents
+    where
+        Self: Sized;
+
+    fn on_pointer_event(
+        &mut self,
+        ctx: &mut EventCtx<'_>,
+        _props: &mut PropertiesMut<'_>,
+        event: &PointerEvent,
+    ) {
+        if let PointerEvent::Move(PointerUpdate { current, .. }) = event {
+            let point = ctx.local_position(current.position);
+            ctx.submit_action::<Self::Action>(AppEvents::PointerMoved(point));
+        }
+    }
+
+    fn on_text_event(
+        &mut self,
+        ctx: &mut EventCtx<'_>,
+        _props: &mut PropertiesMut<'_>,
+        event: &TextEvent,
+    ) {
+        match event {
+            TextEvent::Keyboard(event) => {
+                ctx.submit_action::<Self::Action>(AppEvents::KeyboardEvent(event.clone()));
+            }
+            TextEvent::WindowFocusChange(changed) => {
+                ctx.submit_action::<Self::Action>(AppEvents::FocusChanged(*changed));
+            }
+            _ => {} // Think what todo with them next time
+        }
+    }
+
+    fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
+        ctx.register_child(&mut self.child);
+    }
+
+    fn children_ids(&self) -> ChildrenIds {
+        ChildrenIds::from_slice(&[self.child.id()])
+    }
+
+    fn measure(
+        &mut self,
+        _: &mut MeasureCtx<'_>,
+        _: &PropertiesRef<'_>,
+        _: Axis,
+        len_req: LenReq,
+        _: Option<Length>,
+    ) -> Length {
+        match len_req {
+            LenReq::FitContent(available) => available,
+            _ => Length::px(0.0),
+        }
+    }
+
+    fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _: &PropertiesRef<'_>, size: Size) {
+        ctx.run_layout(&mut self.child, size);
+        ctx.place_child(&mut self.child, Point::ORIGIN);
+    }
+
+    fn paint(&mut self, _: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, _: &mut Painter<'_>) {}
+
+    fn accessibility_role(&self) -> Role {
+        Role::Canvas
+    }
+
+    fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, _: &mut Node) {}
+}
+
+pub struct AppRootView<V, F>(pub V, pub F);
+
+// Took this piece from ResizeObserver
+// This is a randomly generated 32 bit number - 782812694 in decimal.
+const APP_ROOT_CONTENT_VIEW_ID: ViewId = ViewId::new(0x2EA8C616);
+
+impl<V, F> ViewMarker for AppRootView<V, F> {}
+
+impl<V, F> View<App, (), ViewCtx> for AppRootView<V, F>
+where
+    V: WidgetView<App>,
+    F: Fn(&mut App, AppEvents) + Send + Sync + 'static,
+{
+    type Element = Pod<AppRoot>;
+    type ViewState = V::ViewState;
+
+    fn build(&self, ctx: &mut ViewCtx, app: &mut App) -> (Self::Element, Self::ViewState) {
+        let (screen, screen_state) =
+            ctx.with_id(APP_ROOT_CONTENT_VIEW_ID, |ctx| self.0.build(ctx, app));
+
+        let root = ctx.with_action_widget(|ctx| ctx.create_pod(AppRoot::new(screen.new_widget)));
+
+        (root, screen_state)
+    }
+
+    fn rebuild(
+        &self,
+        prev: &Self,
+        view_state: &mut Self::ViewState,
+        ctx: &mut ViewCtx,
+        mut element: Mut<'_, Self::Element>,
+        app: &mut App,
+    ) {
+        ctx.with_id(APP_ROOT_CONTENT_VIEW_ID, |ctx| {
+            self.0.rebuild(
+                &prev.0,
+                view_state,
+                ctx,
+                AppRoot::child_mut(&mut element).downcast(),
+                app,
+            );
+        });
+    }
+
+    fn teardown(
+        &self,
+        view_state: &mut Self::ViewState,
+        ctx: &mut ViewCtx,
+        mut element: Mut<'_, Self::Element>,
+    ) {
+        ctx.with_id(APP_ROOT_CONTENT_VIEW_ID, |ctx| {
+            self.0
+                .teardown(view_state, ctx, AppRoot::child_mut(&mut element).downcast());
+        });
+
+        ctx.teardown_action_source(element);
+    }
+
+    fn message(
+        &self,
+        view_state: &mut Self::ViewState,
+        message: &mut MessageCtx,
+        mut element: Mut<'_, Self::Element>,
+        app: &mut App,
+    ) -> MessageResult<()> {
+        match message.take_first() {
+            Some(APP_ROOT_CONTENT_VIEW_ID) => self.0.message(
+                view_state,
+                message,
+                AppRoot::child_mut(&mut element).downcast(),
+                app,
+            ),
+            None => match message.take_message::<AppEvents>() {
+                Some(action) => {
+                    (self.1)(app, *action);
+                    MessageResult::Action(())
+                }
+                None => MessageResult::Stale,
+            },
+            Some(_) => MessageResult::Stale,
+        }
+    }
+}
