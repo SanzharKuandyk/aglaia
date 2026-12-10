@@ -34,6 +34,10 @@ impl EditorScreen {
     pub fn content() -> impl WidgetView<App> + use<> {
         zstack(CanvasView::content())
     }
+
+    pub fn get_active_sessions(&self) -> &Vec<Session> {
+        &self.active_sessions
+    }
 }
 
 impl Default for EditorScreen {

@@ -2,6 +2,7 @@ use root::AppRootView;
 use xilem::{AppState, WindowId, WindowView, window};
 
 pub mod components;
+pub mod layout;
 pub mod root;
 pub mod screens;
 pub mod widgets;
