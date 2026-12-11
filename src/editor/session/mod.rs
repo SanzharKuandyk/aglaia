@@ -7,6 +7,11 @@ pub use crate::document::Document;
 
 pub use super::{CanvasInteraction, Tool};
 
+pub mod edit;
+pub mod history;
+
+pub use edit::Edit;
+
 pub struct Session {
     pub id: Uuid,
     pub active_tool: Option<Tool>,
