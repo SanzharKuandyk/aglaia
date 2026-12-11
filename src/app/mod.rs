@@ -38,12 +38,12 @@ impl App {
         }
     }
 
-    pub fn run(state: &mut App) -> impl Iterator<Item = WindowView<App>> + use<> {
+    pub fn run(app: &mut App) -> impl Iterator<Item = WindowView<App>> + use<> {
         std::iter::once(
             window(
-                state.main_window_id,
+                app.main_window_id,
                 "Insomnia",
-                AppRootView(state.current_screen.content(), |app: &mut App, event| {}),
+                AppRootView(layout::content(app), |app: &mut App, event| {}),
             )
             .with_options(|o| {
                 o.with_transparent(true)

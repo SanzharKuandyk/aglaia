@@ -11,3 +11,4 @@ xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
 
 [lints.clippy]
 new_without_default = "allow"
+collapsible_if = "allow"

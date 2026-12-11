@@ -1,12 +1,14 @@
 use understory_view2d::Viewport2D;
+use xilem::kurbo::Affine;
 use xilem::kurbo::{Point, Rect, Size};
 use xilem::masonry::imaging::Painter;
 use xilem::masonry::imaging::record::Scene;
+use xilem::masonry::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 use xilem::view::{canvas, zstack};
 use xilem::{Color, WidgetView};
 
 use crate::App;
-use crate::app::widgets::{PointerAreaAction, PointerAreaView};
+use crate::app::widgets::PointerAreaView;
 
 const MIN_ZOOM: f64 = 0.5;
 const MAX_ZOOM: f64 = 1.5;
@@ -14,8 +16,8 @@ const MAX_ZOOM: f64 = 1.5;
 // Covers drawable space = document(canvas) + space around it
 pub struct CanvasView {
     // document bounds
-    page: Rect,
-    viewport: Viewport2D,
+    pub page: Rect,
+    pub viewport: Viewport2D,
 }
 
 impl CanvasView {
@@ -34,12 +36,25 @@ impl CanvasView {
         // Strictly canvas area
         zstack((
             canvas(|app: &mut App, _ctx, scene: &mut Scene, size| {
-                // The canvas widget’s size after layout. In this editor I think it's better when
-                // canvas fills the window’s content area. (Should be carefull how parent sets up
-                // canvas). Right now it's just takes available space cause it's in topmost(for this
-                // editor screen) zstack.
-                if let Some(canvas_view) = app.editor_screen.canvas_view.as_mut() {
-                    canvas_view.render(scene, size);
+                let editor = &mut app.editor_screen;
+
+                let layer_image = editor
+                    .get_active_session()
+                    .and_then(|session| session.document.get_layer(session.active_layer))
+                    .map(|layer| ImageData {
+                        data: Blob::from(layer.buffer.data.clone()),
+                        format: ImageFormat::Rgba8,
+                        alpha_type: ImageAlphaType::Alpha,
+                        width: layer.buffer.width,
+                        height: layer.buffer.height,
+                    });
+
+                if let Some(canvas_view) = editor.canvas_view.as_mut() {
+                    // The canvas widget’s size after layout. In this editor I think it's better when
+                    // canvas fills the window’s content area. (Should be carefull how parent sets up
+                    // canvas). Right now it's just takes available space cause it's in topmost(for this
+                    // editor screen) zstack.
+                    canvas_view.render(scene, size, layer_image.as_ref());
                 }
 
                 if let Some(point) = app.editor_screen.pointer_viewport_position {
@@ -49,23 +64,22 @@ impl CanvasView {
                     );
                 }
             }),
-            PointerAreaView(|app: &mut App, action| match action {
-                PointerAreaAction::Moved(point) => {
-                    app.editor_screen.pointer_viewport_position = Some(point);
-                }
-                PointerAreaAction::Zoom { anchor, factor } => {
-                    if let Some(canvas_view) = app.editor_screen.canvas_view.as_mut() {
-                        canvas_view.zoom_at(anchor, factor);
-                    }
-                }
+            PointerAreaView(|app: &mut App, action| {
+                app.editor_screen.handle_pointer_action(action)
             }),
         ))
     }
 
-    pub fn render(&mut self, scene: &mut Scene, widget_size: Size) {
+    pub fn render(
+        &mut self,
+        scene: &mut Scene,
+        widget_size: Size,
+        layer_image: Option<&ImageData>,
+    ) {
         // Canvas View
         let view_rect = widget_size.to_rect();
         self.viewport.set_view_rect(view_rect);
+        self.viewport.center_on(self.page.center());
 
         // Actual canvas (white blank page)
         let page_in_view = self.viewport.world_to_view_rect(self.page);
@@ -73,6 +87,14 @@ impl CanvasView {
         let mut painter = Painter::new(scene);
         painter.fill_rect(view_rect, Color::from_rgb8(45, 48, 54));
         painter.fill_rect(page_in_view, Color::WHITE);
+
+        // drawings
+        if let Some(image) = layer_image {
+            let transform = Affine::translate(page_in_view.origin().to_vec2())
+                * Affine::scale(self.viewport.zoom());
+
+            painter.draw_image(image, transform);
+        }
     }
 
     // anchor is mouse position in our widget coordinates (currently PointerArea)

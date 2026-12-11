@@ -26,4 +26,12 @@ impl Document {
             updated_at: now,
         }
     }
+
+    pub fn get_layer(&self, id: u8) -> Option<&Layer> {
+        self.layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn get_layer_mut(&mut self, id: u8) -> Option<&mut Layer> {
+        self.layers.iter_mut().find(|l| l.id == id)
+    }
 }

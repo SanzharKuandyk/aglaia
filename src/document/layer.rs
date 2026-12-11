@@ -19,6 +19,13 @@ impl Layer {
         }
     }
 
+    pub fn update_image_buffer(&mut self, x: u32, y: u32) {
+        if x < self.buffer.width && y < self.buffer.height {
+            let offset = (y as usize * self.buffer.width as usize + x as usize) * 4;
+            self.buffer.data[offset..offset + 4].copy_from_slice(&[0, 0, 0, 255]);
+        }
+    }
+
     pub fn layer_default_name(id: u8) -> String {
         format!("Layer {}", id)
     }

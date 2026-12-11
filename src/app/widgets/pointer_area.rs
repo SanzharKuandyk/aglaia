@@ -2,12 +2,13 @@ use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::kurbo::{Axis, Point, Size};
 use xilem::masonry::accesskit::{Node, Role};
 use xilem::masonry::core::{
-    AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerEvent,
-    PointerScrollEvent, PointerUpdate, PropertiesMut, PropertiesRef, RegisterCtx, ScrollDelta,
-    Widget,
+    AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerButtonEvent,
+    PointerEvent, PointerScrollEvent, PointerUpdate, PropertiesMut, PropertiesRef, RegisterCtx,
+    ScrollDelta, Widget,
 };
 use xilem::masonry::imaging::Painter;
 use xilem::masonry::layout::{LenReq, Length};
+use xilem::view::PointerButton;
 use xilem::{Pod, ViewCtx};
 
 use crate::App;
@@ -20,6 +21,9 @@ const ZOOM_FACTOR_PER_STEP: f64 = 1.1;
 pub enum PointerAreaAction {
     Moved(Point),
     Zoom { anchor: Point, factor: f64 },
+    Pressed { button: PointerButton, point: Point },
+    Released { button: PointerButton, point: Point },
+    Cancelled,
 }
 
 pub struct PointerArea;
@@ -38,6 +42,7 @@ impl Widget for PointerArea {
     ) {
         match event {
             PointerEvent::Move(PointerUpdate { current, .. }) => {
+                // via current.buttons we can infer what buttons are held atm as well
                 let point = ctx.local_position(current.position);
                 ctx.submit_action::<Self::Action>(PointerAreaAction::Moved(point));
             }
@@ -57,6 +62,35 @@ impl Widget for PointerArea {
                     ctx.submit_action::<Self::Action>(PointerAreaAction::Zoom { anchor, factor });
                     ctx.set_handled();
                 }
+            }
+            PointerEvent::Down(PointerButtonEvent {
+                button: Some(button),
+                state,
+                ..
+            }) => {
+                if *button == PointerButton::Primary {
+                    ctx.capture_pointer();
+                }
+
+                let point = ctx.local_position(state.position);
+                ctx.submit_action::<Self::Action>(PointerAreaAction::Pressed {
+                    button: *button,
+                    point,
+                });
+            }
+            PointerEvent::Up(PointerButtonEvent {
+                button: Some(button),
+                state,
+                ..
+            }) => {
+                let point = ctx.local_position(state.position);
+                ctx.submit_action::<Self::Action>(PointerAreaAction::Released {
+                    button: *button,
+                    point,
+                });
+            }
+            PointerEvent::Cancel(_) => {
+                ctx.submit_action::<Self::Action>(PointerAreaAction::Cancelled);
             }
             _ => {}
         }
