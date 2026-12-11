@@ -1,6 +1,6 @@
 use crate::document::Document;
 
-use super::Edit;
+use super::{Edit, EditContext};
 
 struct PixelDelta {
     byte_offset: usize,
@@ -27,11 +27,11 @@ impl PixelChange {
 }
 
 impl Edit for PixelChange {
-    fn apply(&self, document: &mut Document) {
-        self.write(document, |pixel| pixel.after);
+    fn apply(&self, ctx: &mut EditContext<'_>) {
+        self.write(ctx.document, |pixel| pixel.after);
     }
 
-    fn undo(&self, document: &mut Document) {
-        self.write(document, |pixel| pixel.before);
+    fn undo(&self, ctx: &mut EditContext<'_>) {
+        self.write(ctx.document, |pixel| pixel.before);
     }
 }
