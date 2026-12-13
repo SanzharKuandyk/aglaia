@@ -12,7 +12,9 @@ impl App {
         let command = match job {
             Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
-            Request::WriteLayouts(_)
+            Request::Relocate(..) => Command::Save,
+            Request::WriteCatalog(_)
+            | Request::WriteLayouts(_)
             | Request::WriteDisplay(_)
             | Request::WriteTools(_)
             | Request::WriteTablet(_)
@@ -74,7 +76,9 @@ impl App {
         let saving_sheet = self.pending == Some(Command::Training);
         if !matches!(
             reply,
-            Reply::EditorSettings(_)
+            Reply::CatalogLoaded(_)
+                | Reply::CatalogWritten(_)
+                | Reply::EditorSettings(_)
                 | Reply::DisplayLoaded(_)
                 | Reply::DisplayWritten(_)
                 | Reply::ToolsLoaded(_)
@@ -93,6 +97,14 @@ impl App {
             self.pending = None
         }
         match reply {
+            Reply::CatalogLoaded(result) => self.catalog_loaded(result),
+            Reply::CatalogWritten(result) => {
+                self.collection.writes = self.collection.writes.saturating_sub(1);
+                if result.is_err() {
+                    self.notice = "Home changes could not be saved".into();
+                }
+            }
+            Reply::Relocated(from, to) => self.relocated(from, to),
             Reply::DisplayLoaded(result) => self.display_loaded(result),
             Reply::DisplayWritten(result) => self.display_written(result),
             Reply::EditorSettings(result) => match result {
@@ -224,7 +236,12 @@ impl App {
                     self.install(doc, None);
                     self.private_origin = location.private();
                 } else {
-                    self.install(doc, Some(location))
+                    // A filesystem rename leaves the original embedded title intact.
+                    if let Location::Named { name, .. } = &location {
+                        doc.name = name.clone();
+                    }
+                    self.install(doc, Some(location.clone()));
+                    self.remember(&location, None);
                 }
             }
             Reply::Saved(revision, _) if saving_sheet => {
@@ -246,6 +263,10 @@ impl App {
                     self.home_preview = false;
                 }
                 self.private_origin = false;
+                self.remember(&location, None);
+                if matches!(self.overlay, Overlay::Project(_)) {
+                    self.overlay = Overlay::None;
+                }
                 self.target = Some(location);
             }
             Reply::SlotOccupied => {
@@ -259,9 +280,11 @@ impl App {
     }
 
     pub(super) fn request(&mut self, intent: Intent) {
+        self.collection.starting = false;
         if self.pending.is_some()
             || ((self.brush_write
                 || self.key_writes > 0
+                || self.collection.writes > 0
                 || self.display.writing
                 || self.layouts.pending > 0)
                 && intent == Intent::Close)

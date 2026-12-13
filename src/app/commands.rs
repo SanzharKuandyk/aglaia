@@ -1,7 +1,6 @@
 use crate::{config::Command, document::Blend, editor::Tool, workspace::SaveMode};
 
 use super::FrameForm;
-use super::Library as ProjectLibrary;
 use super::{App, Intent, Overlay, Page, QuickKeys as QuickKeysState};
 
 impl App {
@@ -28,6 +27,7 @@ impl App {
         {
             return;
         }
+        self.collection.starting = false;
         self.pen.cancel_tap();
         self.picking_layer =
             command == PickLayer && !self.picking_layer && self.page != Page::Training;
@@ -91,6 +91,7 @@ impl App {
                 self.activity.enter_home();
                 self.flush_activity(false);
                 self.home_preview = false;
+                self.collection.reset_view();
                 self.page = Page::Home
             }
             Canvas => self.page = Page::Canvas,
@@ -100,7 +101,7 @@ impl App {
             }
             Export => {}
             Library if self.pending.is_none() => {
-                self.library = ProjectLibrary::default();
+                self.prepare_library();
                 self.overlay = Overlay::Library;
             }
             Library => {}
@@ -257,7 +258,7 @@ impl App {
             New => self.request(Intent::New),
             Open => self.request(Intent::Open),
             Save if self.private_origin => {
-                self.library = ProjectLibrary::default();
+                self.prepare_library();
                 self.overlay = Overlay::Library
             }
             Save if self.pending.is_none() => self.save(if self.target.is_some() {

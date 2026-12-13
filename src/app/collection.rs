@@ -1,0 +1,274 @@
+//! Navigation state belongs to the window. Only the catalog survives a restart.
+use std::io;
+
+use crate::workspace::{Catalog, Location, Request, SaveMode};
+
+use super::{App, Intent, Library, Overlay, Page, preferences::Startup};
+
+#[derive(Default)]
+pub(super) struct Collection {
+    pub catalog: Catalog,
+    pub folder: Option<String>,
+    pub hidden: bool,
+    pub extra_pages: usize,
+    pub starting: bool,
+    pub writes: usize,
+    pub ready: bool,
+}
+
+impl Collection {
+    pub fn reset_view(&mut self) {
+        self.hidden = false;
+        self.extra_pages = 0;
+        self.folder = None;
+    }
+}
+
+impl App {
+    pub(super) fn catalog_loaded(&mut self, result: io::Result<Catalog>) {
+        let starting = self.collection.starting;
+        self.collection.starting = false;
+        match result {
+            Ok(catalog) => {
+                self.collection.catalog = catalog;
+                self.collection.ready = true;
+            }
+            Err(_) => self.notice = "Home library unavailable. Use Files to open a project.".into(),
+        }
+        // Startup I/O must never replace an action taken while the worker loaded.
+        if !starting
+            || self.page != Page::Home
+            || self.pending.is_some()
+            || !matches!(self.overlay, Overlay::None)
+            || self.dirty()
+        {
+            return;
+        }
+        match self.display.current.startup {
+            Startup::Home => {}
+            Startup::Canvas => self.page = Page::Canvas,
+            Startup::Recent => {
+                if let Some(entry) = self.collection.catalog.entries.iter().find(|e| !e.hidden) {
+                    self.open_project(entry.location.clone());
+                }
+            }
+        }
+    }
+
+    fn store_catalog(&mut self) {
+        if !self.collection.ready {
+            return;
+        }
+        if self.jobs.as_ref().is_some_and(|tx| {
+            tx.send(Request::WriteCatalog(self.collection.catalog.encode()))
+                .is_ok()
+        }) {
+            self.collection.writes += 1;
+        } else {
+            self.notice = "Home changes apply this session only".into();
+        }
+    }
+
+    pub(super) fn remember(&mut self, location: &Location, old: Option<&Location>) {
+        self.collection.catalog.visit(location, old);
+        self.store_catalog();
+    }
+
+    pub(super) fn toggle_hidden(&mut self, location: &Location) {
+        if let Some(entry) = self
+            .collection
+            .catalog
+            .entries
+            .iter_mut()
+            .find(|e| &e.location == location)
+        {
+            entry.hidden = !entry.hidden;
+            self.home_preview = false;
+            self.store_catalog();
+        }
+    }
+
+    pub(super) fn open_project(&mut self, location: Location) {
+        if self.pending.is_some() {
+            return;
+        }
+        if self.target.as_ref().is_some_and(|t| t.same_file(&location)) {
+            self.page = Page::Canvas;
+            return;
+        }
+        if let Location::Named {
+            folder,
+            name,
+            private,
+            template,
+        } = location
+        {
+            self.library = Library {
+                folder,
+                name,
+                private,
+                template,
+            };
+            self.request(Intent::LoadNamed);
+        } else {
+            self.request(Intent::Open);
+        }
+    }
+
+    pub(super) fn prepare_library(&mut self) {
+        self.library = Library::default();
+        if let Some((folder, private)) = &self.collection.catalog.last_folder {
+            self.library.folder = folder.clone();
+            self.library.private = *private;
+        }
+        if self.is_private() {
+            self.library.private = true;
+        }
+        if let Some(Location::Named {
+            folder,
+            name,
+            private,
+            ..
+        }) = &self.target
+        {
+            self.library.folder = folder.clone();
+            self.library.name = name.clone();
+            self.library.private = *private;
+        }
+    }
+
+    pub(super) fn edit_project(&mut self, source: Option<Location>) {
+        if self.pending.is_some() || self.editor.busy() {
+            return;
+        }
+        self.notice.clear();
+        self.prepare_library();
+        match &source {
+            Some(Location::Named {
+                folder,
+                name,
+                private,
+                ..
+            }) => {
+                self.library.folder = folder.clone();
+                self.library.name = name.clone();
+                self.library.private = *private;
+            }
+            _ => {
+                if source.is_some() || self.collection.catalog.last_folder.is_none() {
+                    self.library.private = self.is_private() && source.is_none();
+                }
+                self.library.name = if self.target == source {
+                    self.editor.session.document.name.clone()
+                } else {
+                    String::new()
+                };
+            }
+        }
+        self.overlay = Overlay::Project(source);
+    }
+
+    pub(super) fn apply_project(&mut self) {
+        let Overlay::Project(source) = &self.overlay else {
+            return;
+        };
+        if self.pending.is_some() {
+            return;
+        }
+        let lib = &self.library;
+        let to = match Location::named(&lib.folder, &lib.name, lib.private, false) {
+            Ok(target) => target,
+            Err(msg) => {
+                self.notice = msg.into();
+                return;
+            }
+        };
+        if let Some(from) = source {
+            if from == &to {
+                self.overlay = Overlay::None;
+                return;
+            }
+            self.submit(Request::Relocate(from.clone(), to));
+        } else {
+            self.save_to(to, SaveMode::Create);
+        }
+    }
+
+    pub(super) fn relocated(&mut self, from: Location, to: Location) {
+        if self.target.as_ref().is_some_and(|loc| loc.same_file(&from)) {
+            self.target = Some(to.clone());
+            if let Location::Named { name, .. } = &to {
+                self.editor.session.document.name = name.clone();
+            }
+        }
+        self.remember(&to, Some(&from));
+        self.collection.folder = None;
+        if matches!(self.overlay, Overlay::Project(_)) {
+            self.overlay = Overlay::None;
+        }
+        if self.notice.is_empty() {
+            self.notice = "Project updated".into();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use xilem::tokio::sync::mpsc::unbounded_channel;
+
+    use crate::config::Command;
+
+    use super::*;
+
+    #[test]
+    fn startup_respects_explicit_navigation_and_hidden_work() {
+        let mut app = App::launch();
+        app.display_loaded(Ok("Slate Dark false true true".into()));
+        app.catalog_loaded(Ok(Catalog::default()));
+        assert_eq!(app.page, Page::Home);
+        assert!(app.activity.year > 0);
+
+        let mut app = App::launch();
+        app.display.current.startup = Startup::Canvas;
+        app.catalog_loaded(Ok(Catalog::default()));
+        assert_eq!(app.page, Page::Canvas);
+
+        let mut app = App::launch();
+        let (tx, mut rx) = unbounded_channel();
+        app.jobs = Some(tx);
+        app.display.current.startup = Startup::Recent;
+        let mut catalog = Catalog::default();
+        catalog.visit(&Location::Quick, None);
+        catalog.visit(
+            &Location::named("Art", "Hidden", false, false).unwrap(),
+            None,
+        );
+        catalog.entries[0].hidden = true;
+        app.catalog_loaded(Ok(catalog));
+        assert!(matches!(rx.try_recv(), Ok(Request::Open(Location::Quick))));
+
+        let mut app = App::launch();
+        app.display.current.startup = Startup::Canvas;
+        app.dispatch(Command::Settings);
+        app.catalog_loaded(Ok(Catalog::default()));
+        assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
+    fn moving_the_active_draft_keeps_undo_and_updates_the_next_save() {
+        let mut app = App::new();
+        app.dispatch(Command::NewLayer);
+        let old = Location::Quick;
+        let new = Location::named("Ink", "Scale", false, false).unwrap();
+        app.target = Some(old.clone());
+        app.relocated(old, new.clone());
+        assert!(app.dirty());
+        assert_eq!(app.editor.session.document.name, "Scale");
+        assert_eq!(app.target, Some(new));
+        app.dispatch(Command::Undo);
+        assert!(!app.dirty());
+        app.target = None;
+        app.dispatch(Command::Library);
+        assert_eq!(app.library.folder, "Ink");
+    }
+}

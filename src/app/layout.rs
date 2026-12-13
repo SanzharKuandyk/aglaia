@@ -124,6 +124,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::LayerMenu => Some(dialogs::layers().boxed()),
         Overlay::Studio(brush) => Some(studio::content(app, *brush).boxed()),
         Overlay::Export => Some(library::export(app).boxed()),
+        Overlay::Project(_) => Some(library::project(app).boxed()),
         Overlay::Library => Some(library::content(app).boxed()),
         Overlay::New => Some(new_document(app).boxed()),
         Overlay::Keys(keys) => Some(quick_keys::content(app, keys)),
@@ -140,7 +141,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         settings::content(app).boxed()
     } else if app.page == Page::Training {
         training::content(app).boxed()
-    } else if modal {
+    } else if modal && !matches!(app.overlay, Overlay::Project(_)) {
         sized_box(label(" ")).background_color(BASE).boxed()
     } else {
         home::content(app).boxed()
@@ -243,7 +244,24 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         (app.page != Page::Training).then(|| tab("Files", false, Library)),
         drawing.then(|| icon(Icon::Save, "Save", false, |a| a.dispatch(Save))),
         FlexSpacer::Flex(1.),
-        (drawing && !app.compact).then(|| label(format!("{title}  · ")).text_size(12.5).color(FG)),
+        drawing.then(|| {
+            flex_row((
+                (!app.compact).then(|| {
+                    button(label(title).text_size(12.5).color(FG), |a: &mut App| {
+                        a.edit_project(a.target.clone())
+                    })
+                    .height(27.px())
+                    .padding(Padding::from_vh(4.px(), 6.px()))
+                    .background_color(RAISED)
+                    .corner_radius(6.px())
+                    .border_width(0.px())
+                }),
+                icon(Icon::Edit, "Name or move project", false, |a| {
+                    a.edit_project(a.target.clone())
+                }),
+            ))
+            .gap(2.px())
+        }),
         drawing.then(|| {
             label(save_state(app)).text_size(12.).color(if app.dirty() {
                 Color::from_rgb8(231, 184, 132)

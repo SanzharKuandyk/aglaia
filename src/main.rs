@@ -18,7 +18,7 @@ fn main() -> Result<(), EventLoopError> {
     // raw device stream, which can otherwise wake the loop 8,000 times/s.
     event_loop.listen_device_events(DeviceEvents::Never);
     let proxy = event_loop.create_proxy();
-    let (driver, windows) = Xilem::new(App::new(), App::run)
+    let (driver, windows) = Xilem::new(App::launch(), App::run)
         .into_driver_and_windows(move |event| proxy.send_event(event).map_err(|e| e.0));
     // Install the theme once. WindowView treats each new properties Arc
     // as a runtime theme swap and invalidates the whole widget tree.

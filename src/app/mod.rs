@@ -15,10 +15,11 @@ use crate::{
     config::{Command, EditorConfig, Keymap},
     document::Document,
     editor::Tool,
-    workspace::{self, Location, Reply, Request, SaveMode},
+    workspace::{self, Catalog, Location, Reply, Request, SaveMode},
 };
 
 mod activity;
+mod collection;
 mod commands;
 mod components;
 mod files;
@@ -37,6 +38,7 @@ mod training;
 mod widgets;
 
 use activity::Activity;
+use collection::Collection;
 use components::NewDocumentForm;
 pub(crate) use layout::theme;
 use layout::{FrameForm, PreviewCache, TestPad};
@@ -103,6 +105,7 @@ enum Overlay {
     LayerMenu,
     Layouts(LayoutDraft),
     Library,
+    Project(Option<Location>),
     Export,
     Keys(QuickKeys),
     Confirm(Intent),
@@ -139,6 +142,7 @@ pub struct App {
     saved_revision: u64,
     target: Option<Location>,
     library: Library,
+    collection: Collection,
     home_preview: bool,
     private_origin: bool,
     picking_layer: bool,
@@ -184,6 +188,14 @@ impl Default for App {
 }
 
 impl App {
+    pub fn launch() -> Self {
+        let mut app = Self::new();
+        app.page = Page::Home;
+        app.activity.enter_home();
+        app.collection.starting = true;
+        app
+    }
+
     pub fn new() -> Self {
         let doc = Document::new("Untitled".into(), 1600, 1000).expect("valid preset");
         let shelf = Shelf::default();
@@ -218,6 +230,7 @@ impl App {
             saved_revision: 0,
             target: None,
             library: Library::default(),
+            collection: Collection::default(),
             home_preview: false,
             private_origin: false,
             picking_layer: false,
@@ -286,6 +299,10 @@ impl App {
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Could not load activity")));
                     let _ = proxy.message(Reply::ActivityLoaded(activity));
+                    let catalog = spawn_blocking(Catalog::load)
+                        .await
+                        .unwrap_or_else(|_| Err(Error::other("Cannot load Home library")));
+                    let _ = proxy.message(Reply::CatalogLoaded(catalog));
                     while let Some(request) = rx.recv().await {
                         let result = spawn_blocking(move || Request::run(request))
                             .await

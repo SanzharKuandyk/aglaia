@@ -35,7 +35,7 @@ fn render_workspace_offscreen() {
         app.dispatch(NewLayer);
         for name in [
             "editor", "close", "layout", "pad", "pressure", "studio", "mixer", "slider", "entry",
-            "eraser", "keys", "record", "macro", "settings",
+            "eraser", "keys", "record", "macro", "settings", "home", "project",
         ] {
             app.overlay = Overlay::None;
             match name {
@@ -64,6 +64,21 @@ fn render_workspace_offscreen() {
                 "close" => app.request(Intent::Close),
                 "layout" => app.dispatch(Layouts),
                 "pressure" | "pad" => app.dispatch(Tablet),
+                "home" => {
+                    for (folder, title) in [
+                        ("Portraits", "Evening light"),
+                        ("Studies", "Hands"),
+                        ("Portraits", "Wind study"),
+                    ] {
+                        let loc =
+                            crate::workspace::Location::named(folder, title, false, false).unwrap();
+                        app.collection.catalog.visit(&loc, None);
+                    }
+                    app.dispatch(super::Home);
+                }
+                "project" => {
+                    app.edit_project(Some(app.collection.catalog.entries[0].location.clone()))
+                }
                 "settings" => app.dispatch(Settings),
                 "studio" => app.dispatch(Studio),
                 "mixer" => app.dispatch(Colors),

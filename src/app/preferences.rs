@@ -77,8 +77,17 @@ impl Surround {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Startup {
+    #[default]
+    Home,
+    Recent,
+    Canvas,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Preferences {
+    pub startup: Startup,
     pub scheme: Scheme,
     pub surround: Surround,
     pub light_selection: bool,
@@ -89,6 +98,7 @@ pub(super) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            startup: Startup::Home,
             scheme: Scheme::Slate,
             surround: Surround::Dark,
             light_selection: false,
@@ -101,12 +111,13 @@ impl Default for Preferences {
 impl Preferences {
     fn encode(self) -> String {
         format!(
-            "{} {} {} {} {}\n",
+            "{} {} {} {} {} {:?}\n",
             self.scheme.name(),
             self.surround.name(),
             self.light_selection,
             self.show_ring,
-            self.show_footer
+            self.show_footer,
+            self.startup
         )
     }
 
@@ -120,6 +131,12 @@ impl Preferences {
             light_selection: fields.next()?.parse().ok()?,
             show_ring: fields.next()?.parse().ok()?,
             show_footer: fields.next()?.parse().ok()?,
+            startup: match fields.next() {
+                None | Some("Home") => Startup::Home,
+                Some("Recent") => Startup::Recent,
+                Some("Canvas") => Startup::Canvas,
+                _ => return None,
+            },
         };
         fields.next().is_none().then_some(prefs)
     }

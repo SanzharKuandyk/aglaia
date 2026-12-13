@@ -2,6 +2,61 @@ use xilem::view::text_input;
 
 use super::*;
 
+pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
+    let new = matches!(app.overlay, Overlay::Project(None));
+    let busy = app.pending.is_some();
+    let lib = &app.library;
+    dialog(
+        flex_col((
+            label(if new {
+                "Save project"
+            } else {
+                "Rename or move"
+            })
+            .text_size(19.)
+            .color(FG),
+            label("File name").text_size(13.).color(MUTED),
+            text_input(lib.name.clone(), |a: &mut App, s| a.library.name = s).disabled(busy),
+            label("Folder  ·  Type a new name to create a folder")
+                .text_size(13.)
+                .color(MUTED),
+            text_input(lib.folder.clone(), |a: &mut App, s| a.library.folder = s).disabled(busy),
+            new.then(|| {
+                flex_row((
+                    control("Standard", !lib.private, |a| a.library.private = false).flex(1.),
+                    control("Private", lib.private, |a| a.library.private = true).flex(1.),
+                ))
+                .gap(5.px())
+            }),
+            label(if lib.private {
+                "Private projects stay off Home."
+            } else if new {
+                "Standard projects appear in Recent work."
+            } else {
+                "This changes the path. Unsaved edits stay in the canvas."
+            })
+            .text_size(12.)
+            .color(MUTED),
+            label(app.notice.chars().take(58).collect::<String>())
+                .text_size(12.)
+                .color(accent()),
+            flex_row((
+                control(if busy { "Hide" } else { "Cancel" }, false, cancel),
+                FlexSpacer::Flex(1.),
+                action(
+                    if new { "Save" } else { "Apply" },
+                    accent(),
+                    true,
+                    busy,
+                    App::apply_project,
+                ),
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(10.px()),
+    )
+}
+
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let lib = &app.library;
     let template = lib.template;
@@ -31,7 +86,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             label(if lib.private {
                 "Private folders hide Home previews. Files are unencrypted."
             } else {
-                "Use this folder and name to open the file again."
+                "Standard projects appear in Recent work on Home."
             })
             .text_size(13.)
             .color(MUTED),

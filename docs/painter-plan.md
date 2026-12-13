@@ -197,7 +197,11 @@ Sequence each milestone as a working build. Keep timing checks informational unt
 
 ## 8. Current implementation and next steps
 
-The executable starts on Canvas. Home and Training are in-process pages. All views share the same command registry. The canvas and practice session have independent document state. The model accepts commands synchronously. A single FIFO worker reads and writes files and computes flood fills.
+The executable opens Home by default. Settings can start on a blank canvas or resume the most recent visible project. All views share the same command registry. The canvas and practice session have independent document state. The model accepts commands synchronously. A single FIFO worker reads and writes files and computes flood fills.
+
+The worker builds `workspace::Catalog` from public project paths and the quick slot. It imports existing work by modification time without decoding drawing data. `home.v1` stores open order, hidden flags and the last folder with its privacy scope. It contains no private project filenames or image data. A malformed index disables persistence and automatic loading for that session. `app::collection` owns filters and startup routing. Home initially constructs twelve project rows.
+
+A project move links the existing file into the destination folder before removing the old path. This requires hard-link support, as does the existing create-only save path. A failure during removal can leave both names. The new filename takes precedence over the stored title on open. The next regular save updates the embedded title.
 
 | Module | Owner and interface | Important invariant |
 |---|---|---|

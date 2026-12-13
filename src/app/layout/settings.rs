@@ -1,10 +1,26 @@
 //! Live display preferences. Use the actual application palette for the previews.
-use crate::app::preferences::{Preferences, Scheme, Surround};
+use crate::app::preferences::{Preferences, Scheme, Startup, Surround};
 
 use super::*;
 
 fn theme_card(scheme: Scheme, selected: bool) -> impl WidgetView<App> {
     let colors = scheme.palette();
+    let swatch = flex_row((
+        sized_box(label(""))
+            .dims((12.px(), 26.px()))
+            .background_color(colors.selected)
+            .corner_radius(3.px()),
+        sized_box(label(""))
+            .height(26.px())
+            .background_color(BASE)
+            .corner_radius(3.px())
+            .flex(1.),
+        sized_box(label(""))
+            .dims((22.px(), 26.px()))
+            .background_color(colors.accent)
+            .corner_radius(3.px()),
+    ))
+    .gap(4.px());
     let sample = flex_row((
         sized_box(label(""))
             .dims(14.px())
@@ -13,10 +29,14 @@ fn theme_card(scheme: Scheme, selected: bool) -> impl WidgetView<App> {
         label(scheme.name()).text_size(13.).color(FG),
     ))
     .gap(7.px());
-    button(sample, move |app: &mut App| {
-        app.set_display(|p| p.scheme = scheme)
-    })
-    .height(44.px())
+    button(
+        flex_col((swatch, sample))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(8.px()),
+        move |app: &mut App| app.set_display(|p| p.scheme = scheme),
+    )
+    .height(86.px())
+    .padding(10.px())
     .corner_radius(7.px())
     .background_color(if selected {
         colors.selected
@@ -75,6 +95,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         })
         .collect::<Vec<_>>();
     let options = flex_col((
+        label("Canvas").text_size(17.).color(FG),
         row("Canvas surround", flex_row(surround).gap(4.px())),
         row("Selection outline", flex_row(outline).gap(4.px())),
         row(
@@ -92,33 +113,72 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     .background_color(panel_bg())
     .corner_radius(10.px());
 
+    let startup = [
+        ("Home", Startup::Home),
+        ("Recent work", Startup::Recent),
+        ("New canvas", Startup::Canvas),
+    ]
+    .into_iter()
+    .map(|(name, mode)| {
+        control(name, prefs.startup == mode, move |a| {
+            a.set_display(|p| p.startup = mode)
+        })
+        .flex(1.)
+    })
+    .collect::<Vec<_>>();
+    let general = flex_col((
+        label("On startup").text_size(17.).color(FG),
+        flex_row(startup).gap(6.px()),
+        label("Recent work skips hidden and private projects.")
+            .text_size(12.)
+            .color(MUTED),
+        label("Tools & input").text_size(17.).color(FG),
+        flex_row((
+            control("Pen & touch", false, |a| a.dispatch(Tablet)).flex(1.),
+            control("Quick keys", false, |a| a.dispatch(QuickKeys)).flex(1.),
+            control("Edit layout", false, |a| a.dispatch(Layouts)).flex(1.),
+        ))
+        .gap(6.px()),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(13.px())
+    .padding(16.px())
+    .background_color(panel_bg())
+    .corner_radius(10.px());
+    let sections = if app.window_width >= 960. {
+        flex_row((general.flex(1.), options.flex(1.)))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .gap(16.px())
+            .boxed()
+    } else {
+        flex_col((general, options))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(16.px())
+            .boxed()
+    };
     let body = flex_col((
         flex_row((
             label("Editor settings").text_size(21.).color(FG),
             FlexSpacer::Flex(1.),
             control("Reset display", false, |a| {
-                a.set_display(|p| *p = Preferences::default())
+                a.set_display(|p| {
+                    *p = Preferences {
+                        startup: p.startup,
+                        ..Preferences::default()
+                    }
+                })
             }),
             control("Canvas", true, |a| a.dispatch(Canvas)),
         ))
         .gap(8.px()),
         label("Theme").text_size(14.).color(MUTED),
         flex_row(themes).gap(8.px()),
-        options,
-        flex_row((
-            control("Pen & touch", false, |a| a.dispatch(Tablet)),
-            control("Quick keys", false, |a| a.dispatch(QuickKeys)),
-            control("Edit layout", false, |a| a.dispatch(Layouts)),
-        ))
-        .gap(8.px()),
+        sections,
         label("Changes apply immediately. Your artwork stays the same.")
             .text_size(12.)
             .color(MUTED),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(if app.short { 10.px() } else { 16.px() });
-    zstack(sized_box(body).dims((
-        (app.window_width - 48.).clamp(460., 720.).px(),
-        Dim::MaxContent,
-    )))
+    portal(body.padding(if app.compact { 16.px() } else { 32.px() })).constrain_horizontal(true)
 }

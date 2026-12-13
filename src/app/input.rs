@@ -66,6 +66,7 @@ impl App {
                 self.picking_layer = false;
                 self.held_key = None;
                 self.home_preview = false;
+                self.collection.reset_view();
                 self.test_pad.cancel();
                 self.restore_pen_tool();
                 self.color_drag = None;

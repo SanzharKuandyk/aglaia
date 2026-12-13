@@ -21,7 +21,15 @@ The starting window is 1280 × 800 logical pixels. The minimum is 520 × 560. Ho
 
 Open Settings from Home or press `Ctrl+,`. On a wide canvas use the sliders icon beside Quick keys. Pick Slate (default), Graphite, Iris or Sage. Set the canvas surround, black or white selection line, brush and eraser ring, and status bar independently. Reset display restores these five choices. Esc returns to Canvas. Pen & touch, Quick keys and Edit layout retain their own save actions.
 
-The view updates immediately. Display choices never enter the document, export, history or practice data. The file worker replaces `display.v1` atomically and combines changes made during a write. If the file cannot be read, changes last for the session and the original file stays untouched. Build-time tuning and startup settings remain separate.
+The view updates immediately. Display choices never enter the document, export, history or practice data. The file worker replaces `display.v1` atomically and combines changes made during a write. If the file cannot be read, changes last for the session and the original file stays untouched. The optional sixth field stores the startup choice. Older five-field files default to Home. Reset display leaves startup alone.
+
+### Startup and project navigation
+
+Home opens first. Settings → On startup also offers New canvas (a blank 1600 × 1000 canvas) and Recent work (the first visible project). If there is no eligible project, stay on Home. Choosing another destination while settings load cancels automatic navigation.
+
+Click the document title or its pencil to name a new project, move a quick draft into a named folder, or rename an existing file. Home → Move uses the same dialog. Type a new folder name to create it. Project folders are one level deep under the app data directory. An existing destination blocks a move. The editor keeps undo history and unsaved changes. Files → Save as creates a copy instead.
+
+Files starts in the active project's folder or the last successfully opened or saved folder. Recent work lists standard projects and the quick slot. Choose a folder to filter, Hide to remove a row, or Hidden → Restore to bring it back. The Hidden view closes when the app loses focus.
 
 ## Numeric controls
 
@@ -98,7 +106,7 @@ Open Quick keys with Ctrl+K. Type to filter the active category by name or short
 
 ## Activity and training
 
-Home hides names and previews until Reveal. Private projects and private templates have no Reveal action. Privacy here only controls display. Files are unencrypted. A year grid uses local dates, Monday first, starting with the first drawing made in this build. Each committed brush, erase, shape or bucket gesture counts once. Failed edits, selection, undo, redo, navigation and idle time contribute zero. Daily totals include private work without identifying it. The legend thresholds are 0, 1, 25, 100 and 250 marks. Training marks are also reported separately.
+Home conceals the current canvas preview until Reveal. Hidden and private projects have no Reveal action. Private projects and templates stay out of Recent work. Privacy here only controls display. Files are unencrypted. A year grid uses local dates, Monday first, starting with the first drawing made in this build. Each committed brush, erase, shape or bucket gesture counts once. Failed edits, selection, undo, redo, navigation and idle time contribute zero. Daily totals include private work without identifying it. The legend thresholds are 0, 1, 25, 100 and 250 marks. Training marks are also reported separately.
 
 The activity file contains one local date and two nonnegative counts per row. Writes are batched every 16 marks and at navigation, review and clean close. A crash can lose the last batch. On a malformed file retain the original and count the session in memory. The app never scans existing drawings to infer historical work.
 

@@ -15,14 +15,18 @@ use crate::{
     editor::{FillJob, FillResult},
 };
 
+mod catalog;
 mod codec;
 pub mod export;
 mod location;
 mod reference;
 
+pub use catalog::Catalog;
 pub use location::Location;
 
 pub enum Request {
+    WriteCatalog(String),
+    Relocate(Location, Location),
     WriteDisplay(String),
     WriteTools(String),
     WriteLayouts(String),
@@ -54,6 +58,9 @@ pub enum SaveMode {
 
 #[derive(Debug)]
 pub enum Reply {
+    CatalogLoaded(io::Result<Catalog>),
+    CatalogWritten(io::Result<()>),
+    Relocated(Location, Location),
     DisplayLoaded(io::Result<String>),
     DisplayWritten(io::Result<()>),
     ToolsLoaded(io::Result<String>),
@@ -116,6 +123,14 @@ impl Request {
 
     fn execute(self) -> io::Result<Reply> {
         match self {
+            Self::WriteCatalog(text) => Ok(Reply::CatalogWritten(Catalog::write(&text))),
+            Self::Relocate(from, to) => match from.relocate(&to, &directory()?) {
+                Ok(()) => Ok(Reply::Relocated(from, to)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    Ok(Reply::Failed("Name in use. Choose another name.".into()))
+                }
+                Err(e) => Err(e),
+            },
             Self::WriteDisplay(text) => Ok(Reply::DisplayWritten(store_text("display.v1", &text))),
             Self::WriteTools(text) => Ok(Reply::ToolsWritten(store_text("tools.v1", &text))),
             Self::Reference(path) => Ok(Reply::Reference(reference::load(path))),
