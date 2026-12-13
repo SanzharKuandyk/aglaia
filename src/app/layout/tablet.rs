@@ -1,11 +1,174 @@
-use crate::app::tablet::{Response, TouchMode};
-use crate::brush::Brush as BrushSettings;
-use crate::brush::Tip;
-use crate::workspace::Request;
+use xilem::{
+    kurbo::{BezPath, Line, Stroke},
+    masonry::{core::PointerType, imaging::Painter},
+    view::canvas,
+};
+
+use crate::{
+    app::tablet::{Calibration, Curve, Response, TouchMode},
+    brush::{Brush as BrushSettings, Tip},
+    workspace::Request,
+};
 
 use super::*;
 
-pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+const GOLD: Color = Color::from_rgb8(250, 191, 107);
+
+pub(super) fn status(app: &App) -> impl WidgetView<App> + use<> {
+    let active = app.pen.source == Some(PointerType::Pen);
+    let enabled = app.pen.settings.curve != Response::Fixed;
+    let (caption, tint) = match (active, enabled) {
+        (_, false) => ("Fixed", GOLD),
+        (true, _) => ("Stylus", MINT),
+        _ => ("Pen", FG),
+    };
+    button(
+        flex_row((
+            sized_box(icons::tinted(
+                Icon::Pressure,
+                "Pen pressure and touch",
+                tint,
+            ))
+            .dims(17.px()),
+            app.roomy.then(|| {
+                label(caption)
+                    .text_size(12.)
+                    .color(if enabled { FG } else { GOLD })
+            }),
+        ))
+        .gap(5.px()),
+        |a: &mut App| a.dispatch(Tablet),
+    )
+    .height(27.px())
+    .padding(Padding::from_vh(4.px(), 5.px()))
+    .corner_radius(6.px())
+    .border_width(0.px())
+    .background_color(if active && enabled { ACTIVE } else { PANEL })
+}
+
+fn graph(curve: bool) -> impl WidgetView<App> {
+    let title = if curve {
+        "Input → output"
+    } else {
+        "Raw pressure by stroke"
+    };
+    flex_col((
+        label(title).text_size(12.).color(MUTED),
+        sized_box(
+            canvas(move |app: &mut App, _, scene, size| {
+                let mut painter = Painter::new(scene);
+                painter.fill_rect(size.to_rect(), BASE);
+                let bounds = size.to_rect().inset(-5.);
+                let at = |x: f64, y: f64| {
+                    (
+                        bounds.x0 + bounds.width() * x,
+                        bounds.y1 - bounds.height() * y,
+                    )
+                };
+                for p in [0., 0.25, 0.5, 0.75, 1.] {
+                    for line in [
+                        Line::new(at(0., p), at(1., p)),
+                        Line::new(at(p, 0.), at(p, 1.)),
+                    ] {
+                        painter.stroke(line, &Stroke::new(1.), RAISED).draw();
+                    }
+                }
+                let stroke = Stroke::new(1.8);
+                if curve {
+                    painter
+                        .stroke(Line::new(at(0., 0.), at(1., 1.)), &Stroke::new(1.), MUTED)
+                        .draw();
+                    let response = app.pen.draft.curve;
+                    let mut path = BezPath::new();
+                    path.move_to(at(0., response.map(0.)));
+                    for n in 1..=100 {
+                        let pressure = f64::from(n) / 100.;
+                        path.line_to(at(pressure, response.map(pressure)));
+                    }
+                    painter.stroke(path, &stroke, MINT).draw();
+                } else {
+                    let history = &app.test_pad.calibration;
+                    let count = history.traces().count().max(1) as f64;
+                    for (i, samples) in history.traces().enumerate() {
+                        let span = samples.len().saturating_sub(1).max(1) as f64;
+                        let mut path = BezPath::new();
+                        for (j, &sample) in samples.iter().enumerate() {
+                            let x = (i as f64 + (j as f64 / span) * 0.96) / count;
+                            let point = at(x, f64::from(sample) / 100.);
+                            if j == 0 {
+                                path.move_to(point)
+                            } else {
+                                path.line_to(point)
+                            }
+                        }
+                        painter.stroke(path, &stroke, GOLD).draw();
+                    }
+                }
+            })
+            .alt_text(title),
+        )
+        .height(72.px()),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(4.px())
+}
+
+fn response(app: &App) -> impl WidgetView<App> + use<> {
+    let current = app.pen.draft.curve;
+    let presets = [
+        ("Soft", Response::Soft),
+        ("Linear", Response::Linear),
+        ("Firm", Response::Firm),
+        ("Fixed", Response::Fixed),
+    ]
+    .into_iter()
+    .map(|(name, curve)| {
+        control(name, current == curve, move |a| {
+            a.pen.draft.curve = curve;
+            a.notice.clear()
+        })
+        .flex(1.)
+    })
+    .collect::<Vec<_>>();
+    let values = current.controls();
+    let params = [
+        ("Midpoint", values.midpoint, Curve::MIDPOINT),
+        ("Full at", values.full, Curve::FULL),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (label_text, value, range))| {
+        flex_row((
+            label(label_text).text_size(12.).color(FG),
+            slider(
+                f64::from(*range.start()),
+                f64::from(*range.end()),
+                f64::from(value),
+                move |a: &mut App, v| {
+                    let mut curve = a.pen.draft.curve.controls();
+                    if i == 0 {
+                        curve.midpoint = v.round() as u8
+                    } else {
+                        curve.full = v.round() as u8
+                    }
+                    a.pen.draft.curve = Response::Custom(curve);
+                    a.notice.clear();
+                },
+            )
+            .step(1.)
+            .flex(1.),
+            label(format!("{value}%")).text_size(12.).color(MINT),
+        ))
+        .gap(6.px())
+        .flex(1.)
+    })
+    .collect::<Vec<_>>();
+    flex_col((flex_row(presets).gap(6.px()), flex_row(params).gap(16.px())))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(8.px())
+}
+
+fn touch(app: &App) -> impl WidgetView<App> + use<> {
     let settings = app.pen.draft;
     let modes = [
         ("Navigate", TouchMode::Navigate),
@@ -20,71 +183,108 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .flex(1.)
     })
     .collect::<Vec<_>>();
-    let curves = [
-        ("Soft", Response::Soft),
-        ("Linear", Response::Linear),
-        ("Firm", Response::Firm),
-    ]
-    .into_iter()
-    .map(|(name, curve)| {
-        control(name, settings.curve == curve, move |a| {
-            a.pen.draft.curve = curve
-        })
-        .flex(1.)
-    })
-    .collect::<Vec<_>>();
-    let touch_hint = match settings.touch {
-        TouchMode::Navigate => "One finger pans. Pinch with two fingers to zoom.",
-        TouchMode::Draw => "One contact draws. A second switches to navigation.",
-        TouchMode::Ignore => "Ignore raw touch contacts on the canvas.",
+    flex_row((
+        label("Touch").text_size(12.).color(MUTED),
+        modes,
+        control("Rotate", settings.rotate, |a| {
+            a.pen.draft.rotate = !a.pen.draft.rotate
+        }),
+    ))
+    .gap(6.px())
+}
+
+fn calibrate(a: &mut App) {
+    if let Some(curve) = a.test_pad.calibration.suggestion() {
+        a.pen.draft.curve = Response::Custom(curve);
+        a.notice = "Fitted to your strokes. Try another stroke before applying.".into();
+    } else {
+        a.notice = "Vary pressure from light to firm on each of three strokes.".into();
+    }
+}
+
+fn apply(a: &mut App) {
+    let data = a.pen.apply();
+    cancel(a);
+    if !a
+        .jobs
+        .as_ref()
+        .is_some_and(|tx| tx.send(Request::WriteTablet(data)).is_ok())
+    {
+        a.notice = "Pen settings available this session only".into();
+    }
+}
+
+pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+    let count = app.test_pad.calibration.count();
+    let curve = app.pen.draft.curve;
+    let pressure = app.test_pad.pressure;
+    let source = match app.pen.source {
+        Some(PointerType::Pen) => "Stylus",
+        Some(PointerType::Mouse) => "Mouse",
+        Some(PointerType::Touch) => "Touch",
+        _ => "No input yet",
+    };
+    let hint = if !app.notice.is_empty() {
+        app.notice.as_str()
+    } else if matches!(curve, Response::Fixed) {
+        "Fixed sends full pressure. Choose Linear to restore pen response."
+    } else if matches!(curve, Response::Custom(_)) {
+        "Custom curve. Midpoint sets output at half of the full input range."
+    } else {
+        "Draw three light-to-firm strokes with your pen, then choose Fit curve."
     };
     dialog(
-        478.,
+        496.,
         flex_col((
-            label("Pen & touch").text_size(19.).color(FG),
-            label("Touch on canvas").text_size(13.).color(MUTED),
-            flex_row(modes).gap(6.px()),
-            label(touch_hint).text_size(12.).color(FG),
-            label("If your pen pans instead of drawing, try Draw.")
-                .text_size(12.)
-                .color(MUTED),
             flex_row((
-                label("Rotation gestures").text_size(13.).color(FG),
+                label("Pen & touch").text_size(18.).color(FG),
                 FlexSpacer::Flex(1.),
-                control(
-                    if settings.rotate { "On" } else { "Off" },
-                    settings.rotate,
-                    |a| a.pen.draft.rotate = !a.pen.draft.rotate,
-                ),
+                label(format!("Last input   ·   {source}"))
+                    .text_size(12.)
+                    .color(MUTED),
             )),
-            label("Pressure response").text_size(13.).color(MUTED),
-            flex_row(curves).gap(6.px()),
+            flex_row((graph(true).flex(1.), graph(false).flex(1.))).gap(12.px()),
+            response(app),
+            label(hint.to_owned()).text_size(12.).color(MUTED),
+            try_brush::pad(BrushSettings::default().preset(Tip::Nib)),
             flex_row((
+                label(format!("{} / {} strokes", count, Calibration::STROKES))
+                    .text_size(12.)
+                    .color(FG),
                 label(format!(
-                    "Test stroke    /    Input pressure   {:.0}%",
-                    app.test_pad.pressure * 100.
+                    "{:.0}% → {:.0}%",
+                    pressure * 100.,
+                    curve.map(pressure) * 100.
                 ))
                 .text_size(12.)
-                .color(MUTED),
+                .color(MINT),
                 FlexSpacer::Flex(1.),
-                control("Clear", false, |a| a.test_pad.clear()),
-            )),
-            try_brush::pad(BrushSettings::default().preset(Tip::Nib)),
+                control("Clear", false, |a| {
+                    a.test_pad.clear();
+                    a.notice.clear()
+                }),
+                action(
+                    "Fit curve",
+                    RAISED,
+                    false,
+                    count < Calibration::STROKES,
+                    calibrate,
+                ),
+            ))
+            .gap(8.px()),
+            touch(app),
+            label(match app.pen.draft.touch {
+                TouchMode::Navigate => "One finger pans. Pinch with two fingers to zoom.",
+                TouchMode::Draw => "One finger draws. Two fingers move the view.",
+                TouchMode::Ignore => "The canvas ignores touch contacts.",
+            })
+            .text_size(12.)
+            .color(MUTED),
             FlexSpacer::Flex(1.),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),
-                control("Apply", true, |a| {
-                    let data = a.pen.apply();
-                    cancel(a);
-                    if !a
-                        .jobs
-                        .as_ref()
-                        .is_some_and(|tx| tx.send(Request::WriteTablet(data)).is_ok())
-                    {
-                        a.notice = "Pen settings available this session only".into()
-                    }
-                }),
+                control("Apply", true, apply),
             )),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)

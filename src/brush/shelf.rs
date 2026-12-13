@@ -65,11 +65,11 @@ impl Default for Shelf {
         let entries = catalog::starters();
         Self {
             quick_slots: array::from_fn(|index| index),
-            entries,
-            dock_category: None,
+            dock_category: Some(entries[0].category),
             dock_anchor: 0,
+            entries,
             recent: Vec::new(),
-            category: None,
+            category: Some(Category::Pencils),
             active: 0,
             working: Default::default(),
             page: 0,
@@ -154,7 +154,7 @@ impl Shelf {
 
     pub fn open(&mut self) {
         if self.category.is_some_and(|c| c != self.active().category) {
-            self.category = None
+            self.category = Some(self.active().category)
         }
         let index = self
             .filtered()
@@ -293,6 +293,7 @@ mod tests {
     fn quick_slots_stay_put_and_replace_the_least_recent_brush() {
         let mut shelf = Shelf::default();
         let mut brush = shelf.active().brush;
+        shelf.browse(None);
         let count = Desktop::QUICK_BRUSH_SLOTS;
         let mut expected: Vec<_> = (0..count).collect();
         assert_eq!(shelf.dock_page(count).2, expected);
@@ -350,7 +351,11 @@ mod tests {
         );
         assert_eq!(
             copy.pages(),
-            copy.entries().len().div_ceil(Shelf::PAGE_SIZE)
+            copy.entries()
+                .iter()
+                .filter(|r| r.category == Category::Custom)
+                .count()
+                .div_ceil(Shelf::PAGE_SIZE)
         );
         assert!(Shelf::decode(&encoded.replace("Petal\tRound\t37", "Petal\tRound\t999")).is_none());
     }

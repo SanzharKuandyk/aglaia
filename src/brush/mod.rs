@@ -9,6 +9,7 @@ mod storage;
 pub use catalog::Category;
 pub(crate) use ribbon::Ribbon;
 pub use shelf::{Recipe, Shelf};
+pub(crate) use stamp::Neighbors;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tip {

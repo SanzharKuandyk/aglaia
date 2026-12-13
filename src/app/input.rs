@@ -83,6 +83,9 @@ impl App {
     }
 
     fn key(&mut self, e: KeyboardEvent) -> bool {
+        if e.is_composing {
+            return false;
+        }
         self.pen.cancel_tap();
         if e.key == Key::Named(NamedKey::Escape) {
             if self.pending == Some(Command::Reference)
@@ -135,6 +138,7 @@ impl App {
                             || (self.page == Page::Training && self.practice.is_some()))
                             && !self.drawing_editor().busy()
                             && self.held_key.is_none()
+                            && !self.pen.erasing()
                         {
                             self.drawing_editor().hold(tool);
                             self.held_key = Some(e.code)
@@ -242,5 +246,75 @@ fn sequence(e: &KeyboardEvent, leader: &mut bool) -> Option<String> {
         Some(format!(", {key}"))
     } else {
         Some(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use xilem::kurbo::{Point, Size};
+    use xilem::masonry::core::keyboard::{Code, Key, KeyboardEvent};
+
+    use crate::brush::{Brush, Tip};
+
+    use super::{App, AppEvents, Command, PointerAreaAction, Tool};
+
+    #[test]
+    fn eraser_clears_graphite_without_switching_recipe_or_interrupting_a_stroke() {
+        let mut app = App::new();
+        let graphite = Brush::default().preset(Tip::Pencil);
+        app.editor.session.brush = graphite;
+        app.editor.canvas.resize(Size::new(800., 600.));
+        let point = Point::new(400., 300.);
+        let at = app.editor.canvas.document_point(point);
+        let alpha = |app: &App| {
+            app.editor
+                .session
+                .current_layer()
+                .pixel(at.x as i32, at.y as i32)
+                .map_or(0, |pixel| pixel[3])
+        };
+        let erase = || {
+            AppEvents::KeyboardEvent(KeyboardEvent::key_down(
+                Key::Character("у".into()),
+                Code::KeyE,
+            ))
+        };
+        let paint = || {
+            AppEvents::KeyboardEvent(KeyboardEvent::key_down(
+                Key::Character("и".into()),
+                Code::KeyB,
+            ))
+        };
+        let press = PointerAreaAction::Pressed {
+            point,
+            pressure: 1.,
+        };
+        let release = PointerAreaAction::Released {
+            point,
+            pressure: 1.,
+        };
+
+        app.pointer(press);
+        assert!(app.event(erase()));
+        assert_eq!(app.editor.tool(), Tool::Brush);
+        app.pointer(release);
+        let painted = alpha(&app);
+        assert!(painted > 0);
+        assert_eq!(app.editor.session.past().next(), Some("Stroke"));
+
+        assert!(app.event(erase()));
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        app.pointer(press);
+        assert!(app.event(paint()));
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        app.pointer(release);
+        assert_eq!(alpha(&app), 0);
+        assert_eq!(app.editor.session.past().next(), Some("Erase"));
+        assert!(app.event(paint()));
+        assert_eq!(app.editor.tool(), Tool::Brush);
+        assert_eq!(app.editor.session.brush, graphite);
+
+        app.dispatch(Command::Undo);
+        assert_eq!(alpha(&app), painted);
     }
 }

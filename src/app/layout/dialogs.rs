@@ -1,3 +1,5 @@
+use xilem::masonry::layout::Dim;
+
 use super::*;
 
 pub(super) fn rename(app: &App) -> impl WidgetView<App> + use<> {
@@ -116,4 +118,77 @@ pub(super) fn layers() -> impl WidgetView<App> {
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(10.px()),
     )
+}
+
+fn close_detail(app: &App) -> &'static str {
+    match (
+        app.dirty(),
+        app.practice.as_ref().is_some_and(|p| p.unsaved()),
+    ) {
+        (true, true) => "Your canvas edits and unsaved practice sheet will be lost.",
+        (false, true) => "Your unsaved practice sheet will be lost.",
+        _ => "Edits made since the last canvas save will be lost.",
+    }
+}
+
+pub(super) fn confirm(app: &App, intent: Intent) -> impl WidgetView<App> + use<> {
+    let (title, detail, caption) = match intent {
+        Intent::Overwrite => (
+            "Replace saved draft?",
+            "The existing quick-save draft will be overwritten.",
+            "Replace draft",
+        ),
+        Intent::LoadNamed => (
+            "Open another file?",
+            "Unsaved changes to this canvas will be lost.",
+            "Open file",
+        ),
+        Intent::Close => (
+            "Close without saving?",
+            close_detail(app),
+            "Discard and close",
+        ),
+        Intent::Preset(..) => (
+            "Replace this canvas?",
+            "A blank canvas will replace your unsaved drawing.",
+            "Replace canvas",
+        ),
+        Intent::New => (
+            "Create a new document?",
+            "Creating it will discard unsaved changes to this canvas.",
+            "Continue",
+        ),
+        Intent::Open => (
+            "Open saved draft?",
+            "Unsaved changes to this canvas will be lost.",
+            "Open draft",
+        ),
+    };
+    let discard = action(
+        caption,
+        Color::from_rgb8(100, 49, 53),
+        false,
+        false,
+        move |s| s.proceed(intent),
+    );
+    sized_box(
+        flex_col((
+            label(title).text_size(17.).color(FG),
+            label(detail).text_size(13.).color(MUTED),
+            FlexSpacer::Fixed(5.px()),
+            flex_row((
+                FlexSpacer::Flex(1.),
+                control("Cancel", false, cancel),
+                discard,
+            ))
+            .gap(8.px()),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(8.px()),
+    )
+    .dims((408.px(), Dim::MaxContent))
+    .padding(20.px())
+    .background_color(PANEL)
+    .corner_radius(12.px())
+    .border(RAISED, 1.px())
 }

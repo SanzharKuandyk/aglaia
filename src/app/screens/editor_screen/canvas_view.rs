@@ -2,6 +2,7 @@ use std::f64::consts::PI;
 use std::f64::consts::TAU;
 
 use understory_view2d::Viewport2D;
+use xilem::masonry::core::CursorIcon;
 use xilem::{
     Color, WidgetView,
     kurbo::{Affine, Point, Rect, Size, Stroke, Vec2},
@@ -9,10 +10,12 @@ use xilem::{
     view::{canvas, resize_observer, zstack},
 };
 
+use crate::App;
 use crate::app::TouchMode;
+use crate::app::widgets::{PointerAreaView, PointerCursor};
+use crate::document::Document;
 use crate::editor::Tool;
-use crate::render::draw_ink;
-use crate::{App, app::widgets::PointerAreaView, document::Document, render::Images};
+use crate::render::{Images, draw_ink};
 
 use super::EditorScreen;
 
@@ -40,11 +43,20 @@ impl CanvasView {
     }
 
     pub fn content(editor: &EditorScreen, touch: TouchMode) -> impl WidgetView<App> + use<> {
-        let radius = matches!(
-            editor.tool(),
-            Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
-        )
-        .then_some(editor.session.brush.diameter as f64 * editor.canvas.viewport.zoom() * 0.5);
+        let radius = f64::from(editor.session.brush.diameter) * editor.canvas.viewport.zoom() * 0.5;
+        let cursor = match editor.tool() {
+            Tool::Brush | Tool::Line | Tool::Rectangle | Tool::Ellipse => {
+                PointerCursor::Brush(radius)
+            }
+            Tool::Eraser => PointerCursor::Eraser(
+                (!editor.session.current_layer().is_vector()).then_some(radius),
+            ),
+            Tool::Hand => PointerCursor::Icon(CursorIcon::Grab),
+            Tool::Rotate => PointerCursor::Icon(CursorIcon::AllScroll),
+            Tool::Object => PointerCursor::Icon(CursorIcon::Move),
+            Tool::Picker => PointerCursor::Icon(CursorIcon::Cell),
+            Tool::Fill | Tool::Select | Tool::Lasso => PointerCursor::Icon(CursorIcon::Crosshair),
+        };
         resize_observer(
             |a: &mut App, size| a.drawing_editor().canvas.resize(size),
             zstack((
@@ -83,7 +95,7 @@ impl CanvasView {
                     painter.pop_clip();
                 })
                 .alt_text("Drawing surface"),
-                PointerAreaView(App::pointer, radius, Some(touch)),
+                PointerAreaView::canvas(App::pointer, App::paint_motion, cursor, touch),
             )),
         )
     }

@@ -1,16 +1,106 @@
 use std::sync::Arc;
 
 use xilem::{
+    Color, WidgetView,
     core::memoize,
     kurbo::{Affine, BezPath, Rect, Stroke},
-    masonry::{imaging::Painter, properties::LineBreaking},
+    masonry::{
+        imaging::Painter,
+        layout::{AsUnit, Dim, UnitPoint},
+        properties::{LineBreaking, Padding, types::CrossAxisAlignment},
+    },
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
-    view::canvas,
+    style::Style,
+    view::{
+        FlexExt, FlexSpacer, ZStackExt, button, canvas, flex_col, flex_row, label, portal,
+        sized_box, zstack,
+    },
 };
 
-use crate::{document::Layer, render::draw_paths};
+use crate::{
+    app::layouts::{LayoutSpec, Panel},
+    config::Command::{
+        self, AlphaLock, Brushes, Clear, CycleBlend, Delete, Dock, Down, Duplicate, LayerMenu,
+        LockLayer, Rename, Studio, Up,
+    },
+    document::Layer,
+    render::draw_paths,
+};
 
-use super::*;
+use super::{
+    ACTIVE, App, BASE, FG, Icon, MINT, MUTED, Overlay, PANEL, RAISED, SLIDER_HEIGHT, color, icons,
+    locked, parameter, studio,
+};
+
+const INSET: f64 = 6.;
+const PANEL_GAP: f64 = 8.;
+const CONTROL: f64 = 24.;
+const ROW_GAP: f64 = 3.;
+const BRUSH_STRIDE: f64 = CONTROL + ROW_GAP;
+const BRUSH_CHROME: f64 = CONTROL + 2. * INSET;
+const LAYER_ROW: f64 = 27.;
+const LAYER_HEADER: f64 = 32.;
+const OPACITY_ROW: f64 = SLIDER_HEIGHT;
+const LAYER_GAP: f64 = 5.;
+const LAYER_CHROME: f64 = LAYER_HEADER + 2. * CONTROL + OPACITY_ROW + 4. * LAYER_GAP + 2. * INSET;
+
+struct DockDimensions {
+    brush_rows: usize,
+    wheel_height: f64,
+}
+
+impl DockDimensions {
+    fn fit(spec: LayoutSpec, window_height: f64, content_width: f64) -> Self {
+        // The shell reserves space for the navigation and workspace footer.
+        const SHELL_CHROME: f64 = 67.;
+        const MIN_WINDOW_HEIGHT: f64 = 560.;
+        const AUTO_WHEEL_MARGIN: f64 = 24.;
+        const AUTO_WHEEL_MAX: f64 = 162.;
+        const AUTO_ROWS_MAX: usize = 6;
+        let min_rows = usize::from(*LayoutSpec::ROWS.start());
+        let min_wheel = f64::from(*LayoutSpec::WHEEL.start());
+        let extra_height = (window_height - MIN_WINDOW_HEIGHT).max(0.);
+        // Reserve three layer rows in a short window and five at ordinary heights.
+        let layer_stride = LAYER_ROW + ROW_GAP;
+        let layer_list = if spec.layer_rows == 0 {
+            3. * layer_stride - ROW_GAP + (extra_height / 4.).min(2. * layer_stride)
+        } else {
+            f64::from(spec.layer_rows) * layer_stride - ROW_GAP
+        };
+        let adjustable = window_height
+            - SHELL_CHROME
+            - 2. * PANEL_GAP
+            - (color::PICKER_CHROME + 2. * INSET)
+            - BRUSH_CHROME
+            - LAYER_CHROME
+            - layer_list;
+
+        let requested_rows = usize::from(spec.brush_rows);
+        let (requested_wheel, reserved_rows) = if spec.wheel_px == 0 {
+            (
+                (104. + extra_height / 4.)
+                    .min(AUTO_WHEEL_MAX.min(content_width - AUTO_WHEEL_MARGIN)),
+                requested_rows.max(min_rows),
+            )
+        } else {
+            (f64::from(spec.wheel_px), min_rows)
+        };
+        let wheel_limit = (adjustable - reserved_rows as f64 * BRUSH_STRIDE).max(min_wheel);
+        let wheel_height = requested_wheel.min(content_width).min(wheel_limit);
+        let row_limit = ((adjustable - wheel_height) / BRUSH_STRIDE).floor() as usize;
+        let brush_rows = if requested_rows == 0 {
+            AUTO_ROWS_MAX
+        } else {
+            requested_rows
+        }
+        .min(row_limit)
+        .max(min_rows);
+        Self {
+            brush_rows,
+            wheel_height,
+        }
+    }
+}
 
 /// Small, bounded samples of the raw layer. Repaint on committed changes,
 /// including a replacement document that happens to have the same revision.
@@ -74,24 +164,6 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
     })
 }
 
-fn display_name(name: &str, limit: usize) -> String {
-    if name.chars().count() <= limit {
-        return name.to_owned();
-    }
-    let word = name.split_whitespace().next_back().unwrap_or_default();
-    let suffix = if word != name && (1..=5).contains(&word.chars().count()) {
-        format!(" {word}")
-    } else {
-        let tail = name.chars().rev().take(4).collect::<Vec<_>>();
-        tail.into_iter().rev().collect()
-    };
-    let prefix = name
-        .chars()
-        .take(limit - suffix.chars().count() - 1)
-        .collect::<String>();
-    format!("{}…{suffix}", prefix.trim_end())
-}
-
 fn lock_mark() -> impl WidgetView<App> {
     sized_box(
         canvas(|_: &mut App, _, scene, _| {
@@ -116,12 +188,6 @@ fn lock_mark() -> impl WidgetView<App> {
     .dims(14.px())
 }
 
-const INSET: f64 = 6.;
-const SECTION_GAP: f64 = 4.;
-const CONTROL: f64 = 24.;
-const ROW_GAP: f64 = 2.;
-const LAYER_ROW: f64 = 28.;
-
 fn dock_icon(
     glyph: Icon,
     name: &'static str,
@@ -145,43 +211,59 @@ fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl
     .border_width(0.px())
 }
 
-fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
+fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
     let shelf = &app.shelf;
-    let rows = if app.short { 2 } else { 3 };
     let (page, pages, indices) = shelf.dock_page(rows);
     let categories = studio::CATEGORIES;
+    let category = shelf.dock_category();
     let current = categories
         .iter()
-        .position(|(_, c)| *c == shelf.dock_category())
+        .position(|(_, c)| *c == category)
         .unwrap_or(0);
-    let category = if current == 0 {
-        "Quick"
-    } else {
-        categories[current].0
+    let caption = category.map_or("Quick", |_| categories[current].0);
+    let step = move |glyph, name, index: usize| {
+        dock_icon(glyph, name, false, move |a| {
+            if !locked(a) {
+                a.shelf.browse(categories[index].1);
+            }
+        })
     };
-    let step = move |caption, index: usize| {
+    let header = flex_row((
+        step(
+            Icon::ChevronLeft,
+            "Previous brush category",
+            (current + categories.len() - 1) % categories.len(),
+        ),
         button(
-            label(caption).text_size(17.).color(FG),
+            label(caption)
+                .text_size(12.)
+                .color(FG)
+                .line_break_mode(LineBreaking::Clip),
             move |a: &mut App| {
                 if !locked(a) {
-                    a.shelf.browse(categories[index].1);
+                    a.dispatch(Brushes);
+                    if matches!(a.overlay, Overlay::Brushes) {
+                        a.shelf.filter(category);
+                    }
                 }
             },
         )
-        .dims(CONTROL.px())
+        .height(CONTROL.px())
         .padding(0.px())
         .background_color(RAISED)
         .border_width(0.px())
         .corner_radius(5.px())
-    };
-    let header = flex_row((
-        step("‹", (current + categories.len() - 1) % categories.len()),
-        label(category).text_size(12.).color(FG).flex(1.),
-        step("›", (current + 1) % categories.len()),
+        .flex(1.),
+        step(
+            Icon::ChevronRight,
+            "Next brush category",
+            (current + 1) % categories.len(),
+        ),
         button(
             label(format!("{}/{}", page + 1, pages))
-                .text_size(11.5)
-                .color(MUTED),
+                .text_size(11.)
+                .color(MUTED)
+                .line_break_mode(LineBreaking::Clip),
             move |a: &mut App| {
                 if !locked(a) {
                     a.shelf.next_dock_page(rows)
@@ -189,13 +271,12 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
             },
         )
         .disabled(pages == 1)
-        .dims((34.px(), CONTROL.px()))
+        .dims((44.px(), CONTROL.px()))
         .padding(0.px())
         .background_color(PANEL)
         .border_width(0.px()),
-        dock_icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
     ))
-    .gap(ROW_GAP.px());
+    .gap(4.px());
     let empty = indices.is_empty();
     let entries = indices
         .into_iter()
@@ -212,7 +293,7 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
                 flex_row((
                     sized_box(studio::named_preview(settings, recipe.name.clone()))
                         .dims((44.px(), 18.px())),
-                    label(display_name(&recipe.name, 12))
+                    label(recipe.name.clone())
                         .text_size(11.5)
                         .color(ink)
                         .line_break_mode(LineBreaking::Clip)
@@ -221,7 +302,7 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
                         .text_size(11.)
                         .color(if selected { MINT } else { MUTED }),
                 ))
-                .gap(4.px()),
+                .gap(6.px()),
                 move |a: &mut App| {
                     if !locked(a) {
                         a.select_brush(index)
@@ -229,7 +310,7 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
                 },
             )
             .height(CONTROL.px())
-            .padding(Padding::from_vh(2.px(), 5.px()))
+            .padding(Padding::from_vh(2.px(), 6.px()))
             .corner_radius(6.px())
             .border(if selected { MINT } else { RAISED }, 1.px())
             .background_color(if selected { ACTIVE } else { RAISED })
@@ -242,13 +323,15 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(ROW_GAP.px())
-    .height((CONTROL + rows as f64 * (CONTROL + ROW_GAP)).px())
+    .height((BRUSH_CHROME + rows as f64 * BRUSH_STRIDE).px())
+    .padding(INSET.px())
+    .background_color(PANEL)
+    .corner_radius(6.px())
 }
 
-pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
-    let content_width = width - 2. * INSET;
+fn layers(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
-    let locked = locked(app);
+    let is_locked = locked(app);
     let rows = s
         .document
         .layers
@@ -257,9 +340,7 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
         .map(|layer| {
             let id = layer.id;
             let selected = s.active() == id;
-            let name_limit = if layer.locked { 10 } else { 13 };
             let vector = if layer.is_vector() { "◇ " } else { "" };
-            let caption = display_name(&layer.name, name_limit - vector.chars().count());
             let (glyph, name) = if layer.visible {
                 (Icon::Visible, "Hide layer")
             } else {
@@ -272,7 +353,7 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
             };
             flex_row((
                 dock_icon(glyph, name, false, move |a| {
-                    if !locked {
+                    if !locked(a) {
                         a.editor.session.toggle(id)
                     }
                 }),
@@ -282,7 +363,7 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
                             .dims((30.px(), 20.px()))
                             .background_color(MUTED)
                             .corner_radius(4.px()),
-                        label(format!("{vector}{caption}"))
+                        label(format!("{vector}{}", layer.name))
                             .text_size(12.)
                             .color(if selected {
                                 MINT
@@ -295,18 +376,23 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
                             .flex(1.),
                         layer.locked.then(lock_mark),
                     ))
-                    .gap(4.px()),
-                    move |a: &mut App| a.editor.session.select(id),
+                    .gap(6.px()),
+                    move |a: &mut App| {
+                        if !locked(a) {
+                            a.editor.session.select(id);
+                        }
+                    },
                 )
-                .disabled(locked)
+                .disabled(is_locked)
                 .background_color(surface)
-                .height(LAYER_ROW.px())
+                .height((LAYER_ROW - 2.).px())
                 .corner_radius(8.px())
                 .border_width(0.px())
-                .padding(3.px())
+                .padding(Padding::from_vh(2.px(), 3.px()))
                 .flex(1.),
             ))
-            .gap(ROW_GAP.px())
+            .gap(4.px())
+            .height(LAYER_ROW.px())
             .background_color(surface)
             .corner_radius(6.px())
             .border(
@@ -320,22 +406,7 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
         })
         .collect::<Vec<_>>();
 
-    let tools = (!app.layers_only).then(|| {
-        flex_col((
-            color::picker(app, locked, content_width),
-            divider(),
-            shortcuts(app),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(SECTION_GAP.px())
-        .padding(INSET.px())
-        .background_color(PANEL)
-    });
     let header = flex_row((
-        label(format!("Layers  {}", s.document.layers.len()))
-            .text_size(12.5)
-            .color(FG),
-        FlexSpacer::Flex(1.),
         dock_icon(
             Icon::Layers,
             if app.layers_only {
@@ -344,19 +415,40 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
                 "Show layers only"
             },
             app.layers_only,
-            |app| app.layers_only = !app.layers_only,
+            |app| {
+                if !locked(app) {
+                    app.layers_only = !app.layers_only;
+                }
+            },
         ),
+        label("Layers").text_size(13.).color(FG),
+        sized_box(
+            label(s.document.layers.len().to_string())
+                .text_size(11.)
+                .color(MINT),
+        )
+        .padding(Padding::from_vh(1.px(), 4.px()))
+        .background_color(ACTIVE)
+        .corner_radius(5.px()),
+        FlexSpacer::Flex(1.),
         dock_icon(Icon::Copy, "Duplicate layer", false, |a| {
             a.dispatch(Duplicate)
         }),
         dock_icon(Icon::Add, "New layer", false, |a| a.dispatch(LayerMenu)),
         dock_icon(Icon::Bin, "Delete layer", false, |a| a.dispatch(Delete)),
     ))
-    .gap(ROW_GAP.px())
-    .padding(Padding::from_vh(3.px(), INSET.px()))
-    .background_color(Color::from_rgb8(42, 48, 55));
+    .gap(if app.layout_spec().width >= 196 {
+        5.px()
+    } else {
+        ROW_GAP.px()
+    })
+    .height(LAYER_HEADER.px())
+    .padding(Padding::from_vh(2.px(), 4.px()))
+    .corner_radius(6.px())
+    .background_color(Color::from_rgb8(44, 57, 62));
     let layer = s.current_layer();
-    let layers = flex_col((
+    flex_col((
+        header,
         flex_row((
             label(if layer.is_vector() {
                 "Vector"
@@ -373,15 +465,21 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
             ),
             layer_action(format!("{:?}  ›", layer.blend), false, CycleBlend),
         ))
-        .gap(ROW_GAP.px()),
-        parameter(
-            "Opacity",
+        .height(CONTROL.px())
+        .gap(4.px()),
+        sized_box(parameter(
+            Some("Opacity"),
             layer.opacity as u32,
             0..=100,
             "%",
-            |a, v| a.editor.session.layer_opacity(v as u8),
-            locked,
-        ),
+            |a, v| {
+                if !locked(a) {
+                    a.editor.session.layer_opacity(v as u8);
+                }
+            },
+            is_locked,
+        ))
+        .height(OPACITY_ROW.px()),
         portal(
             flex_col(rows)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -405,13 +503,91 @@ pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
             FlexSpacer::Flex(1.),
             dock_icon(Icon::Side, "Switch panel side", false, |a| a.dispatch(Dock)),
         ))
+        .height(CONTROL.px())
         .gap(ROW_GAP.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(SECTION_GAP.px())
+    .gap(LAYER_GAP.px())
     .padding(INSET.px())
-    .background_color(Color::from_rgb8(20, 23, 27));
-    flex_col((tools, header, layers.flex(1.)))
+    .background_color(Color::from_rgb8(23, 27, 32))
+    .border(Color::from_rgb8(61, 78, 83), 1.px())
+    .corner_radius(8.px())
+}
+
+fn panel_preview(
+    view: impl WidgetView<App>,
+    panel: Panel,
+    selection: Option<Panel>,
+) -> impl WidgetView<App> {
+    let target = selection.map(|selected| {
+        let (outline, tint) = if panel == selected {
+            (
+                Color::from_rgb8(250, 182, 80),
+                Color::from_rgba8(250, 182, 80, 33),
+            )
+        } else {
+            (MINT, Color::from_rgba8(129, 231, 194, 24))
+        };
+        button(
+            zstack((
+                sized_box(label(panel.label()).text_size(11.).color(outline))
+                    .background_color(BASE)
+                    .padding(Padding::from_vh(2.px(), 5.px()))
+                    .corner_radius(4.px())
+                    .alignment(UnitPoint::BOTTOM_RIGHT),
+            ))
+            .dims(Dim::Stretch),
+            move |a: &mut App| a.select_panel(panel),
+        )
+        .dims(Dim::Stretch)
+        .padding(4.px())
+        .background_color(tint)
+        .border(outline, 1.px())
+        .corner_radius(6.px())
+    });
+    zstack((sized_box(view).dims(Dim::Stretch), target))
+}
+
+pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
+    let spec = app.layout_spec();
+    let selection = app.layout_selection();
+    let content_width = width - 2. * INSET;
+    let dimensions = DockDimensions::fit(spec, app.window_height, content_width);
+    let sections = spec.order.map(|panel| {
+        let view = match panel {
+            Panel::Color => {
+                if app.layers_only && selection.is_none() {
+                    return None;
+                }
+                sized_box(color::picker(
+                    app,
+                    locked(app),
+                    content_width,
+                    dimensions.wheel_height,
+                ))
+                .height((dimensions.wheel_height + color::PICKER_CHROME + 2. * INSET).px())
+                .padding(INSET.px())
+                .background_color(PANEL)
+                .corner_radius(6.px())
+                .boxed()
+            }
+            Panel::Brushes => {
+                if app.layers_only && selection.is_none() {
+                    return None;
+                }
+                shortcuts(app, dimensions.brush_rows).boxed()
+            }
+            Panel::Layers => layers(app).boxed(),
+        };
+        let section = panel_preview(view, panel, selection);
+        Some(if panel == Panel::Layers {
+            section.flex(1.)
+        } else {
+            section.flex(0.)
+        })
+    });
+    flex_col(sections)
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(0.px())
+        .gap(PANEL_GAP.px())
+        .background_color(BASE)
 }

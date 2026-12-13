@@ -1,18 +1,31 @@
 //! Map OS samples into editor actions and keep device preferences independent
 //! of any open document or practice sheet.
-use xilem::kurbo::Point;
+use std::mem;
 
-use crate::{config::Command, editor::Tool};
+use xilem::kurbo::Point;
+use xilem::masonry::core::PointerType;
+
+use crate::{brush::Sample, config::Command, editor::Tool};
 
 use super::{App, Overlay, Page, widgets::PointerAreaAction};
+
+mod pressure;
+
+pub(super) use pressure::{Calibration, Curve, Response};
 
 #[derive(Default)]
 pub(super) struct PenInput {
     pub settings: TabletSettings,
     pub draft: TabletSettings,
+    pub source: Option<PointerType>,
     changed: bool,
     pending_tap: Option<(Point, f64)>,
-    eraser_return: Option<Tool>,
+    eraser: Option<PenEraser>,
+}
+
+enum PenEraser {
+    Canvas(Tool),
+    Practice(Tool),
 }
 
 impl PenInput {
@@ -37,37 +50,84 @@ impl PenInput {
     pub fn cancel_tap(&mut self) {
         self.pending_tap = None;
     }
+
+    pub fn erasing(&self) -> bool {
+        self.eraser.is_some()
+    }
 }
 
 impl App {
+    fn accepts_drawing_input(&self) -> bool {
+        (self.page == Page::Canvas || (self.page == Page::Training && self.practice.is_some()))
+            && matches!(self.overlay, Overlay::None)
+            && !matches!(self.pending, Some(Command::Open | Command::Fill))
+    }
+
+    /// Only consecutive moves within a live raster stroke can share stamp work.
+    /// Leave gesture changes, pen-up, touch taps and cancellation to pointer().
+    pub(super) fn paint_motion(&mut self, events: &[PointerAreaAction]) -> bool {
+        if !self.accepts_drawing_input()
+            || self.pen.pending_tap.is_some()
+            || !events
+                .iter()
+                .all(|e| matches!(e, PointerAreaAction::Moved { .. }))
+        {
+            return false;
+        }
+        let curve = self.pen.settings.curve;
+        let editor = self.drawing_editor();
+        if !editor.session.drawing() {
+            return false;
+        }
+        let samples = events.iter().map(|event| {
+            let PointerAreaAction::Moved { point, pressure } = *event else {
+                unreachable!()
+            };
+            Sample {
+                position: editor.canvas.document_point(point),
+                pressure: curve.map(pressure),
+            }
+        });
+        if let Err(error) = editor.session.input_packet(samples) {
+            self.notice = error.into();
+        }
+        true
+    }
+
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
         let practice = self.page == Page::Training && self.practice.is_some();
-        if (!practice && self.page != Page::Canvas)
-            || !matches!(self.overlay, Overlay::None)
-            || matches!(self.pending, Some(Command::Open | Command::Fill))
-        {
+        let ended = matches!(
+            action,
+            PointerAreaAction::Released { .. } | PointerAreaAction::Cancelled
+        );
+        if !self.accepts_drawing_input() {
+            if ended {
+                self.restore_pen_tool();
+            }
             return;
         }
         let Some(action) = self.route_touch(self.pen.settings.adjust(action), practice) else {
             return;
         };
         let action = if let PointerAreaAction::EraserPressed { point, pressure } = action {
-            if self.held_key.is_some() || self.drawing_editor().busy() {
+            if self.held_key.is_some() || self.pen.erasing() || self.drawing_editor().busy() {
                 return;
             }
             self.picking_layer = false;
-            self.pen.eraser_return = Some(self.drawing_editor().session.tool);
-            self.drawing_editor().session.tool = Tool::Eraser;
+            let session = &mut self.drawing_editor().session;
+            let previous = mem::replace(&mut session.tool, Tool::Eraser);
+            self.pen.eraser = Some(if practice {
+                PenEraser::Practice(previous)
+            } else {
+                PenEraser::Canvas(previous)
+            });
             PointerAreaAction::Pressed { point, pressure }
         } else {
             action
         };
         self.canvas_pointer(action, practice);
-        if matches!(
-            action,
-            PointerAreaAction::Released { .. } | PointerAreaAction::Cancelled
-        ) {
-            self.restore_pen_tool()
+        if ended {
+            self.restore_pen_tool();
         }
     }
     // A second contact cancels an in-progress stroke. Single-tap tools have
@@ -107,8 +167,22 @@ impl App {
 
     pub(super) fn restore_pen_tool(&mut self) {
         self.pen.pending_tap = None;
-        if let Some(tool) = self.pen.eraser_return.take() {
-            self.drawing_editor().session.tool = tool
+        let (editor, previous) = match self.pen.eraser.take() {
+            Some(PenEraser::Canvas(tool)) => (&mut self.editor, tool),
+            Some(PenEraser::Practice(tool)) => {
+                let Some(practice) = self.practice.as_mut() else {
+                    return;
+                };
+                (&mut practice.editor, tool)
+            }
+            None => return,
+        };
+        if editor.session.tool == Tool::Eraser {
+            // A release blocked by an overlay may not have reached the stroke.
+            if editor.busy() {
+                editor.cancel();
+            }
+            editor.session.tool = previous;
         }
     }
 }
@@ -119,14 +193,6 @@ pub(super) enum TouchMode {
     Navigate,
     Draw,
     Ignore,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(super) enum Response {
-    Soft,
-    #[default]
-    Linear,
-    Firm,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,12 +220,7 @@ impl TabletSettings {
             | EraserPressed { pressure, .. }
             | Moved { pressure, .. }
             | Released { pressure, .. } => {
-                let p = pressure.clamp(0., 1.);
-                *pressure = match self.curve {
-                    Response::Soft => p.sqrt(),
-                    Response::Linear => p,
-                    Response::Firm => p * p,
-                };
+                *pressure = self.curve.map(*pressure);
             }
             Navigate { radians, .. } if !self.rotate => *radians = 0.,
             _ => {}
@@ -167,16 +228,19 @@ impl TabletSettings {
         input
     }
     pub fn encode(self) -> String {
-        format!(
-            "tablet-1 {:?} {:?} {}\n",
-            self.touch, self.curve, self.rotate
-        )
+        let response = match self.curve {
+            Response::Custom(c) => format!("Custom {} {}", c.midpoint, c.full),
+            preset => format!("{preset:?}"),
+        };
+        format!("tablet-2 {:?} {response} {}\n", self.touch, self.rotate)
     }
     pub fn decode(text: &str) -> Option<Self> {
         let mut fields = text.split_whitespace();
-        if fields.next()? != "tablet-1" {
-            return None;
-        }
+        let custom = match fields.next()? {
+            "tablet-1" => false,
+            "tablet-2" => true,
+            _ => return None,
+        };
         let touch = match fields.next()? {
             "Navigate" => TouchMode::Navigate,
             "Draw" => TouchMode::Draw,
@@ -187,6 +251,11 @@ impl TabletSettings {
             "Soft" => Response::Soft,
             "Linear" => Response::Linear,
             "Firm" => Response::Firm,
+            "Fixed" if custom => Response::Fixed,
+            "Custom" if custom => Response::Custom(Curve::checked(
+                fields.next()?.parse().ok()?,
+                fields.next()?.parse().ok()?,
+            )?),
             _ => return None,
         };
         let rotate = fields.next()?.parse().ok()?;
@@ -201,7 +270,16 @@ impl TabletSettings {
 #[test]
 fn tablet_settings_are_bounded_and_round_trip() {
     use PointerAreaAction::*;
-    for curve in [Response::Soft, Response::Linear, Response::Firm] {
+    for curve in [
+        Response::Soft,
+        Response::Linear,
+        Response::Firm,
+        Response::Fixed,
+        Response::Custom(Curve {
+            midpoint: 60,
+            full: 50,
+        }),
+    ] {
         let settings = TabletSettings {
             touch: TouchMode::Draw,
             curve,
@@ -220,10 +298,13 @@ fn tablet_settings_are_bounded_and_round_trip() {
                 Response::Soft => 0.5,
                 Response::Linear => 0.25,
                 Response::Firm => 0.0625,
+                Response::Fixed => 1.,
+                Response::Custom(_) => 0.6,
             }
         );
     }
     assert!(TabletSettings::decode("tablet-1 Draw Linear false garbage").is_none());
+    assert!(TabletSettings::decode("tablet-2 Draw Custom 95 0 false").is_none());
 }
 
 #[test]
@@ -237,4 +318,41 @@ fn late_read_preserves_draft_and_cannot_overwrite_apply() {
     pen.load("tablet-1 Ignore Linear false");
     assert_eq!(pen.settings.curve, Response::Firm);
     assert_eq!(TabletSettings::decode(&saved), Some(pen.settings));
+}
+
+#[cfg(test)]
+mod tests {
+    use xilem::kurbo::{Point, Size};
+
+    use crate::app::root::AppEvents;
+
+    use super::{App, Command, PointerAreaAction, Tool};
+
+    #[test]
+    fn pen_override_restores_tool_after_focus_loss_and_releases_outside_the_page() {
+        let mut app = App::new();
+        app.editor.canvas.resize(Size::new(800., 600.));
+        app.dispatch(Command::Hand);
+
+        let erase = PointerAreaAction::EraserPressed {
+            point: Point::ORIGIN,
+            pressure: 1.,
+        };
+        app.pointer(erase);
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        assert!(!app.editor.busy());
+        app.dispatch(Command::Brush);
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        app.pointer(PointerAreaAction::Released {
+            point: Point::ORIGIN,
+            pressure: 1.,
+        });
+        assert_eq!(app.editor.tool(), Tool::Hand);
+
+        app.pointer(erase);
+        assert!(app.event(AppEvents::FocusChanged(false)));
+        assert_eq!(app.editor.tool(), Tool::Hand);
+        assert!(!app.pen.erasing());
+        assert!(!app.dirty());
+    }
 }

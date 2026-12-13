@@ -24,6 +24,7 @@ mod components;
 mod files;
 mod input;
 mod layout;
+mod layouts;
 mod reference;
 mod root;
 mod screens;
@@ -37,6 +38,7 @@ use activity::Activity;
 use components::NewDocumentForm;
 pub(crate) use layout::theme;
 use layout::{FrameForm, PreviewCache, TestPad};
+use layouts::{LayoutDraft, Layouts};
 use reference::Reference;
 use root::AppRootView;
 use screens::EditorScreen;
@@ -101,6 +103,7 @@ enum Overlay {
     Colors,
     Rename,
     LayerMenu,
+    Layouts(LayoutDraft),
     Library,
     Export,
     Keys(QuickKeys),
@@ -141,7 +144,9 @@ pub struct App {
     private_origin: bool,
     picking_layer: bool,
     layers_only: bool,
-    dock_left: bool,
+    layouts: Layouts,
+    window_width: f64,
+    window_height: f64,
     leader: bool,
     shelf: Shelf,
     brush_name: String,
@@ -178,12 +183,15 @@ impl Default for App {
 impl App {
     pub fn new() -> Self {
         let doc = Document::new("Untitled".into(), 1600, 1000).expect("valid preset");
+        let shelf = Shelf::default();
+        let mut editor = EditorScreen::new(doc);
+        editor.session.brush = shelf.active().brush;
         Self {
             activity: Default::default(),
             running: true,
             window: WindowId::next(),
             practice: None,
-            editor: EditorScreen::new(doc),
+            editor,
             config: EditorConfig::default(),
             page: Page::Canvas,
             frame: Default::default(),
@@ -210,9 +218,11 @@ impl App {
             private_origin: false,
             picking_layer: false,
             layers_only: false,
-            dock_left: false,
+            layouts: Layouts::default(),
+            window_width: 1280.,
+            window_height: 800.,
             leader: false,
-            shelf: Shelf::default(),
+            shelf,
             brush_name: String::new(),
             previews: Default::default(),
             test_pad: Default::default(),
@@ -241,6 +251,10 @@ impl App {
                     if let Ok(settings) = spawn_blocking(workspace::load_editor_settings).await {
                         let _ = proxy.message(Reply::EditorSettings(settings));
                     }
+                    let layouts = spawn_blocking(workspace::load_layouts)
+                        .await
+                        .unwrap_or_else(|_| Err(Error::other("Cannot load layouts")));
+                    let _ = proxy.message(Reply::LayoutsLoaded(layouts));
                     if let Ok(Ok(data)) = spawn_blocking(workspace::load_keys).await {
                         let _ = proxy.message(Reply::KeysLoaded(data));
                     }
@@ -293,7 +307,7 @@ impl App {
     fn select_brush(&mut self, index: usize) {
         self.shelf.choose(index, &mut self.editor.session.brush);
         if matches!(self.overlay, Overlay::Brushes) {
-            self.shelf.browse(self.shelf.category);
+            self.shelf.browse(Some(self.shelf.active().category));
         }
         self.editor.session.tool = Tool::Brush;
         self.overlay = Overlay::None;

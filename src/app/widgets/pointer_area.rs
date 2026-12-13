@@ -17,9 +17,11 @@ use xilem::{Pod, ViewCtx};
 
 use crate::{App, app::TouchMode};
 
+mod cursor;
 mod motion;
 mod touch;
 
+pub use cursor::PointerCursor;
 use motion::Motion;
 use touch::{Finger, Touch};
 
@@ -70,17 +72,49 @@ pub enum PointerAreaAction {
 pub enum PointerPacket {
     Single(PointerAreaAction),
     Motion(Vec<PointerAreaAction>),
+    Down {
+        source: PointerType,
+        cancel_previous: bool,
+        action: Option<PointerAreaAction>,
+    },
+}
+
+impl PointerPacket {
+    fn dispatch(self, app: &mut App, mut callback: impl FnMut(&mut App, PointerAreaAction)) {
+        match self {
+            Self::Single(action) => callback(app, action),
+            Self::Motion(actions) => {
+                for action in actions {
+                    callback(app, action);
+                }
+            }
+            Self::Down {
+                source,
+                cancel_previous,
+                action,
+            } => {
+                if cancel_previous {
+                    callback(app, PointerAreaAction::Cancelled);
+                }
+                app.pen.source = Some(source);
+                if let Some(action) = action {
+                    callback(app, action);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct PointerArea {
-    cursor_radius: Option<f64>,
+    cursor: Option<PointerCursor>,
     cursor_at: Option<Point>,
     contact: Option<PointerInfo>,
     contact_button: Option<PointerButton>,
     capture_interrupted: bool,
     pressure: f64,
     touch_mode: Option<TouchMode>,
+    track_source: bool,
     touch: Touch,
     motion: Motion,
 }
@@ -93,9 +127,11 @@ fn pressure(pointer: PointerInfo, raw: f32) -> f64 {
     }
 }
 
-fn submit(ctx: &mut EventCtx<'_>, action: Option<PointerAreaAction>) {
-    if let Some(action) = action {
-        ctx.submit_action::<PointerPacket>(PointerPacket::Single(action));
+fn contact_source(event: &PointerButtonEvent) -> PointerType {
+    if event.button == Some(PointerButton::PenEraser) {
+        PointerType::Pen
+    } else {
+        event.pointer.pointer_type
     }
 }
 
@@ -108,6 +144,60 @@ fn finger(ctx: &EventCtx<'_>, pointer: PointerInfo, state: &PointerState) -> Fin
 }
 
 impl PointerArea {
+    fn submit_down(
+        &self,
+        ctx: &mut EventCtx<'_>,
+        source: PointerType,
+        cancel_previous: bool,
+        action: Option<PointerAreaAction>,
+    ) {
+        let packet = match (self.track_source, cancel_previous, action) {
+            (true, cancel_previous, action) => PointerPacket::Down {
+                source,
+                cancel_previous,
+                action,
+            },
+            (false, true, Some(action)) => {
+                PointerPacket::Motion(vec![PointerAreaAction::Cancelled, action])
+            }
+            (false, true, None) => PointerPacket::Single(PointerAreaAction::Cancelled),
+            (false, false, Some(action)) => PointerPacket::Single(action),
+            (false, false, None) => return,
+        };
+        ctx.submit_action::<PointerPacket>(packet);
+    }
+
+    fn cursor_icon(&self) -> CursorIcon {
+        self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
+            cursor.icon(self.contact.is_some())
+        })
+    }
+
+    fn update_cursor_position(&mut self, ctx: &mut EventCtx<'_>, event: &PointerEvent) {
+        let Some(cursor) = self.cursor else {
+            return;
+        };
+        let at = match event {
+            PointerEvent::Move(event) if event.pointer.pointer_type != PointerType::Touch => {
+                Some(ctx.local_position(event.current.position))
+            }
+            PointerEvent::Down(event) | PointerEvent::Up(event)
+                if event.pointer.pointer_type != PointerType::Touch =>
+            {
+                Some(ctx.local_position(event.state.position))
+            }
+            PointerEvent::Cancel(_) | PointerEvent::Down(_) => None,
+            _ => return,
+        };
+        // Keep the last position for tool changes without sending an App action for hover.
+        if self.cursor_at != at {
+            self.cursor_at = at;
+            if cursor.has_footprint() {
+                ctx.request_paint_only();
+            }
+        }
+    }
+
     fn on_touch(&mut self, ctx: &mut EventCtx<'_>, event: &PointerEvent, mode: TouchMode) -> bool {
         let pointer = match event {
             PointerEvent::Down(event) | PointerEvent::Up(event) => event.pointer,
@@ -130,23 +220,13 @@ impl PointerArea {
         }
         match event {
             PointerEvent::Down(event) => {
-                let cancelled = if !captured {
-                    self.touch.end(None)
-                } else {
-                    None
-                };
+                let cancel_previous = !captured && self.touch.end(None).is_some();
                 let action = self.touch.press(finger(ctx, pointer, &event.state), mode);
                 if self.touch.active() {
                     ctx.capture_pointer();
                 }
                 self.motion.flush(ctx);
-                if let (Some(cancelled), Some(action)) = (cancelled, action) {
-                    ctx.submit_action::<PointerPacket>(PointerPacket::Motion(vec![
-                        cancelled, action,
-                    ]));
-                } else {
-                    submit(ctx, cancelled.or(action));
-                }
+                self.submit_down(ctx, PointerType::Touch, cancel_previous, action);
             }
             PointerEvent::Move(update) if captured => {
                 for sample in update
@@ -177,7 +257,7 @@ impl Widget for PointerArea {
         Self: Sized;
 
     fn get_cursor(&self, _: &QueryCtx<'_>, _: Point) -> CursorIcon {
-        CursorIcon::Crosshair
+        self.cursor_icon()
     }
 
     fn on_pointer_event(
@@ -186,17 +266,11 @@ impl Widget for PointerArea {
         _: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
+        self.update_cursor_position(ctx, event);
         if let Some(mode) = self.touch_mode
             && self.on_touch(ctx, event, mode)
         {
             return;
-        }
-        // Hover repaints only this overlay. It never dispatches an App action.
-        if self.cursor_radius.is_some()
-            && let PointerEvent::Move(update) = event
-        {
-            self.cursor_at = Some(ctx.local_position(update.current.position));
-            ctx.request_paint_only()
         }
         match event {
             PointerEvent::Move(PointerUpdate {
@@ -280,14 +354,21 @@ impl Widget for PointerArea {
                 && !self.touch.active() =>
             {
                 let point = ctx.local_position(state.position);
-                submit(ctx, Some(PointerAreaAction::SampleInk { point }));
+                self.submit_down(
+                    ctx,
+                    PointerType::Pen,
+                    false,
+                    Some(PointerAreaAction::SampleInk { point }),
+                );
                 ctx.set_handled();
             }
-            PointerEvent::Down(PointerButtonEvent {
-                button,
-                pointer,
-                state,
-            }) if (self.contact.is_none() || !ctx.is_pointer_capture_target())
+            PointerEvent::Down(
+                event @ PointerButtonEvent {
+                    button,
+                    pointer,
+                    state,
+                },
+            ) if (self.contact.is_none() || !ctx.is_pointer_capture_target())
                 && (*button == Some(PointerButton::Primary)
                     || (self.touch_mode.is_some()
                         && *button == Some(PointerButton::PenEraser))
@@ -297,9 +378,11 @@ impl Widget for PointerArea {
                             PointerType::Touch | PointerType::Pen
                         ))) =>
             {
-                let pen = pointer.pointer_type == PointerType::Pen
-                    || *button == Some(PointerButton::PenEraser);
-                if self.touch.active() && !pen && ctx.is_pointer_capture_target() {
+                let source = contact_source(event);
+                if self.touch.active()
+                    && source != PointerType::Pen
+                    && ctx.is_pointer_capture_target()
+                {
                     return;
                 }
                 self.motion.flush(ctx);
@@ -321,14 +404,10 @@ impl Widget for PointerArea {
                         point,
                     }
                 };
-                if cancelled {
-                    ctx.submit_action::<Self::Action>(PointerPacket::Motion(vec![
-                        PointerAreaAction::Cancelled,
-                        action,
-                    ]));
-                } else {
-                    submit(ctx, Some(action));
-                }
+                self.submit_down(ctx, source, cancelled, Some(action));
+            }
+            PointerEvent::Down(event) if self.contact.is_none() && !self.touch.active() => {
+                self.submit_down(ctx, contact_source(event), false, None);
             }
             PointerEvent::Up(PointerButtonEvent {
                 button,
@@ -402,23 +481,8 @@ impl Widget for PointerArea {
     }
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, painter: &mut Painter<'_>) {
-        use xilem::{
-            Color,
-            kurbo::{Circle, Stroke},
-        };
-        if let (Some(center), Some(radius)) = (self.cursor_at, self.cursor_radius)
-            && radius >= 2.
-        {
-            painter.push_fill_clip(ctx.border_box());
-            for (width, color) in [
-                (2.5, Color::from_rgba8(0, 0, 0, 155)),
-                (1., Color::from_rgba8(255, 255, 255, 218)),
-            ] {
-                painter
-                    .stroke(Circle::new(center, radius), &Stroke::new(width), color)
-                    .draw();
-            }
-            painter.pop_clip();
+        if let (Some(cursor), Some(center)) = (self.cursor, self.cursor_at) {
+            cursor.paint(painter, ctx.border_box(), center);
         }
     }
 
@@ -429,7 +493,47 @@ impl Widget for PointerArea {
     fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, _: &mut Node) {}
 }
 
-pub struct PointerAreaView<F>(pub F, pub Option<f64>, pub Option<TouchMode>);
+type MotionHandler = fn(&mut App, &[PointerAreaAction]) -> bool;
+
+pub struct PointerAreaView<F> {
+    callback: F,
+    motion: Option<MotionHandler>,
+    cursor: Option<PointerCursor>,
+    touch_mode: Option<TouchMode>,
+    track_source: bool,
+}
+
+impl<F> PointerAreaView<F> {
+    pub fn new(callback: F) -> Self {
+        Self {
+            callback,
+            motion: None,
+            cursor: None,
+            touch_mode: None,
+            track_source: false,
+        }
+    }
+
+    pub fn canvas(
+        callback: F,
+        motion: MotionHandler,
+        cursor: PointerCursor,
+        touch_mode: TouchMode,
+    ) -> Self {
+        Self {
+            callback,
+            motion: Some(motion),
+            cursor: Some(cursor),
+            touch_mode: Some(touch_mode),
+            track_source: true,
+        }
+    }
+
+    pub fn track_source(mut self) -> Self {
+        self.track_source = true;
+        self
+    }
+}
 
 impl<F> ViewMarker for PointerAreaView<F> {}
 
@@ -444,8 +548,9 @@ where
         (
             ctx.with_action_widget(|ctx| {
                 ctx.create_pod(PointerArea {
-                    cursor_radius: self.1,
-                    touch_mode: self.2,
+                    cursor: self.cursor,
+                    touch_mode: self.touch_mode,
+                    track_source: self.track_source,
                     ..Default::default()
                 })
             }),
@@ -461,11 +566,13 @@ where
         mut element: Mut<'_, Self::Element>,
         _: &mut App,
     ) {
-        element.widget.touch_mode = self.2;
-        if element.widget.cursor_radius != self.1 {
-            element.widget.cursor_radius = self.1;
-            if self.1.is_none() {
-                element.widget.cursor_at = None;
+        element.widget.touch_mode = self.touch_mode;
+        element.widget.track_source = self.track_source;
+        if element.widget.cursor != self.cursor {
+            let old_icon = element.widget.cursor_icon();
+            element.widget.cursor = self.cursor;
+            if element.widget.cursor_icon() != old_icon {
+                element.ctx.request_cursor_icon_change();
             }
             element.ctx.request_paint_only();
         }
@@ -484,17 +591,69 @@ where
     ) -> MessageResult<()> {
         match message.take_message::<PointerPacket>() {
             Some(action) => {
-                match *action {
-                    PointerPacket::Single(action) => (self.0)(app, action),
-                    PointerPacket::Motion(moves) => {
-                        for action in moves {
-                            (self.0)(app, action)
-                        }
-                    }
+                if let PointerPacket::Motion(samples) = action.as_ref()
+                    && let Some(handle) = self.motion
+                    && handle(app, samples)
+                {
+                    return MessageResult::Action(());
                 }
+                action.dispatch(app, &self.callback);
                 MessageResult::Action(())
             }
             None => MessageResult::Stale,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use xilem::kurbo::Point;
+    use xilem::masonry::core::pointer::PointerInfo;
+    use xilem::masonry::core::{PointerButtonEvent, PointerState, PointerType};
+    use xilem::view::PointerButton;
+
+    use crate::App;
+
+    use super::{PointerAreaAction, PointerPacket, contact_source};
+
+    #[test]
+    fn down_changes_the_source_after_cancelling_the_previous_contact() {
+        let mut app = App::new();
+        assert_eq!(app.pen.source, None);
+        let event = PointerButtonEvent {
+            button: Some(PointerButton::PenEraser),
+            pointer: PointerInfo {
+                pointer_type: PointerType::Unknown,
+                pointer_id: None,
+                persistent_device_id: None,
+            },
+            state: PointerState::default(),
+        };
+        app.pen.source = Some(PointerType::Touch);
+        let packet = PointerPacket::Down {
+            source: contact_source(&event),
+            cancel_previous: true,
+            action: Some(PointerAreaAction::EraserPressed {
+                point: Point::ORIGIN,
+                pressure: 1.,
+            }),
+        };
+        let mut events = Vec::new();
+        packet.dispatch(&mut app, |app, action| {
+            let event = match action {
+                PointerAreaAction::Cancelled => "cancel",
+                PointerAreaAction::EraserPressed { .. } => "erase",
+                _ => panic!("unexpected contact action"),
+            };
+            events.push((event, app.pen.source));
+        });
+        assert_eq!(
+            events,
+            [
+                ("cancel", Some(PointerType::Touch)),
+                ("erase", Some(PointerType::Pen)),
+            ]
+        );
+        assert_eq!(app.pen.source, Some(PointerType::Pen));
     }
 }

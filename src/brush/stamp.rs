@@ -20,6 +20,52 @@ struct Stamp {
     radius: f64,
     pressure: f64,
 }
+
+/// A streamed stamp can rely on the previous solid core. Inside a packet,
+/// adjacent stamps share the work according to the nearest center instead.
+#[derive(Clone, Copy)]
+pub(crate) enum Neighbors {
+    Stream,
+    Packet { next: Option<Sample> },
+}
+
+/// At constant pressure a circular dab only increases coverage where its
+/// center is closer than the previous one. Intersect each scanline with
+/// their perpendicular bisector. Keep the boundary pixel on either side
+/// to avoid depending on rounding at large document coordinates.
+struct Bisector {
+    midpoint: Point,
+    dx: f64,
+    dy: f64,
+}
+
+impl Bisector {
+    fn between(previous: Point, current: Point) -> Self {
+        let direction = current - previous;
+        Self {
+            midpoint: previous.midpoint(current),
+            dx: direction.x,
+            dy: direction.y,
+        }
+    }
+
+    fn clip(&self, y: f64, left: &mut i32, right: &mut i32) {
+        let vertical = (y - self.midpoint.y) * self.dy;
+        if self.dx == 0. {
+            if vertical < 0. {
+                *right = *left;
+            }
+            return;
+        }
+        let cross = self.midpoint.x - vertical / self.dx;
+        if self.dx > 0. {
+            *left = (*left).max(cross.floor() as i32);
+        } else {
+            *right = (*right).min(cross.ceil() as i32);
+        }
+    }
+}
+
 impl Stamp {
     fn coverage(&self, dx: f64, dy: f64, x: i32, y: i32) -> u8 {
         let r = self.radius;
@@ -72,6 +118,7 @@ impl Stamp {
         &self,
         point: Point,
         previous: Option<Point>,
+        neighbors: Neighbors,
         bounds: Rect,
         emit: &mut impl FnMut(i32, i32, &[u8]),
     ) {
@@ -88,13 +135,35 @@ impl Stamp {
         // solid core of the last circular stamp can never get darker, even
         // with grain (it is anchored to document coordinates).
         let core = self.radius * f64::from(self.brush.hardness) / 100. - 0.5;
-        let previous =
-            previous.filter(|_| core >= 4. && !matches!(self.brush.tip, Tip::Air | Tip::Flat));
+        let radial = previous.filter(|_| self.brush.tip != Tip::Flat);
+        let bisector = radial.map(|p| Bisector::between(p, point));
+        let (previous, following) = match neighbors {
+            Neighbors::Stream => (
+                radial.filter(|_| core >= 4. && self.brush.tip != Tip::Air),
+                None,
+            ),
+            Neighbors::Packet { next } => {
+                // The previous dab may have delegated part of its core to us.
+                let split = next
+                    .filter(|s| s.pressure == self.pressure && self.brush.tip != Tip::Flat)
+                    .map(|s| Bisector::between(s.position, point));
+                (None, split)
+            }
+        };
         for y in top..bottom {
             let dy = y as f64 + 0.5 - point.y;
             let reach = (outer * outer - dy * dy).max(0.).sqrt();
-            let left = left.max((point.x - reach).floor() as i32);
-            let right = right.min((point.x + reach).ceil() as i32);
+            let mut left = left.max((point.x - reach).floor() as i32);
+            let mut right = right.min((point.x + reach).ceil() as i32);
+            if let Some(split) = &bisector {
+                split.clip(f64::from(y) + 0.5, &mut left, &mut right);
+            }
+            if let Some(split) = &following {
+                split.clip(f64::from(y) + 0.5, &mut left, &mut right);
+            }
+            if left >= right {
+                continue;
+            }
             let mut draw = |start: i32, end: i32| {
                 if start >= end {
                     return;
@@ -135,10 +204,11 @@ impl Brush {
             .max(0.4)
     }
 
-    pub fn spans(
+    pub(crate) fn spans(
         self,
         from: Option<Sample>,
         to: Sample,
+        neighbors: Neighbors,
         bounds: Rect,
         mut emit: impl FnMut(i32, i32, &[u8]),
     ) {
@@ -166,7 +236,7 @@ impl Brush {
                 pressure,
             };
             let point = from.position.lerp(to.position, t);
-            stamp.rows(point, previous, bounds, &mut emit);
+            stamp.rows(point, previous, neighbors, bounds, &mut emit);
             if previous.is_some() {
                 previous = Some(point);
             }
@@ -210,6 +280,11 @@ mod tests {
                 (13., -29., 0.4),
                 (46., 48., 1.),
                 (53., 54., 1.),
+                (53., 52.7, 1.),
+                (53., 56., 1.),
+                (48., 56., 1.),
+                (47.97, 55.99, 1.),
+                (16., 29., 1.),
             ] {
                 let point = Point::new(x, y);
                 let stamp = Stamp {
@@ -230,7 +305,7 @@ mod tests {
                 let last = previous
                     .filter(|s: &Sample| s.pressure == p)
                     .map(|s| s.position);
-                stamp.rows(point, last, bounds, &mut |y, x, v| {
+                stamp.rows(point, last, Neighbors::Stream, bounds, &mut |y, x, v| {
                     add(&mut actual, y, x, v)
                 });
                 for y in -64..64 {

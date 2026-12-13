@@ -23,14 +23,15 @@ mod tests;
 pub(in crate::app) use cache::PreviewCache;
 pub(super) use library::grid;
 
-pub(super) const CATEGORIES: [(&str, Option<Category>); 7] = [
-    ("All", None),
+pub(super) const CATEGORIES: [(&str, Option<Category>); 8] = [
+    ("Pencil", Some(Category::Pencils)),
     ("Ink", Some(Category::Ink)),
-    ("Sketch", Some(Category::Sketch)),
     ("Paint", Some(Category::Paint)),
-    ("Tone", Some(Category::Tone)),
+    ("Shade", Some(Category::Tone)),
     ("Hair", Some(Category::Hair)),
+    ("Dry", Some(Category::Dry)),
     ("Mine", Some(Category::Custom)),
+    ("All", None),
 ];
 
 fn adjust(app: &mut App, change: impl FnOnce(&mut Brush)) {

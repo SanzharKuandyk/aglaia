@@ -1,7 +1,7 @@
 use xilem::kurbo::Point;
 
 use crate::{
-    brush::{Brush, Sample, Tip},
+    brush::{Brush, Neighbors, Sample, Tip},
     config::EditorConfig,
     document::{Document, Frame, LayerId, MAX_SIDE, WORLD_LIMIT},
 };
@@ -10,6 +10,8 @@ use super::{Selection, Tool};
 
 mod history;
 mod layers;
+#[cfg(test)]
+mod packet_tests;
 mod paths;
 mod picking;
 mod region;
@@ -100,7 +102,14 @@ impl Session {
             Tool::Fill => return Ok(()),
             Tool::Line | Tool::Rectangle | Tool::Ellipse => {}
             Tool::Eraser => {
-                brush.ink = [0; 4];
+                // Share working size and pressure response with the paint tool.
+                // Pigment properties must not leave textured residue in the erased area.
+                brush = Brush {
+                    diameter: brush.diameter,
+                    sensitivity: brush.sensitivity,
+                    ink: [0; 4],
+                    ..Brush::default()
+                };
             }
             Tool::Brush => {}
         }
@@ -196,34 +205,73 @@ impl Session {
         self.input(at, pressure, false)
     }
     pub fn input(&mut self, at: Point, pressure: f64, released: bool) -> Result<(), &'static str> {
-        let inside = self.contains(at);
+        if !self.drawing() {
+            return Ok(());
+        }
+        let sample = self.filter_input(
+            Sample {
+                position: at,
+                pressure,
+            },
+            released,
+        );
+        self.apply_sample(sample, released, Neighbors::Stream)
+    }
+
+    fn apply_sample(
+        &mut self,
+        sample: Option<Sample>,
+        released: bool,
+        neighbors: Neighbors,
+    ) -> Result<(), &'static str> {
         let Some(stroke) = &mut self.stroke else {
             return Ok(());
         };
-        if !inside {
-            self.filtered = None;
+        let Some(sample) = sample else {
             stroke.disconnect();
             return Ok(());
-        }
-        let mut sample = Sample {
-            position: at,
-            pressure,
         };
+        if released {
+            stroke.prepare_release(sample);
+        }
+        if let Err(e) = stroke.paint_sample(&mut self.document, sample, neighbors) {
+            self.cancel();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn filter_input(&mut self, mut sample: Sample, released: bool) -> Option<Sample> {
+        if !self.contains(sample.position) {
+            self.filtered = None;
+            return None;
+        }
         if !released
             && self.tool == Tool::Brush
             && let Some(last) = self.filtered
         {
             sample = sample.stabilized(last, self.brush.smoothing, self.view_scale);
         }
-        if released {
-            stroke.prepare_release(sample);
-        }
         self.filtered = Some(sample);
-        if let Err(e) = stroke.paint(&mut self.document, sample) {
-            self.cancel();
-            return Err(e);
+        self.filtered
+    }
+
+    /// Process a packet already delivered by the OS. Look ahead only within
+    /// that packet, so the last point is always visible before the next event.
+    pub fn input_packet(
+        &mut self,
+        mut samples: impl Iterator<Item = Sample>,
+    ) -> Result<(), &'static str> {
+        let Some(first) = samples.next() else {
+            return Ok(());
+        };
+        let mut pending = self.filter_input(first, false);
+        for sample in samples {
+            let next = self.filter_input(sample, false);
+            self.apply_sample(pending, false, Neighbors::Packet { next })?;
+            pending = next;
         }
-        Ok(())
+        self.apply_sample(pending, false, Neighbors::Packet { next: None })
     }
 
     /// Keep pixels on the disposable pressure pad without retaining undo tiles.

@@ -143,9 +143,19 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
         .gap(16.px()),
         (!wide).then(|| {
             let filters = CATEGORIES.map(|(name, category)| {
-                control(name, shelf.category == category, move |a| {
-                    a.shelf.filter(category)
-                })
+                let selected = shelf.category == category;
+                button(
+                    label(name)
+                        .text_size(12.)
+                        .color(if selected { MINT } else { FG }),
+                    move |a: &mut App| a.shelf.filter(category),
+                )
+                .height(28.px())
+                .padding(5.px())
+                .corner_radius(5.px())
+                .border_width(0.px())
+                .background_color(if selected { ACTIVE } else { RAISED })
+                .flex(1.)
             });
             flex_row(Vec::from(filters)).gap(4.px())
         }),

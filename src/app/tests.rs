@@ -15,7 +15,8 @@ fn tabs_preserve_view_layer_and_history() {
     let mark = Point::new(130., 120.);
     app.editor.session.begin(mark).unwrap();
     app.editor.session.finish();
-    let ink = app.editor.session.brush.ink;
+    let ink = app.editor.session.document.sample(130, 120);
+    assert_ne!(ink, [255; 4]);
     app.editor.canvas.viewport.set_zoom(1.75);
     app.dispatch(Command::Home);
     assert_eq!(app.page, Page::Home);
@@ -178,23 +179,25 @@ fn store_new_brush_and_reopen_library_with_current_color() {
 fn reset_size_keeps_recipe_ink_opacity_and_other_brush_sizes() {
     let mut app = App::new();
     let recipe = app.shelf.active().clone();
+    assert_eq!(recipe.name, "Graphite");
+    assert_eq!(app.editor.session.brush, recipe.brush);
     app.dispatch(Command::Larger);
     app.select_brush(1);
     app.dispatch(Command::Smaller);
-    let graphite = app.editor.session.brush.diameter;
+    let round = app.editor.session.brush.diameter;
     app.select_brush(0);
-    assert_eq!(app.editor.session.brush.diameter, 18);
+    assert_eq!(app.editor.session.brush.diameter, recipe.brush.diameter + 2);
     app.editor.session.brush.opacity = 35;
     app.dispatch(Command::Swap);
     app.dispatch(Command::ResetSize);
     assert_eq!(app.shelf.active(), &recipe);
-    assert_eq!(app.editor.session.brush.diameter, 16);
+    assert_eq!(app.editor.session.brush.diameter, recipe.brush.diameter);
     assert_eq!(app.editor.session.brush.ink, [255; 4]);
     assert_eq!(app.editor.session.brush.opacity, 35);
     app.select_brush(1);
-    assert_eq!(app.editor.session.brush.diameter, graphite);
+    assert_eq!(app.editor.session.brush.diameter, round);
     app.select_brush(0);
-    assert_eq!(app.editor.session.brush.diameter, 16);
+    assert_eq!(app.editor.session.brush.diameter, recipe.brush.diameter);
 }
 
 #[test]
@@ -418,6 +421,7 @@ fn flipping_the_pen_erases_then_restores_brush() {
 #[test]
 fn line_stabilization_tracks_each_brush_without_changing_recipe_or_art() {
     let mut a = App::new();
+    a.select_brush(1);
     for value in [35, 65, 90, 0, 35] {
         a.dispatch(Command::Stabilize);
         assert_eq!(a.editor.session.brush.smoothing, value);

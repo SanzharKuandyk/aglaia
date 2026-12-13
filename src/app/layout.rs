@@ -30,6 +30,7 @@ mod dialogs;
 mod frame;
 mod home;
 mod icons;
+mod layouts;
 mod library;
 mod mixer;
 mod studio;
@@ -67,13 +68,34 @@ pub(super) fn control(
     selected: bool,
     click: impl Fn(&mut App) + Send + Sync + 'static,
 ) -> impl WidgetView<App> {
-    button(
-        label(text.into())
-            .text_size(12.5)
-            .color(if selected { BASE } else { FG }),
+    action(
+        text,
+        if selected { MINT } else { RAISED },
+        selected,
+        false,
         click,
     )
-    .background_color(if selected { MINT } else { RAISED })
+}
+
+fn action(
+    text: impl Into<String>,
+    surface: Color,
+    light: bool,
+    disabled: bool,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    button(
+        label(text.into()).text_size(12.5).color(if light {
+            BASE
+        } else if disabled {
+            MUTED
+        } else {
+            FG
+        }),
+        click,
+    )
+    .disabled(disabled)
+    .background_color(surface)
     .border_width(0.px())
     .corner_radius(7.px())
     .height(32.px())
@@ -82,7 +104,7 @@ pub(super) fn control(
 
 pub fn content(app: &App) -> impl WidgetView<App> + use<> {
     let overlay = match &app.overlay {
-        Overlay::None => None,
+        Overlay::None | Overlay::Layouts(_) => None,
         Overlay::ReviewPractice => app.practice.as_ref().map(|p| training::review(p).boxed()),
         Overlay::SavePractice => app
             .practice
@@ -101,11 +123,14 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Library => Some(library::content(app).boxed()),
         Overlay::New => Some(new_document(app).boxed()),
         Overlay::Keys(keys) => Some(quick_keys(app, keys).boxed()),
-        Overlay::Confirm(intent) => Some(confirm(*intent).boxed()),
+        Overlay::Confirm(intent) => Some(dialogs::confirm(app, *intent).boxed()),
     };
     let drawing = app.page == Page::Canvas;
     let modal = overlay.is_some();
-    let primary = if drawing {
+    let editing = app.layout_selection().is_some();
+    let primary = if let Overlay::Layouts(draft) = &app.overlay {
+        layouts::mode(app, draft).boxed()
+    } else if drawing {
         workspace::content(app).boxed()
     } else if app.page == Page::Training {
         training::content(app).boxed()
@@ -115,9 +140,9 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
         home::content(app).boxed()
     };
     let shell = flex_col((
-        header(app),
+        (!editing).then(|| header(app)),
         primary.flex(1.),
-        (drawing && !app.focus_mode).then(|| workspace::footer(app)),
+        (drawing && !editing && !app.focus_mode).then(|| workspace::footer(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
@@ -153,6 +178,8 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
     });
     resize_observer(
         |app: &mut App, size| {
+            app.window_width = size.width;
+            app.window_height = size.height;
             let compact = size.width < 850.;
             if app.compact != compact {
                 app.show_inspector = !compact;
@@ -202,14 +229,9 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         tab("Canvas", drawing, Canvas),
         (!drawing || !app.narrow).then(|| tab("Training", app.page == Page::Training, Training)),
         (app.page != Page::Training).then(|| tab("Files", false, Library)),
-        drawing.then(|| tab("Save", false, Save)),
+        drawing.then(|| icon(Icon::Save, "Save", false, |a| a.dispatch(Save))),
         FlexSpacer::Flex(1.),
-        (drawing && !app.compact).then(|| label(title).text_size(12.5).color(FG)),
-        (drawing && app.roomy).then(|| {
-            label(format!("  /   {} × {}   ", doc.width, doc.height))
-                .text_size(12.)
-                .color(MUTED)
-        }),
+        (drawing && !app.compact).then(|| label(format!("{title}  · ")).text_size(12.5).color(FG)),
         drawing.then(|| {
             label(save_state(app)).text_size(12.).color(if app.dirty() {
                 Color::from_rgb8(231, 184, 132)
@@ -218,13 +240,22 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             })
         }),
         FlexSpacer::Flex(1.),
-        (drawing && app.roomy).then(|| tab("Pen", false, Tablet)),
-        (drawing && !app.narrow).then(|| tab("Ref", app.reference.visible, ToggleReference)),
-        tab(
-            if app.compact { "Keys" } else { "Quick keys" },
-            false,
-            QuickKeys,
-        ),
+        drawing.then(|| tablet::status(app)),
+        drawing.then(|| {
+            if app.compact {
+                icon(Icon::Grid, "Edit layout", false, |a| a.dispatch(Layouts)).boxed()
+            } else {
+                tab("Layout", false, Layouts).boxed()
+            }
+        }),
+        (drawing && !app.narrow).then(|| {
+            icon(Icon::Reference, "Reference", app.reference.visible, |a| {
+                a.dispatch(ToggleReference)
+            })
+        }),
+        icon(Icon::Keyboard, "Quick keys", false, |a| {
+            a.dispatch(QuickKeys)
+        }),
         drawing.then(|| {
             icon(Icon::Focus, "Focus mode", app.focus_mode, |a| {
                 a.dispatch(Focus)
@@ -270,38 +301,6 @@ fn new_document(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(14.px()),
-    )
-}
-
-fn confirm(intent: Intent) -> impl WidgetView<App> {
-    let (message, ok) = match intent {
-        Intent::Overwrite => ("Replace the existing quick-save draft?", "Replace draft"),
-        Intent::LoadNamed => ("Replace unsaved changes with this file?", "Open"),
-        Intent::Close => (
-            "Discard unsaved canvas and practice changes?",
-            "Discard and close",
-        ),
-        Intent::Preset(..) => (
-            "Replace the unsaved drawing with a blank canvas?",
-            "Replace drawing",
-        ),
-        Intent::New => ("Discard changes when creating a new document?", "Continue"),
-        Intent::Open => (
-            "Replace unsaved changes with the saved draft?",
-            "Open draft",
-        ),
-    };
-    dialog(
-        160.,
-        flex_col((
-            label(message).text_size(16.).color(FG),
-            flex_row((
-                control("Cancel", true, cancel),
-                control(ok, false, move |s| s.proceed(intent)),
-            ))
-            .gap(10.px()),
-        ))
-        .gap(20.px()),
     )
 }
 

@@ -5,7 +5,7 @@ motion_interval_us = 2000  # 100..16000 microseconds between sustained input upd
 quick_brush_slots = 6      # 3..24 brushes kept in the Quick list
 
 # Defaults that editor.txt can override per installation.
-dock_width_px = 176
+dock_width_px = 208
 history_steps = 256
 history_mib = 128
 opacity_merge_ms = 400

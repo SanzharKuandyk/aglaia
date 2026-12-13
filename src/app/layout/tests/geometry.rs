@@ -1,0 +1,182 @@
+use std::sync::Arc;
+
+use xilem::{
+    dpi::PhysicalSize,
+    kurbo::{Point, Rect},
+    masonry::{
+        core::{
+            TextEvent, Widget, WidgetRef,
+            keyboard::{Key, NamedKey},
+        },
+        widgets::{Button, SizedBox, Slider},
+    },
+    style::Background,
+    tokio::runtime::Builder,
+};
+
+use crate::config::DOCK_WIDTH;
+
+use super::{App, Intent, Layouts, NewLayer, Overlay, PANEL, drag, mount};
+
+#[test]
+fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    for width in [520, 680, 850, 1160, 1280] {
+        let mut app = App::new();
+        app.config.dock_width_px = *DOCK_WIDTH.end();
+        let size = PhysicalSize::new(width, 800);
+        let (mut root, mut pump) = mount(&mut app, size, 1., runtime.clone());
+        pump(&mut root, &mut app, true);
+        let tree = root.get_subwindow_root(0);
+        let history = action_bounds(tree, "History");
+        let canvas = bounds(find_named(tree, "Drawing surface").unwrap());
+        assert!(history.x1 <= canvas.x1 && history.y1 <= canvas.y0);
+        let slider = |after: f64| {
+            bounds(
+                find_widget(tree, &|w| {
+                    w.downcast::<Slider>().is_some()
+                        && bounds(w).x0 > after
+                        && bounds(w).y1 <= canvas.y0
+                })
+                .unwrap(),
+            )
+        };
+        let size = slider(0.);
+        let opacity = slider(size.x1);
+        for rect in [size, opacity] {
+            assert!(
+                rect.height() >= 27. && rect.width() >= 40.,
+                "{width}: {rect:?}"
+            );
+            let at = rect.center() + (0., 11.);
+            drag(&mut root, at - (10., 0.), at);
+            pump(&mut root, &mut app, true);
+        }
+        assert!((62..=67).contains(&app.editor.session.brush.diameter));
+        assert!((48..=53).contains(&app.editor.session.brush.opacity));
+        assert!(!app.dirty());
+        drag(&mut root, history.center(), history.center());
+        pump(&mut root, &mut app, true);
+        assert!(matches!(app.overlay, Overlay::Timeline));
+    }
+}
+
+#[test]
+fn overlay_cards_fit_their_content_at_native_window_sizes() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    for (width, height, scale) in [(1280, 800, 1.), (2560, 1600, 1.5), (520, 560, 1.)] {
+        let size = PhysicalSize::new(width, height);
+        let logical = size.to_logical::<f64>(scale);
+        let window = Rect::from_origin_size(Point::ORIGIN, (logical.width, logical.height));
+        let mut app = App::new();
+        let (mut root, mut pump) = mount(&mut app, size, scale, runtime.clone());
+        pump(&mut root, &mut app, true);
+
+        app.dispatch(NewLayer);
+        let revision = app.editor.session.revision();
+        app.request(Intent::Close);
+        assert!(matches!(app.overlay, Overlay::Confirm(Intent::Close)));
+        pump(&mut root, &mut app, true);
+
+        let prompt = card(root.get_subwindow_root(0), "Close without saving?");
+        let prompt_bounds = bounds(prompt);
+        let cancel = action_bounds(prompt, "Cancel");
+        let discard = action_bounds(prompt, "Discard and close");
+        assert_eq!(prompt_bounds.width(), 408.);
+        assert!(
+            prompt_bounds.height() <= 180.,
+            "prompt {prompt_bounds:?} in {window:?}"
+        );
+        assert!(prompt_bounds.center().distance(window.center()) <= 1.);
+        assert!(prompt_bounds.contains_rect(cancel) && prompt_bounds.contains_rect(discard));
+        assert!(cancel.x1 < discard.x0 && cancel.height() >= 32. && discard.height() >= 32.);
+        assert!(
+            prompt_bounds.y1 - discard.y1 <= 23.,
+            "excess space below {discard:?}"
+        );
+
+        root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+        root.handle_text_event(TextEvent::key_up(Key::Named(NamedKey::Escape)));
+        pump(&mut root, &mut app, true);
+        assert!(matches!(app.overlay, Overlay::None) && app.running);
+        assert!(app.dirty());
+        assert_eq!(app.editor.session.revision(), revision);
+
+        let saved = app.layout_spec();
+        app.dispatch(Layouts);
+        app.edit_layout(|draft| {
+            draft.spec.left = true;
+            draft.spec.width = *DOCK_WIDTH.end();
+        });
+        pump(&mut root, &mut app, true);
+        let tree = root.get_subwindow_root(0);
+        let preview = bounds(find_named(tree, "Artwork preview").expect("layout artwork preview"));
+        let editor = card(tree, "Default");
+        let editor_bounds = bounds(editor);
+        assert_eq!(editor_bounds.width(), 266.);
+        assert!(preview.contains_rect(editor_bounds));
+        assert!(
+            editor_bounds.height() + 24. <= preview.height(),
+            "layout card {editor_bounds:?} in preview {preview:?}"
+        );
+        assert!(editor_bounds.center().distance(preview.center()) <= 1.);
+        for caption in ["Reset", "Right", "Auto"] {
+            let action = action_bounds(editor, caption);
+            assert!(editor_bounds.contains_rect(action));
+            assert!(action.height() >= 32.);
+        }
+
+        root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+        pump(&mut root, &mut app, true);
+        assert!(matches!(app.overlay, Overlay::None));
+        assert_eq!(app.layout_spec(), saved);
+        assert_eq!(app.editor.session.revision(), revision);
+    }
+}
+
+fn bounds(widget: WidgetRef<'_, dyn Widget>) -> Rect {
+    widget
+        .ctx()
+        .window_transform()
+        .transform_rect_bbox(widget.ctx().border_box())
+}
+
+fn card<'w>(tree: WidgetRef<'w, dyn Widget>, title: &str) -> WidgetRef<'w, dyn Widget> {
+    find_widget(tree, &|widget| {
+        widget.downcast::<SizedBox>().is_some()
+            && matches!(widget.get_prop::<Background>(), Background::Color(color) if *color == PANEL)
+            && find_named(widget, title).is_some()
+    })
+    .unwrap_or_else(|| panic!("missing card {title}"))
+}
+
+fn action_bounds(card: WidgetRef<'_, dyn Widget>, caption: &str) -> Rect {
+    let button = find_widget(card, &|widget| {
+        widget.downcast::<Button>().is_some() && find_named(widget, caption).is_some()
+    })
+    .unwrap_or_else(|| panic!("missing action {caption}"));
+    bounds(button)
+}
+
+fn find_named<'w>(
+    widget: WidgetRef<'w, dyn Widget>,
+    name: &str,
+) -> Option<WidgetRef<'w, dyn Widget>> {
+    find_widget(widget, &|child| {
+        child.get_debug_text().as_deref() == Some(name)
+    })
+}
+
+fn find_widget<'w>(
+    widget: WidgetRef<'w, dyn Widget>,
+    matches: &impl Fn(WidgetRef<'w, dyn Widget>) -> bool,
+) -> Option<WidgetRef<'w, dyn Widget>> {
+    if matches(widget) {
+        Some(widget)
+    } else {
+        widget
+            .children()
+            .into_iter()
+            .find_map(|child| find_widget(child, matches))
+    }
+}

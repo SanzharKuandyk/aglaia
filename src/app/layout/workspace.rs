@@ -1,19 +1,27 @@
 use std::ops::RangeInclusive;
 
+use xilem::masonry::properties::{ThumbRadius, TrackThickness};
+
+use crate::app::reference;
+
 use super::*;
 
-mod dock;
+pub(super) mod dock;
+
+const RAIL_WIDTH: f64 = 42.;
+const SLIDER_HEIGHT: f64 = 28.;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let dock_width = f64::from(app.config.dock_width_px);
+    let layout = app.layout_spec();
+    let dock_width = f64::from(layout.width);
     let visible = app.show_inspector && !app.focus_mode;
     let docked = visible && !app.compact;
     let reference = (app.reference.visible && !app.focus_mode && app.reference.image.is_some())
         .then(|| {
-            sized_box(crate::app::reference::card(app))
+            sized_box(reference::card(app))
                 .dims((232.px(), 260.px()))
                 .padding(8.px())
-                .alignment(if app.dock_left {
+                .alignment(if layout.left {
                     UnitPoint::TOP_RIGHT
                 } else {
                     UnitPoint::TOP_LEFT
@@ -30,18 +38,18 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
     let area = flex_row((
-        (!app.focus_mode && !app.dock_left).then(|| tools(app)),
-        (docked && app.dock_left).then(|| FlexSpacer::Fixed(dock_width.px())),
+        (!app.focus_mode && !layout.left).then(|| tools(app)),
+        (docked && layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
         center.flex(1.),
-        (docked && !app.dock_left).then(|| FlexSpacer::Fixed(dock_width.px())),
-        (!app.focus_mode && app.dock_left).then(|| tools(app)),
+        (docked && !layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
+        (!app.focus_mode && layout.left).then(|| tools(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
     let dock = visible.then(|| {
         sized_box(dock::inspector(app, dock_width))
             .width(dock_width.px())
-            .alignment(if app.dock_left {
+            .alignment(if layout.left {
                 UnitPoint::TOP_LEFT
             } else {
                 UnitPoint::TOP_RIGHT
@@ -111,7 +119,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(if app.short { 1.px() } else { 4.px() })
     .padding(5.px())
-    .width(42.px())
+    .width(RAIL_WIDTH.px())
     .background_color(PANEL)
 }
 
@@ -122,7 +130,7 @@ fn locked(app: &App) -> bool {
 }
 
 fn parameter(
-    name: &'static str,
+    name: Option<&'static str>,
     value: u32,
     range: RangeInclusive<u32>,
     unit: &'static str,
@@ -130,7 +138,7 @@ fn parameter(
     locked: bool,
 ) -> impl WidgetView<App> {
     flex_row((
-        label(name).text_size(12.).color(MUTED),
+        name.map(|text| label(text).text_size(12.).color(MUTED)),
         slider(
             *range.start() as f64,
             *range.end() as f64,
@@ -139,6 +147,9 @@ fn parameter(
         )
         .disabled(locked)
         .step(1.)
+        .prop(TrackThickness(6.px()))
+        .prop(ThumbRadius(7.px()))
+        .height(SLIDER_HEIGHT.px())
         .flex(1.),
         sized_box(label(format!("{value}{unit}")).text_size(12.).color(FG)).width(43.px()),
     ))
@@ -146,54 +157,57 @@ fn parameter(
 }
 
 fn history_button(
+    glyph: Icon,
+    name: &'static str,
     command: Command,
-    word: &'static str,
-    next: Option<&'static str>,
-    wide: bool,
+    enabled: bool,
 ) -> impl WidgetView<App> {
-    let glyph = if command == Undo {
-        Icon::Undo
-    } else {
-        Icon::Redo
-    };
-    let title = match next {
-        Some(edit) => format!("{word}  {edit}"),
-        None => word.into(),
-    };
+    let color = if enabled { FG } else { MUTED.with_alpha(0.45) };
     button(
-        flex_row((
-            sized_box(icons::symbol(glyph, word, false)).dims(16.px()),
-            wide.then(|| {
-                label(title)
-                    .text_size(12.)
-                    .color(if next.is_some() { FG } else { MUTED })
-            }),
-        ))
-        .gap(5.px()),
+        sized_box(icons::tinted(glyph, name, color)).dims(18.px()),
         move |a: &mut App| a.dispatch(command),
     )
-    .disabled(next.is_none())
-    .height(26.px())
-    .padding(Padding::from_vh(4.px(), 6.px()))
+    .disabled(!enabled)
+    .dims(28.px())
+    .padding(5.px())
     .background_color(PANEL)
     .border_width(0.px())
     .corner_radius(6.px())
+}
+
+// The inspector floats on small windows. Size the controls from the space
+// actually left over, including when a saved layout changes the dock width.
+fn strip_width(app: &App) -> f64 {
+    let dock = if app.show_inspector && !app.compact {
+        f64::from(app.layout_spec().width)
+    } else {
+        0.
+    };
+    app.window_width - RAIL_WIDTH - dock
 }
 
 fn context(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
     let brush = s.brush;
     let current = app.shelf.active();
-    let name = current
-        .name
-        .chars()
-        .take(if app.roomy { 13 } else { 7 })
-        .collect::<String>();
+    let available = strip_width(app);
+    let labels = available >= 650.;
+    let spacious = available >= 970.;
+    let erasing = app.editor.tool() == Tool::Eraser;
+    let limit = if spacious { 13 } else { 8 };
+    let name = if current.name.chars().count() > limit {
+        let prefix = current.name.chars().take(limit - 1).collect::<String>();
+        format!("{prefix}…")
+    } else {
+        current.name.clone()
+    };
     let menu = button(
         flex_row((
-            app.roomy
+            (spacious && !erasing)
                 .then(|| sized_box(studio::preview(brush)).dims((60.px(), 21.px()))),
-            label(name).text_size(12.).color(FG),
+            label(if erasing { "Eraser".into() } else { name })
+                .text_size(12.)
+                .color(if erasing { MINT } else { FG }),
             sized_box(icons::symbol(Icon::Down, "Open brushes", false)).dims(12.px()),
         ))
         .gap(6.px()),
@@ -236,12 +250,15 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         .gap(6.px())
         .boxed()
     } else if size || tool == Tool::Fill {
-        let width = if app.narrow {
-            133.
-        } else if app.roomy {
-            184.
+        // Leave room for the tool selector, reset and three history buttons.
+        let width = if labels {
+            // Split extra space evenly until both tracks reach their useful length.
+            let extra = (available - 800.).max(0.) / 2.;
+            (181. + extra).min(234.)
+        } else if shape {
+            92.
         } else {
-            145.
+            107.
         };
         flex_row((
             shape.then(|| {
@@ -253,11 +270,16 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 .gap(1.px())
             }),
             (size && !shape && !s.current_layer().is_vector()).then_some(menu),
-            (size && !shape && s.current_layer().is_vector())
-                .then(|| tab("Edit path", false, Object)),
+            (size && !shape && s.current_layer().is_vector()).then(|| {
+                tab(
+                    if erasing { "Erase path" } else { "Edit path" },
+                    erasing,
+                    if erasing { Eraser } else { Object },
+                )
+            }),
             size.then(|| {
                 sized_box(parameter(
-                    "Size",
+                    labels.then_some("Size"),
                     brush.diameter,
                     1..=128,
                     " px",
@@ -274,9 +296,9 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                     |a| a.dispatch(ResetSize),
                 )
             }),
-            (!app.narrow || !size).then(|| {
+            (!erasing).then(|| {
                 sized_box(parameter(
-                    "Opacity",
+                    labels.then_some("Opacity"),
                     brush.opacity as u32,
                     1..=100,
                     "%",
@@ -285,7 +307,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 ))
                 .width(width.px())
             }),
-            (tool == Tool::Brush && !app.narrow)
+            (tool == Tool::Brush && available >= 760.)
                 .then(|| tab(brush.stabilization_label(), brush.smoothing > 0, Stabilize)),
             (tool == Tool::Fill).then(|| {
                 tab(
@@ -299,7 +321,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
         ))
-        .gap(10.px())
+        .gap(if labels { 9.px() } else { 5.px() })
         .boxed()
     } else {
         let hint = match tool {
@@ -325,10 +347,9 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     flex_row((
         options,
         FlexSpacer::Flex(1.),
-        history_button(Undo, "Undo", s.past().next(), app.roomy),
-        history_button(Redo, "Redo", s.future().next(), app.roomy),
-        (app.roomy || (tool != Tool::Brush && (!app.narrow || !shape)))
-            .then(|| tab("History", false, History)),
+        history_button(Icon::Undo, "Undo", Undo, s.past().next().is_some()),
+        history_button(Icon::Redo, "Redo", Redo, s.future().next().is_some()),
+        icon(Icon::History, "History", false, |a| a.dispatch(History)),
     ))
     .gap(4.px())
     .padding(Padding::from_vh(3.px(), 8.px()))

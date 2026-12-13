@@ -1,6 +1,6 @@
 //! Small, built-in single-stroke glyphs. Coordinates use a 24 px view box.
 use xilem::{
-    WidgetView,
+    Color, WidgetView,
     core::memoize,
     kurbo::{Affine, BezPath, Cap, Join, Stroke},
     masonry::{imaging::Painter, layout::AsUnit},
@@ -13,6 +13,7 @@ use super::{ACTIVE, App, FG, MINT, PANEL};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
     Brush,
+    Pressure,
     Eraser,
     Picker,
     Hand,
@@ -31,6 +32,8 @@ pub(super) enum Icon {
     Hidden,
     Up,
     Down,
+    ChevronLeft,
+    ChevronRight,
     Add,
     Bin,
     Layers,
@@ -41,10 +44,17 @@ pub(super) enum Icon {
     Clear,
     Undo,
     Redo,
+    History,
+    Save,
+    Reference,
+    Keyboard,
 }
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Self::Pressure => {
+                "M3 18 H7 L19 6 L15 2 L3 14 Z M12 5 L16 9 M3 21 H15 Q20 21 21 15 M18 16 L21 13 L23 16"
+            }
             Self::Brush => {
                 "M9 13 L18 3 Q21 1 21 5 L12 16 Z M9 13 Q5 12 5 17 Q5 20 2 20 Q10 23 12 16"
             }
@@ -84,6 +94,8 @@ impl Icon {
             Self::Hidden => "M3 3 L21 21 M3 12 Q12 25 20 14 M6 9 L3 12 M10 6 Q17 5 22 12",
             Self::Up => "M12 20 V4 M5 11 L12 4 L19 11",
             Self::Down => "M12 4 V20 M5 13 L12 20 L19 13",
+            Self::ChevronLeft => "M15 5 L9 12 L15 19",
+            Self::ChevronRight => "M9 5 L15 12 L9 19",
             Self::Layers => "M2 8 L12 3 L22 8 L12 13 Z M2 12 L12 17 L22 12 M2 16 L12 21 L22 16",
             Self::Bin => "M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17",
             Self::Swap => "M4 8 H20 L16 4 M20 16 H4 L8 20",
@@ -94,6 +106,16 @@ impl Icon {
             }
             Self::Clear => {
                 "M3 3 H8 M16 3 H21 M21 6 V11 M21 15 V20 H16 M3 6 V11 M3 15 V20 H8 M9 8 L15 15 M15 8 L9 15"
+            }
+            Self::History => "M3 11 A9 9 0 1 1 5 18 M3 5 V11 H9 M12 7 V12 L15 14",
+            Self::Save => {
+                "M4 3 H16 L21 8 V20 Q21 21 20 21 H4 Q3 21 3 20 V4 Z M8 3 V9 H15 V3 M7 21 V14 H17 V21"
+            }
+            Self::Reference => {
+                "M5 4 H19 Q21 4 21 6 V18 Q21 20 19 20 H5 Q3 20 3 18 V6 Q3 4 5 4 M3 17 L9 11 L13 15 L16 12 L21 17 M15 8 H16"
+            }
+            Self::Keyboard => {
+                "M4 5 H20 Q22 5 22 7 V17 Q22 19 20 19 H4 Q2 19 2 17 V7 Q2 5 4 5 M6 9 h0.1 M10 9 h0.1 M14 9 h0.1 M18 9 h0.1 M6 12 h0.1 M10 12 h0.1 M14 12 h0.1 M18 12 h0.1 M9 15 H15"
             }
             Self::Undo => "M9 5 L4 10 L9 15 M4 10 H15 C22 10 22 19 15 19 H10",
             Self::Redo => "M15 5 L20 10 L15 15 M20 10 H9 C2 10 2 19 9 19 H14",
@@ -128,14 +150,18 @@ pub(super) fn icon_button(
 }
 
 pub(super) fn symbol(glyph: Icon, name: &'static str, on: bool) -> impl WidgetView<App> {
-    memoize((glyph, name, on), |&(glyph, name, on)| {
+    tinted(glyph, name, if on { MINT } else { FG })
+}
+
+pub(super) fn tinted(glyph: Icon, name: &'static str, color: Color) -> impl WidgetView<App> {
+    memoize((glyph, name, color), |&(glyph, name, color)| {
         let path = BezPath::from_svg(glyph.path()).expect("valid built-in icon");
         canvas(move |_: &mut App, _, scene, size| {
             let stroke = Stroke::new(1.8)
                 .with_caps(Cap::Round)
                 .with_join(Join::Round);
             Painter::new(scene)
-                .stroke(&path, &stroke, if on { MINT } else { FG })
+                .stroke(&path, &stroke, color)
                 .transform(Affine::scale(size.width.min(size.height) / 24.))
                 .draw();
         })
@@ -150,9 +176,42 @@ mod tests {
     fn glyphs_have_valid_paths() {
         use Icon::*;
         for glyph in [
-            Brush, Eraser, Picker, Hand, Rotate, Object, Lasso, Select, Line, Fill, Copy, Grid,
-            Fit, Panel, Focus, Visible, Hidden, Layers, Up, Down, Add, Bin, Swap, Edit, Side,
-            Clear, Alpha, Undo, Redo,
+            Brush,
+            Pressure,
+            Eraser,
+            Picker,
+            Hand,
+            Rotate,
+            Object,
+            Lasso,
+            Select,
+            Line,
+            Fill,
+            Copy,
+            Grid,
+            Fit,
+            Panel,
+            Focus,
+            Visible,
+            Hidden,
+            Layers,
+            Up,
+            Down,
+            Add,
+            Bin,
+            Swap,
+            Edit,
+            Side,
+            Clear,
+            Alpha,
+            Undo,
+            Redo,
+            History,
+            Save,
+            Reference,
+            Keyboard,
+            ChevronLeft,
+            ChevronRight,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())
         }

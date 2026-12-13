@@ -20,6 +20,7 @@ impl App {
     pub(super) fn dispatch(&mut self, command: Command) {
         use Command::*;
         if self.drawing_editor().busy()
+            || self.pen.erasing()
             || !matches!(self.overlay, Overlay::None)
             || self.held_key.is_some()
             || matches!(self.pending, Some(Open | Fill))
@@ -181,8 +182,9 @@ impl App {
             }
             Clear => s.clear_pixels(),
             Fill => s.tool = Tool::Fill,
+            Layouts => self.open_layouts(),
             Dock => {
-                self.dock_left = !self.dock_left;
+                self.layouts.flipped = !self.layouts.flipped;
                 self.show_inspector = true;
                 self.focus_mode = false
             }

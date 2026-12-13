@@ -12,7 +12,8 @@ impl App {
         let command = match job {
             Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
-            Request::WriteTablet(_)
+            Request::WriteLayouts(_)
+            | Request::WriteTablet(_)
             | Request::WriteActivity(_)
             | Request::WriteBrushes(_)
             | Request::WriteKeys(_) => {
@@ -70,6 +71,8 @@ impl App {
         if !matches!(
             reply,
             Reply::EditorSettings(_)
+                | Reply::LayoutsLoaded(_)
+                | Reply::LayoutsWritten(_)
                 | Reply::TabletLoaded(_)
                 | Reply::TabletWritten(_)
                 | Reply::ActivityLoaded(_)
@@ -96,6 +99,13 @@ impl App {
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
                 Err(_) => self.notice = "Could not read editor.txt".into(),
             },
+            Reply::LayoutsLoaded(result) => self.layouts_loaded(result),
+            Reply::LayoutsWritten(result) => {
+                self.layouts.pending = self.layouts.pending.saturating_sub(1);
+                if result.is_err() {
+                    self.notice = "Layout applied for this session only".into();
+                }
+            }
             Reply::TabletLoaded(text) => self.pen.load(&text),
             Reply::TabletWritten(result) => {
                 if result.is_err() {
@@ -204,7 +214,9 @@ impl App {
     }
 
     pub(super) fn request(&mut self, intent: Intent) {
-        if self.pending.is_some() || (self.brush_write && intent == Intent::Close) {
+        if self.pending.is_some()
+            || ((self.brush_write || self.layouts.pending > 0) && intent == Intent::Close)
+        {
             self.notice = "Wait for draft I/O to finish".into();
             return;
         }

@@ -6,6 +6,19 @@ use super::{Brush, Category, Quality, Recipe, Shelf, Tip};
 
 const HEADER: &str = "INSOMNIA-BRUSHES-2";
 
+// The v1 writer included its bundled brushes in this exact order.
+const LEGACY_STARTERS: [&str; 9] = [
+    "Round",
+    "Graphite",
+    "Ink nib",
+    "Dry charcoal",
+    "Soft wash",
+    "Fine liner",
+    "Ribbon",
+    "Chalk",
+    "Glaze",
+];
+
 impl Shelf {
     pub fn encode(&self) -> String {
         let mut text = format!("{HEADER}\n");
@@ -43,13 +56,13 @@ impl Shelf {
         let mut count = 0;
         for (i, line) in lines.enumerate() {
             let recipe = parse_recipe(line, legacy)?;
-            if legacy && i < 9 && recipe.name == shelf.entries()[i].name {
+            if legacy && LEGACY_STARTERS.get(i) == Some(&recipe.name.as_str()) {
                 count += 1;
                 continue;
             }
             shelf.add(recipe).ok()?;
         }
-        if legacy && count != 9 {
+        if legacy && count != LEGACY_STARTERS.len() {
             return None;
         }
         shelf.loaded = true;
@@ -99,4 +112,16 @@ fn parse_recipe(line: &str, legacy: bool) -> Option<Recipe> {
         return None;
     }
     Recipe::new(name, brush).ok()
+}
+
+#[test]
+fn legacy_catalog_order_is_independent_of_the_current_shelf() {
+    let mut data = String::from("INSOMNIA-BRUSHES-1\n");
+    for name in LEGACY_STARTERS.into_iter().chain(["Personal"]) {
+        writeln!(data, "{name}\tRound\t16\t100\t100\t70\t0\tBalanced").unwrap();
+    }
+    let shelf = Shelf::decode(&data).unwrap();
+    assert_eq!(shelf.active().name, "Graphite");
+    assert_eq!(shelf.entries().len(), Shelf::default().entries().len() + 1);
+    assert_eq!(shelf.entries().last().unwrap().name, "Personal");
 }

@@ -23,6 +23,7 @@ mod reference;
 pub use location::Location;
 
 pub enum Request {
+    WriteLayouts(String),
     WriteTablet(String),
     WriteActivity(String),
     WriteKeys(String),
@@ -51,6 +52,8 @@ pub enum SaveMode {
 #[derive(Debug)]
 pub enum Reply {
     EditorSettings(io::Result<String>),
+    LayoutsLoaded(io::Result<String>),
+    LayoutsWritten(io::Result<()>),
     TabletLoaded(String),
     TabletWritten(io::Result<()>),
     ActivityLoaded(io::Result<String>),
@@ -112,6 +115,7 @@ impl Request {
                 transparent,
             } => Ok(export_png(&doc, &path, transparent)),
             Self::Fill(job) => Ok(Reply::Filled(job.run())),
+            Self::WriteLayouts(text) => Ok(Reply::LayoutsWritten(store_text("layouts.v1", &text))),
             Self::WriteTablet(text) => Ok(Reply::TabletWritten(store_text("tablet.v1", &text))),
             Self::WriteActivity(text) => {
                 Ok(Reply::ActivityWritten(store_text("activity.v1", &text)))
@@ -157,6 +161,10 @@ fn read_text(file: &str, limit: u64) -> io::Result<String> {
 }
 pub fn load_editor_settings() -> io::Result<String> {
     read_text("editor.txt", 4096)
+}
+
+pub fn load_layouts() -> io::Result<String> {
+    read_text("layouts.v1", 4096)
 }
 
 pub fn load_tablet() -> io::Result<String> {

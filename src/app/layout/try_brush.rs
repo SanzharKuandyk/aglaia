@@ -1,10 +1,11 @@
 use xilem::{
     kurbo::{Affine, Point, Size},
-    masonry::imaging::Painter,
+    masonry::{core::PointerType, imaging::Painter},
     view::canvas,
 };
 
 use crate::{
+    app::tablet::Calibration,
     app::widgets::{PointerAreaAction, PointerAreaView},
     brush::Brush,
     document::Document,
@@ -21,6 +22,7 @@ const INK: [u8; 4] = [232, 240, 242, 255];
 pub(in crate::app) struct TestPad {
     pub(in crate::app) manual: bool,
     pub(super) pressure: f64,
+    pub(super) calibration: Calibration,
     session: Session,
     images: Images,
     size: Size,
@@ -37,6 +39,7 @@ impl Default for TestPad {
         Self {
             manual: false,
             pressure: 0.,
+            calibration: Calibration::default(),
             session: test_session(),
             images: Images::default(),
             size: Size::ZERO,
@@ -49,6 +52,7 @@ impl Default for TestPad {
 impl TestPad {
     pub(in crate::app) fn clear(&mut self) {
         self.pressure = 0.;
+        self.calibration = Calibration::default();
         self.recording.clear();
         self.last.clear();
         self.session = test_session();
@@ -58,6 +62,7 @@ impl TestPad {
     pub(in crate::app) fn cancel(&mut self) {
         self.recording.clear();
         self.session.cancel();
+        self.calibration.cancel();
     }
 
     fn transform(size: Size) -> Affine {
@@ -169,25 +174,28 @@ pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
                 );
             })
             .alt_text("Brush test area. Draw with your current brush settings."),
-            PointerAreaView(
-                move |app: &mut App, action| {
-                    use PointerAreaAction::*;
-                    if let Pressed { pressure, .. } | Moved { pressure, .. } = action {
-                        app.test_pad.pressure = pressure
+            PointerAreaView::new(move |app: &mut App, action| {
+                use PointerAreaAction::*;
+                if let Pressed { pressure, .. } | Moved { pressure, .. } = action {
+                    app.test_pad.pressure = pressure
+                }
+                let settings = if matches!(app.overlay, Overlay::Tablet) {
+                    if matches!(action, Pressed { .. }) {
+                        app.notice.clear();
                     }
-                    let settings = if matches!(app.overlay, Overlay::Tablet) {
-                        app.pen.draft
-                    } else {
-                        app.pen.settings
-                    };
-                    if let Err(error) = app.test_pad.pointer(settings.adjust(action), brush) {
-                        app.test_pad.cancel();
-                        app.notice = error.into();
+                    if app.pen.source == Some(PointerType::Pen) {
+                        app.test_pad.calibration.record(action);
                     }
-                },
-                None,
-                None,
-            ),
+                    app.pen.draft
+                } else {
+                    app.pen.settings
+                };
+                if let Err(error) = app.test_pad.pointer(settings.adjust(action), brush) {
+                    app.test_pad.cancel();
+                    app.notice = error.into();
+                }
+            })
+            .track_source(),
         )),
     ))
     .height(80.px())

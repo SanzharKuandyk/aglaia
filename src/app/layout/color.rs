@@ -13,6 +13,11 @@ use crate::app::widgets::{PointerAreaAction, PointerAreaView};
 
 use super::*;
 
+const PICKER_HEADER: f64 = 27.;
+const PICKER_GAP: f64 = 5.;
+const SWATCH: f64 = 20.;
+pub(super) const PICKER_CHROME: f64 = PICKER_HEADER + SWATCH + 2. * PICKER_GAP;
+
 #[derive(Clone, Copy, PartialEq)]
 struct Hsv {
     h: f64,
@@ -71,7 +76,7 @@ impl Wheel {
 
     fn new(width: f64, height: f64) -> Self {
         let center = Point::new(width / 2., height / 2.);
-        let radius = height / 2. - (Self::BAND / 2.).ceil();
+        let radius = width.min(height) / 2. - (Self::BAND / 2.).ceil();
         // Keep the square clear of the hue band, including its hit margin.
         let inner_radius = radius - Self::HIT_RADIUS - Self::CORNER_CLEARANCE;
         let side = (inner_radius * SQRT_2).floor();
@@ -170,36 +175,30 @@ fn locked(app: &App) -> bool {
         || matches!(app.pending, Some(Open | Fill))
 }
 
-pub(super) fn picker(app: &App, locked: bool, width: f64) -> impl WidgetView<App> + use<> {
+pub(super) fn picker(
+    app: &App,
+    is_locked: bool,
+    width: f64,
+    height: f64,
+) -> impl WidgetView<App> + use<> {
     let ink = app.editor.session.brush.ink;
     let [r, g, b, _] = ink;
     let value = Hsv::from_ink(ink, app.last_hue, app.last_saturation);
-    const SHORT_HEIGHT: f64 = 104.;
-    const MAX_HEIGHT: f64 = 162.;
-    const SIDE_SPACE: f64 = 12.;
-    const SWATCH: f64 = 20.;
-    let height = if app.short {
-        SHORT_HEIGHT
-    } else {
-        (width - 2. * SIDE_SPACE).min(MAX_HEIGHT)
-    };
     let wheel = Wheel::new(width, height);
     let count = app.palette.len() as f64;
     let swatch_gap = (width - count * SWATCH) / (count - 1.);
-    let input = PointerAreaView(
-        move |a: &mut App, action| wheel.update(a, action),
-        None,
-        None,
-    );
+    let input = PointerAreaView::new(move |a: &mut App, action| wheel.update(a, action));
     let swatches = app
         .palette
         .into_iter()
         .map(|[r, g, b]| {
             let selected = ink == [r, g, b, 255];
             button(label(" "), move |a: &mut App| {
-                a.editor.session.brush.ink = [r, g, b, 255]
+                if !locked(a) {
+                    a.editor.session.brush.ink = [r, g, b, 255]
+                }
             })
-            .disabled(locked)
+            .disabled(is_locked)
             .background_color(Color::from_rgb8(r, g, b))
             .dims(SWATCH.px())
             .padding(0.px())
@@ -219,12 +218,13 @@ pub(super) fn picker(app: &App, locked: bool, width: f64) -> impl WidgetView<App
             FlexSpacer::Flex(1.),
             tab("Mixer", false, Colors),
         ))
-        .gap(6.px()),
+        .gap(6.px())
+        .height(PICKER_HEADER.px()),
         sized_box(zstack((wheel.draw(value), input))).dims((width.px(), height.px())),
         flex_row(swatches).gap(swatch_gap.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(4.px())
+    .gap(PICKER_GAP.px())
 }
 
 #[test]

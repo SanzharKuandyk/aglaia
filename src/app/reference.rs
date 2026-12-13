@@ -164,7 +164,7 @@ pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
                 }
             })
             .alt_text("Reference image. Click to sample a color, drag to pan, scroll to zoom."),
-            PointerAreaView(pointer, None, None),
+            PointerAreaView::new(pointer),
         )),
     );
 

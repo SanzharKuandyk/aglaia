@@ -2,6 +2,8 @@
 //! Consume known keys once, then reject anything left over.
 use std::{collections::BTreeMap, fmt::Display, ops::RangeInclusive, str::FromStr};
 
+pub const DOCK_WIDTH: RangeInclusive<u16> = 176..=240;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorValues {
     pub dock_width_px: u16,
@@ -62,7 +64,7 @@ impl<'a> Settings<'a> {
             // Leave room for the six layer actions, gaps and insets.
             dock_width_px: self.number(
                 "dock_width_px",
-                176..=240,
+                DOCK_WIDTH,
                 defaults.map(|d| d.dock_width_px),
             )?,
             history_steps: self.number(

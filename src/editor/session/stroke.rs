@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    brush::{Brush, Ribbon, Sample, Tip, over},
+    brush::{Brush, Neighbors, Ribbon, Sample, Tip, over},
     document::{Document, EDGE, LayerId, MAX_TILES, TILE_BYTES, TileKey},
     editor::{MAX_SEGMENT_PX, Selection},
 };
@@ -51,6 +51,15 @@ impl Stroke {
     }
 
     pub fn paint(&mut self, doc: &mut Document, to: Sample) -> Result<(), &'static str> {
+        self.paint_sample(doc, to, Neighbors::Stream)
+    }
+
+    pub fn paint_sample(
+        &mut self,
+        doc: &mut Document,
+        to: Sample,
+        neighbors: Neighbors,
+    ) -> Result<(), &'static str> {
         if self
             .last
             .is_some_and(|last| last.position.distance(to.position) > MAX_SEGMENT_PX)
@@ -154,7 +163,8 @@ impl Stroke {
             {
                 return Ok(());
             }
-            self.brush.spans(self.last, to, bounds, &mut emit);
+            self.brush
+                .spans(self.last, to, neighbors, bounds, &mut emit);
         }
         self.last = Some(to);
         if full {

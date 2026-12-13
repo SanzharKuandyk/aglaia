@@ -19,7 +19,7 @@ use xilem::{
             pointer::{PointerId, PointerInfo, PointerType},
         },
     },
-    tokio::runtime::Builder,
+    tokio::runtime::{Builder, Runtime},
     view::PointerButton,
 };
 
@@ -29,12 +29,15 @@ use crate::{
         root::AppRootView,
         training::{LESSONS, Practice},
     },
-    brush::Category,
+    brush::{Brush, Category},
     config::EditorConfig,
 };
 
 use super::*;
 
+mod geometry;
+mod offscreen;
+mod pen;
 mod replay;
 
 #[derive(Debug)]
@@ -49,18 +52,34 @@ impl RawProxy for Local {
 }
 
 fn inspect(w: WidgetRef<'_, dyn Widget>, window: Rect, controls: &mut Vec<(String, Rect)>) {
+    inspect_visible(w, window, None, controls);
+}
+
+fn inspect_visible(
+    w: WidgetRef<'_, dyn Widget>,
+    window: Rect,
+    clip: Option<Rect>,
+    controls: &mut Vec<(String, Rect)>,
+) {
     let b = w
         .ctx()
         .window_transform()
         .transform_rect_bbox(w.ctx().border_box());
     if let Some(name) = w.get_debug_text()
         && b.area() > 0.
+        && clip.is_none_or(|rect| rect.contains(b.center()))
     {
         assert!(window.contains(b.center()), "{name} beyond window {b:?}");
         controls.push((name, b));
     }
+    let clip = if let Some(local) = w.ctx().clip_path() {
+        let bounds = w.ctx().window_transform().transform_rect_bbox(local);
+        Some(clip.map_or(bounds, |outer| bounds.intersect(outer)))
+    } else {
+        clip
+    };
     for child in w.children() {
-        inspect(child, window, controls)
+        inspect_visible(child, window, clip, controls)
     }
 }
 
@@ -139,73 +158,93 @@ fn timed_native_drags() {
     exercise_ui(true);
 }
 
+fn mount(
+    app: &mut App,
+    size: PhysicalSize<u32>,
+    scale_factor: f64,
+    runtime: Arc<Runtime>,
+) -> (
+    RenderRoot,
+    impl FnMut(&mut RenderRoot, &mut App, bool) -> usize + use<>,
+) {
+    let mut ctx = ViewCtx::new(Arc::new(Local), runtime);
+    let mut view = AppRootView(content(app), App::event);
+    let (pod, mut state) = view.build(&mut ctx, app);
+    let (tx, rx) = mpsc::channel();
+    let mut root = RenderRoot::new(
+        pod.new_widget,
+        move |sig| {
+            if let RenderRootSignal::Action(action, id) = sig {
+                tx.send((action, id)).unwrap();
+            }
+        },
+        RenderRootOptions {
+            default_properties: Arc::new(super::theme()),
+            use_system_fonts: true,
+            size_policy: WindowSizePolicy::User,
+            size,
+            scale_factor,
+            test_font: None,
+        },
+    );
+    root.set_focus_fallback(Some(root.get_subwindow_root(0).id()));
+    let pump = move |root: &mut RenderRoot, app: &mut App, force: bool| {
+        let mut rebuilds = 0;
+        for pass in 0..12 {
+            let mut rebuild = force && pass == 0;
+            while let Ok((action, id)) = rx.try_recv() {
+                if !root.has_widget(id) {
+                    continue;
+                }
+                let path = ctx.get_id_path(id).unwrap().clone();
+                let mut msg = MessageCtx::new(Default::default(), path, DynMessage(action));
+                let result = root.edit_main_subwindow(|mut w| {
+                    view.message(&mut state, &mut msg, w.downcast(), app)
+                });
+                rebuild |= matches!(
+                    result,
+                    MessageResult::Action(()) | MessageResult::RequestRebuild
+                );
+            }
+            if !rebuild {
+                return rebuilds;
+            }
+            ctx.reset_changed_props();
+            ctx.reset_changed_transforms();
+            let next = AppRootView(content(app), App::event);
+            root.edit_main_subwindow(|mut w| {
+                next.rebuild(&view, &mut state, &mut ctx, w.downcast(), app)
+            });
+            view = next;
+            rebuilds += 1;
+            if force {
+                let _ = root.redraw();
+            }
+        }
+        panic!("layout did not settle")
+    };
+    (root, pump)
+}
+
 fn exercise_ui(timed: bool) {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     for (width, height) in [(1280, 800), (1160, 720), (850, 560), (680, 560), (520, 560)] {
-        let mut ctx = ViewCtx::new(Arc::new(Local), runtime.clone());
         let mut app = App::new();
         if !timed {
+            // Use a fully opaque tip for exact pixel equality checks.
+            app.editor.session.brush = Brush::default();
             // Pixel assertions below exercise a specific dock width.
             app.config =
                 EditorConfig::parse("dock_width_px=176\nhistory_steps=256\nhistory_mib=128")
                     .unwrap();
             app.editor.session.configure(app.config);
         }
-        let mut view = AppRootView(content(&app), App::event);
-        let (pod, mut state) = view.build(&mut ctx, &mut app);
-        let (tx, rx) = mpsc::channel();
-        let mut root = RenderRoot::new(
-            pod.new_widget,
-            move |sig| {
-                if let RenderRootSignal::Action(action, id) = sig {
-                    tx.send((action, id)).unwrap();
-                }
-            },
-            RenderRootOptions {
-                default_properties: Arc::new(super::theme()),
-                use_system_fonts: true,
-                size_policy: WindowSizePolicy::User,
-                size: PhysicalSize::new(width, height),
-                scale_factor: 1.,
-                test_font: None,
-            },
+        let (mut root, mut pump_step) = mount(
+            &mut app,
+            PhysicalSize::new(width, height),
+            1.,
+            runtime.clone(),
         );
-        root.set_focus_fallback(Some(root.get_subwindow_root(0).id()));
-        let mut pump_step = |root: &mut RenderRoot, app: &mut App, force: bool| {
-            let mut rebuilds = 0;
-            for pass in 0..12 {
-                let mut rebuild = force && pass == 0;
-                while let Ok((action, id)) = rx.try_recv() {
-                    if !root.has_widget(id) {
-                        continue;
-                    }
-                    let path = ctx.get_id_path(id).unwrap().clone();
-                    let mut msg = MessageCtx::new(Default::default(), path, DynMessage(action));
-                    let result = root.edit_main_subwindow(|mut w| {
-                        view.message(&mut state, &mut msg, w.downcast(), app)
-                    });
-                    rebuild |= matches!(
-                        result,
-                        MessageResult::Action(()) | MessageResult::RequestRebuild
-                    );
-                }
-                if !rebuild {
-                    return rebuilds;
-                }
-                ctx.reset_changed_props();
-                ctx.reset_changed_transforms();
-                let next = AppRootView(content(app), App::event);
-                root.edit_main_subwindow(|mut w| {
-                    next.rebuild(&view, &mut state, &mut ctx, w.downcast(), app)
-                });
-                view = next;
-                rebuilds += 1;
-                if force {
-                    let _ = root.redraw();
-                }
-            }
-            panic!("layout did not settle")
-        };
         let bounds = Rect::new(0., 0., width as f64, height as f64);
         pump_step(&mut root, &mut app, true);
         assert_eq!(app.compact, width < 850);
@@ -229,14 +268,14 @@ fn exercise_ui(timed: bool) {
         if width == 1280 {
             let next = controls
                 .iter()
-                .find(|(name, _)| name == "›")
+                .find(|(name, _)| name == "Next brush category")
                 .unwrap()
                 .1
                 .center();
             drag(&mut root, next, next);
             pump(&mut root, &mut app);
             assert_eq!(app.shelf.dock_category(), Some(Category::Ink));
-            assert_eq!(app.shelf.active().name, "Round");
+            assert_eq!(app.shelf.active().name, "Graphite");
             controls.clear();
             inspect(root.get_subwindow_root(0), bounds, &mut controls);
             assert!(controls.iter().any(|(name, _)| name == "Ink nib"));
@@ -279,7 +318,15 @@ fn exercise_ui(timed: bool) {
             app.editor.session.document.sample(800, 500),
             app.editor.session.brush.ink
         );
-        app.dispatch(Eraser);
+        root.handle_text_event(TextEvent::key_down(Key::Character("e".into())));
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        drag(&mut root, p, p);
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.session.document.sample(800, 500), [255; 4]);
+        app.dispatch(Undo);
+        pump(&mut root, &mut app);
+        assert_ne!(app.editor.session.document.sample(800, 500), [255; 4]);
         root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Alt)));
         pump(&mut root, &mut app);
         assert_eq!(app.editor.tool(), Tool::Eraser);
@@ -313,13 +360,32 @@ fn exercise_ui(timed: bool) {
         for command in [
             Line, Rectangle, Ellipse, Fill, Object, PickLayer, Select, Lasso, Brush, LayerMenu,
             Reference, Tablet, Resize, Brushes, Studio, History, QuickKeys, Colors, Rename,
-            Library, Export, New, Home, Training,
+            Library, Export, New, Layouts, Home, Training,
         ] {
             app.overlay = Overlay::None;
             app.dispatch(command);
             pump(&mut root, &mut app);
             controls.clear();
             inspect(root.get_subwindow_root(0), bounds, &mut controls);
+            if command == Layouts {
+                assert!(app.layout_selection().is_some());
+                let original = app.editor.session.revision();
+                let up = controls
+                    .iter()
+                    .filter(|(name, _)| name == "Up")
+                    .nth(1)
+                    .unwrap()
+                    .1
+                    .center();
+                drag(&mut root, up, up);
+                pump(&mut root, &mut app);
+                assert_eq!(app.layout_spec().order[0].label(), "Brushes");
+                root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+                pump(&mut root, &mut app);
+                assert_eq!(app.layout_spec().order[0].label(), "Color");
+                assert_eq!(app.editor.session.revision(), original);
+                assert!(matches!(app.overlay, Overlay::None));
+            }
             if command == Studio {
                 app.test_pad.manual = true;
                 pump(&mut root, &mut app);
@@ -363,11 +429,11 @@ fn exercise_ui(timed: bool) {
                     .iter()
                     .filter(|(name, b)| name == "Pressure stroke" && b.height() > 45.)
                     .collect::<Vec<_>>();
-                assert_eq!(samples.len(), 9);
+                assert_eq!(samples.len(), 6);
                 if width >= 850 && height >= 680 {
                     assert!(samples[0].1.width() >= 170.);
                 }
-                let pencil = samples[1].1.center();
+                let pencil = samples[0].1.center();
                 drag(&mut root, pencil, pencil);
                 pump(&mut root, &mut app);
                 assert_eq!(app.shelf.active().name, "Graphite");
@@ -425,7 +491,11 @@ fn verify_dock(
         .iter()
         .filter(|(name, _)| name == "Hide layer")
         .collect::<Vec<_>>();
-    assert_eq!(layers.len(), 9);
+    assert!(
+        (5..=9).contains(&layers.len()),
+        "visible layers: {}",
+        layers.len()
+    );
     assert!(layers.iter().all(|(_, rect)| rect.y1 < footer.y0));
     let side = controls
         .iter()
@@ -435,7 +505,7 @@ fn verify_dock(
     assert!(side.x1 < bounds.x1);
     drag(root, side.center(), side.center());
     pump(root, app);
-    assert!(app.dock_left);
+    assert!(app.layout_spec().left);
     let original_width = app.config.dock_width_px;
     app.config.dock_width_px = 196;
     pump(root, app);
