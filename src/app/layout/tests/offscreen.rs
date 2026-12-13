@@ -32,8 +32,8 @@ fn render_workspace_offscreen() {
         pump(&mut root, &mut app, true);
         app.dispatch(NewLayer);
         for name in [
-            "editor", "close", "layout", "pad", "pressure", "studio", "mixer", "slider", "eraser",
-            "settings",
+            "editor", "close", "layout", "pad", "pressure", "studio", "mixer", "slider", "entry",
+            "eraser", "settings",
         ] {
             app.overlay = Overlay::None;
             match name {
@@ -47,6 +47,13 @@ fn render_workspace_offscreen() {
                 _ => {}
             }
             pump(&mut root, &mut app, true);
+            if name == "entry" {
+                let rect = geometry::first_slider(root.get_subwindow_root(0));
+                let number = Point::new(rect.x1 - 18., rect.center().y);
+                let at = (number.to_vec2() * scale).to_point();
+                drag(&mut root, at, at);
+                pump(&mut root, &mut app, true);
+            }
             if name == "pressure" {
                 let pad = pen::pad_bounds(&root);
                 pen::draw_trials(&mut root, pad, scale);
@@ -54,9 +61,8 @@ fn render_workspace_offscreen() {
                 assert_eq!(app.test_pad.calibration.count(), 3);
             }
             if name == "slider" {
-                let rect = geometry::first_slider(root.get_subwindow_root(0));
-                let target =
-                    rect.origin() + (8. + (rect.width() - 16.) * 52. / 127., rect.height() / 2.);
+                let rect = geometry::first_track(root.get_subwindow_root(0));
+                let target = rect.origin() + (rect.width() * 52. / 127., rect.height() / 2.);
                 let at = (target.to_vec2() * scale).to_point();
                 drag(&mut root, at, at);
                 pump(&mut root, &mut app, true);

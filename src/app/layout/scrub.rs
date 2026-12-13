@@ -1,5 +1,5 @@
-//! A numeric field with a full-width drag surface. Only committed values
-//! reach the app. A partially typed number belongs to this widget.
+//! A slider and a numeric editor sharing one value. Only committed values
+//! reach the app. A partially typed number belongs to the text editor.
 use std::ops::RangeInclusive;
 
 use xilem::{
@@ -10,6 +10,7 @@ use xilem::{
 
 use super::{App, accent};
 
+mod geometry;
 mod widget;
 
 pub(super) use widget::Scrubber;
@@ -128,6 +129,7 @@ impl<F: Fn(&mut App, u32) + Send + Sync + 'static> View<App, (), ViewCtx> for Sc
             field.scale = self.scale;
             field.value = self.value;
             field.entry = None;
+            el.ctx.request_layout();
             Label::set_text(
                 &mut el.ctx.get_mut(&mut field.readout),
                 self.scale.format(self.value),

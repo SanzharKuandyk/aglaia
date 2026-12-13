@@ -163,8 +163,12 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     let available = strip_width(app);
     let labels = available >= 650.;
     let spacious = available >= 970.;
-    let show_smoothing = app.editor.tool() == Tool::Brush && available >= 760.;
-    let smoothing_width = 164.;
+    // The longer smoothing label needs a wider column to keep the three
+    // rails on one baseline. At compact widths Z still cycles the presets.
+    let show_smoothing = app.editor.tool() == Tool::Brush && available >= 800.;
+    let controls = if spacious { 406. } else { 308. };
+    let min_track_column = 142.;
+    let smoothing_width = (available - controls - 2. * min_track_column).clamp(208., 244.);
     let erasing = app.editor.tool() == Tool::Eraser;
     let limit = if spacious { 13 } else { 8 };
     let name = if current.name.chars().count() > limit {
@@ -227,7 +231,6 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         let width = if labels {
             // Reserve space for history and the selected brush. Its sample
             // and longer name are visible only in the spacious strip.
-            let controls = if spacious { 406. } else { 308. };
             let remaining =
                 available - controls - if show_smoothing { smoothing_width } else { 0. };
             (remaining / 2.).min(234.)

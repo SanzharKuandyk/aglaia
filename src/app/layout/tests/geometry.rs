@@ -26,6 +26,17 @@ pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
     bounds(find_widget(tree, &|w| w.downcast::<Scrubber>().is_some()).unwrap())
 }
 
+fn track(w: WidgetRef<'_, dyn Widget>) -> Rect {
+    let slider = w.downcast::<Scrubber>().unwrap();
+    w.ctx()
+        .window_transform()
+        .transform_rect_bbox(slider.track())
+}
+
+pub(super) fn first_track(tree: WidgetRef<'_, dyn Widget>) -> Rect {
+    track(find_widget(tree, &|w| w.downcast::<Scrubber>().is_some()).unwrap())
+}
+
 #[test]
 fn dragging_eraser_size_keeps_the_pencil_unchanged() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
@@ -34,7 +45,7 @@ fn dragging_eraser_size_keeps_the_pencil_unchanged() {
     let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
     app.dispatch(Eraser);
     pump(&mut root, &mut app, true);
-    let center = first_slider(root.get_subwindow_root(0)).center();
+    let center = first_track(root.get_subwindow_root(0)).center();
     drag(&mut root, center, center);
     pump(&mut root, &mut app, true);
     let adjusted = app.editor.session.tool_diameter();
@@ -76,6 +87,52 @@ fn edit_brush_size_without_leaking_canvas_shortcuts() {
 }
 
 #[test]
+fn high_dpi_value_field_supports_paste_backspace_and_blur() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let scale = 1.5;
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), scale, runtime);
+    pump(&mut root, &mut app, true);
+    let rect = first_slider(root.get_subwindow_root(0));
+    let at = Point::new((rect.x1 - 16.) * scale, (rect.y1 - 3.) * scale);
+    drag(&mut root, at, at);
+    pump(&mut root, &mut app, true);
+    root.handle_text_event(TextEvent::ClipboardPaste("47".into()));
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Backspace)));
+    root.handle_text_event(TextEvent::key_down(Key::Character("2".into())));
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.tool_diameter(), 8);
+    let next = (action_bounds(root.get_subwindow_root(0), "History")
+        .center()
+        .to_vec2()
+        * scale)
+        .to_point();
+    drag(&mut root, next, next);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.tool_diameter(), 42);
+    assert!(matches!(app.overlay, Overlay::Timeline));
+}
+
+#[test]
+fn label_scrubs_in_steps_and_a_thumb_grab_keeps_its_offset() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    let rect = first_slider(tree);
+    let rail = first_track(tree);
+    let label = Point::new(rect.x0 + 12., rect.center().y);
+    drag(&mut root, label, label + (9., 0.));
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.tool_diameter(), 11);
+    let edge = Point::new(rail.x0 + rail.width() * 10. / 127. + 4., rail.center().y);
+    drag(&mut root, edge, edge);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.tool_diameter(), 11);
+}
+
+#[test]
 fn fine_drag_preserves_the_origin_and_leaves_navigation_keys_available() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     let mut app = App::new();
@@ -84,12 +141,7 @@ fn fine_drag_preserves_the_origin_and_leaves_navigation_keys_available() {
     let rect = first_slider(root.get_subwindow_root(0));
     let initial = app.editor.session.brush.diameter;
     let origin = rect.center();
-    drag_with_modifiers(
-        &mut root,
-        origin,
-        origin + (rect.width() / 2., 0.),
-        Modifiers::SHIFT,
-    );
+    drag_with_modifiers(&mut root, origin, origin + (60., 0.), Modifiers::SHIFT);
     pump(&mut root, &mut app, true);
     assert_eq!(app.editor.session.brush.diameter, initial + 6);
     root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::ArrowLeft)));
@@ -104,7 +156,7 @@ fn fine_drag_preserves_the_origin_and_leaves_navigation_keys_available() {
 #[test]
 fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
-    for width in [520, 680, 850, 932, 1042, 1160, 1252, 1280] {
+    for width in [520, 680, 850, 932, 1042, 1082, 1160, 1252, 1280] {
         let mut app = App::new();
         app.config.dock_width_px = *DOCK_WIDTH.end();
         let size = PhysicalSize::new(width, 800);
@@ -115,23 +167,28 @@ fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
         let canvas = bounds(find_named(tree, "Drawing surface").unwrap());
         assert!(history.x1 <= canvas.x1 && history.y1 <= canvas.y0);
         let slider = |after: f64| {
-            bounds(
-                find_widget(tree, &|w| {
-                    w.downcast::<Scrubber>().is_some()
-                        && bounds(w).x0 > after
-                        && bounds(w).y1 <= canvas.y0
-                })
-                .unwrap(),
-            )
+            find_widget(tree, &|w| {
+                w.downcast::<Scrubber>().is_some()
+                    && bounds(w).x0 > after
+                    && bounds(w).y1 <= canvas.y0
+            })
+            .unwrap()
         };
         let size = slider(0.);
-        let opacity = slider(size.x1);
-        for rect in [size, opacity] {
+        let opacity = slider(bounds(size).x1);
+        if width >= 1082 {
+            let smoothing = slider(bounds(opacity).x1);
+            let baseline = track(size).center().y;
+            assert_eq!(track(opacity).center().y, baseline);
+            assert_eq!(track(smoothing).center().y, baseline);
+        }
+        let sliders = [size, opacity].map(|w| (bounds(w), track(w)));
+        for (rect, rail) in sliders {
             assert!(
                 rect.height() >= 27. && rect.width() >= 40.,
                 "{width}: {rect:?}"
             );
-            let at = rect.center() + (0., 11.);
+            let at = Point::new(rail.center().x, rect.y1 - 3.);
             drag(&mut root, at - (10., 0.), at);
             pump(&mut root, &mut app, true);
         }
