@@ -1,5 +1,8 @@
-use super::{App, Intent, Overlay, Page, QuickKeys as QuickKeysState};
 use crate::{config::Command, document::Blend, editor::Tool, workspace::SaveMode};
+
+use super::FrameForm;
+use super::Library as ProjectLibrary;
+use super::{App, Intent, Overlay, Page, QuickKeys as QuickKeysState};
 
 impl App {
     fn add_layer(&mut self, vector: bool, blend: Blend) {
@@ -57,7 +60,7 @@ impl App {
             }
             Export => {}
             Library if self.pending.is_none() => {
-                self.library = super::Library::default();
+                self.library = ProjectLibrary::default();
                 self.overlay = Overlay::Library;
             }
             Library => {}
@@ -85,7 +88,7 @@ impl App {
                 self.overlay = Overlay::Brushes
             }
             Resize => {
-                self.frame = super::layout::FrameForm::from_doc(&s.document);
+                self.frame = FrameForm::from_doc(&s.document);
                 self.overlay = Overlay::Resize;
             }
             LayerMenu => self.overlay = Overlay::LayerMenu,
@@ -214,7 +217,7 @@ impl App {
             New => self.request(Intent::New),
             Open => self.request(Intent::Open),
             Save if self.private_origin => {
-                self.library = super::Library::default();
+                self.library = ProjectLibrary::default();
                 self.overlay = Overlay::Library
             }
             Save if self.pending.is_none() => self.save(if self.target.is_some() {

@@ -1,5 +1,11 @@
-use super::*;
+use std::time::Instant;
+
 use xilem::kurbo::Point;
+use xilem::kurbo::Size;
+
+use crate::editor::Tool;
+
+use super::*;
 
 #[test]
 fn tabs_preserve_view_layer_and_history() {
@@ -74,7 +80,7 @@ fn saving_during_layer_adjustment_preserves_exact_undo_point() {
 #[test]
 fn replacement_refits_without_waiting_for_window_resize() {
     let mut a = App::new();
-    a.editor.canvas.resize(xilem::kurbo::Size::new(840., 740.));
+    a.editor.canvas.resize(Size::new(840., 740.));
     a.install(Document::new("Portrait".into(), 1600, 2000).unwrap(), None);
     assert_eq!(a.editor.canvas.viewport.zoom(), 0.35);
     assert!(
@@ -92,7 +98,7 @@ fn releasing_a_held_tool_mid_drag_does_not_add_a_stroke() {
     use super::widgets::PointerAreaAction::*;
     use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent};
     let mut a = App::new();
-    a.editor.canvas.resize(xilem::kurbo::Size::new(800., 600.));
+    a.editor.canvas.resize(Size::new(800., 600.));
     let press = |state| {
         AppEvents::KeyboardEvent(KeyboardEvent {
             code: Code::Space,
@@ -201,9 +207,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     app.jobs = Some(tx);
     app.dispatch(Training);
     app.practice = Some(training::Practice::new(&training::LESSONS[0]));
-    app.drawing_editor()
-        .canvas
-        .resize(xilem::kurbo::Size::new(800., 600.));
+    app.drawing_editor().canvas.resize(Size::new(800., 600.));
     let point = Point::new(400., 300.);
     for i in 0..3 {
         let point = point + (25. * i as f64, 0.);
@@ -250,9 +254,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
 fn history_and_camera_motion_do_not_count_as_drawing() {
     use super::widgets::PointerAreaAction::*;
     let mut app = App::new();
-    app.editor
-        .canvas
-        .resize(xilem::kurbo::Size::new(800., 600.));
+    app.editor.canvas.resize(Size::new(800., 600.));
     let point = Point::new(400., 300.);
     for cmd in [
         Command::Brush,
@@ -319,7 +321,7 @@ fn timed_pen_replay() {
                     50. + 96. * y as f64 + 32. * (i as f64 / 25.).sin(),
                 )
                     .into();
-                let t = std::time::Instant::now();
+                let t = Instant::now();
                 s.extend(point).unwrap();
                 times.push(t.elapsed());
             }
@@ -337,7 +339,7 @@ fn timed_pen_replay() {
 fn pinch_never_fills_or_deletes_a_path() {
     use super::widgets::PointerAreaAction::*;
     let mut a = App::new();
-    a.editor.canvas.resize(xilem::kurbo::Size::new(800., 600.));
+    a.editor.canvas.resize(Size::new(800., 600.));
     let point = Point::new(400., 300.);
     let down = TouchPressed {
         point,
@@ -376,7 +378,7 @@ fn pinch_never_fills_or_deletes_a_path() {
 fn flipping_the_pen_erases_then_restores_brush() {
     use super::widgets::PointerAreaAction::*;
     let mut a = App::new();
-    a.editor.canvas.resize(xilem::kurbo::Size::new(800., 600.));
+    a.editor.canvas.resize(Size::new(800., 600.));
     let point = Point::new(400., 300.);
     let at = a.editor.canvas.document_point(point);
     let pixel = |a: &App| a.editor.session.document.sample(at.x as i32, at.y as i32);
@@ -395,7 +397,7 @@ fn flipping_the_pen_erases_then_restores_brush() {
     });
     a.pointer(Cancelled);
     assert_ne!(pixel(&a), [255; 4]);
-    assert_eq!(a.editor.tool(), crate::editor::Tool::Brush);
+    assert_eq!(a.editor.tool(), Tool::Brush);
     a.pointer(EraserPressed {
         point,
         pressure: 1.,
@@ -405,7 +407,7 @@ fn flipping_the_pen_erases_then_restores_brush() {
         pressure: 1.,
     });
     assert_eq!(pixel(&a), [255; 4]);
-    assert_eq!(a.editor.tool(), crate::editor::Tool::Brush);
+    assert_eq!(a.editor.tool(), Tool::Brush);
 }
 
 #[test]
@@ -420,4 +422,26 @@ fn line_stabilization_tracks_each_brush_without_changing_recipe_or_art() {
     assert_eq!(a.editor.session.brush.smoothing, 35);
     assert_eq!(a.shelf.active().brush.smoothing, 0);
     assert!(!a.dirty());
+}
+
+#[test]
+fn editor_preferences_survive_document_replacement() {
+    let mut app = App::new();
+    app.pending = Some(Command::Open);
+    app.receive(Reply::EditorSettings(Ok(
+        "history_steps=2\nopacity_merge_ms=0".into(),
+    )));
+    assert_eq!(app.pending, Some(Command::Open));
+    let config = app.config;
+    app.receive(Reply::EditorSettings(Ok("history_steps=0".into())));
+    assert_eq!(app.config, config);
+    app.install(Document::new("Blank".into(), 100, 100).unwrap(), None);
+    let session = &mut app.editor.session;
+    for opacity in [80, 60, 40] {
+        session.layer_opacity(opacity);
+    }
+    session.undo();
+    session.undo();
+    session.undo();
+    assert_eq!(session.current_layer().opacity, 80);
 }

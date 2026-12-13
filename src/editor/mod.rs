@@ -1,8 +1,14 @@
-mod selection;
-pub use selection::Selection;
-mod session;
-pub use session::{FillJob, FillResult, Session};
 use xilem::kurbo::{Point, Rect};
+
+mod ellipse;
+mod selection;
+mod session;
+
+pub use selection::Selection;
+pub use session::{FillJob, FillResult, Session};
+
+// Guard against pathological work in a single input event, including at extreme zoom.
+const MAX_SEGMENT_PX: f64 = 32_768.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -21,11 +27,15 @@ pub enum Tool {
 }
 
 impl Tool {
-    fn outline_points(self, start: Point, end: Point) -> Result<Vec<Point>, &'static str> {
-        const MAX_SPAN: f64 = 32_768.;
+    fn outline_points(
+        self,
+        start: Point,
+        end: Point,
+        ellipse_error_px: f64,
+    ) -> Result<Vec<Point>, &'static str> {
         let rect = Rect::from_points(start, end);
-        if rect.width().max(rect.height()) > MAX_SPAN
-            || (self == Self::Line && start.distance(end) > MAX_SPAN)
+        if rect.width().max(rect.height()) > MAX_SEGMENT_PX
+            || (self == Self::Line && start.distance(end) > MAX_SEGMENT_PX)
         {
             return Err("Outline too large. Zoom in and retry.");
         }
@@ -43,21 +53,7 @@ impl Tool {
                 Point::new(rect.x0, rect.y1),
                 rect.origin(),
             ]),
-            Self::Ellipse => {
-                let center = rect.center();
-                let (rx, ry) = (rect.width() / 2., rect.height() / 2.);
-                // Bound chord error by a quarter pixel at the larger radius.
-                let max_step = 2. * (1. - 0.25 / rx.max(ry)).acos();
-                let count = ((std::f64::consts::TAU / (4. * max_step)).ceil().max(3.) as usize) * 4;
-                let mut points = Vec::with_capacity(count + 1);
-                for i in 0..count {
-                    let theta = std::f64::consts::TAU * i as f64 / count as f64;
-                    let (sin, cos) = theta.sin_cos();
-                    points.push(Point::new(center.x + rx * cos, center.y + ry * sin));
-                }
-                points.push(points[0]);
-                Ok(points)
-            }
+            Self::Ellipse => Ok(ellipse::outline(rect, ellipse_error_px)),
             _ => Err("Choose an outline tool"),
         }
     }

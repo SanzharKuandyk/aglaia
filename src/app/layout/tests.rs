@@ -1,25 +1,40 @@
 //! Exercise the real Xilem view, including layout changes and action routing,
 //! without opening a window or reading user preferences.
-use super::*;
-use crate::app::root::AppRootView;
+use std::fmt::Debug;
 use std::sync::{Arc, mpsc};
+
 use xilem::{
     ViewCtx,
     core::{
         DynMessage, MessageCtx, MessageResult, ProxyError, RawProxy, SendMessage, View, ViewId,
     },
-    kurbo::{Point, Rect},
+    dpi::{PhysicalPosition, PhysicalSize},
+    kurbo::{Point, Rect, Size, Vec2},
     masonry::{
         app::{RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
         core::{
             PointerButtonEvent, PointerEvent, PointerState, PointerUpdate, TextEvent, Widget,
             WidgetRef,
-            keyboard::Key,
+            keyboard::{Key, NamedKey},
             pointer::{PointerId, PointerInfo, PointerType},
         },
     },
+    tokio::runtime::Builder,
     view::PointerButton,
 };
+
+use crate::{
+    app::{
+        TouchMode,
+        root::AppRootView,
+        training::{LESSONS, Practice},
+    },
+    brush::Category,
+};
+
+use super::*;
+
+mod replay;
 
 #[derive(Debug)]
 struct Local;
@@ -27,7 +42,7 @@ impl RawProxy for Local {
     fn send_message(&self, _: Arc<[ViewId]>, _: SendMessage) -> Result<(), ProxyError> {
         unreachable!()
     }
-    fn dyn_debug(&self) -> &dyn std::fmt::Debug {
+    fn dyn_debug(&self) -> &dyn Debug {
         self
     }
 }
@@ -56,7 +71,7 @@ fn drag(root: &mut RenderRoot, start: Point, end: Point) {
     };
     let mut state = PointerState::default();
     let button = Some(PointerButton::Primary);
-    state.position = xilem::dpi::PhysicalPosition::new(start.x, start.y);
+    state.position = PhysicalPosition::new(start.x, start.y);
     root.handle_pointer_event(PointerEvent::Move(PointerUpdate {
         pointer,
         current: state.clone(),
@@ -69,7 +84,7 @@ fn drag(root: &mut RenderRoot, start: Point, end: Point) {
         button,
         state: state.clone(),
     }));
-    state.position = xilem::dpi::PhysicalPosition::new(end.x, end.y);
+    state.position = PhysicalPosition::new(end.x, end.y);
     root.handle_pointer_event(PointerEvent::Move(PointerUpdate {
         pointer,
         current: state.clone(),
@@ -91,7 +106,7 @@ fn pinch(root: &mut RenderRoot, center: Point) {
         pointer_type: PointerType::Touch,
     };
     let at = |x| PointerState {
-        position: xilem::dpi::PhysicalPosition::new(center.x + x, center.y),
+        position: PhysicalPosition::new(center.x + x, center.y),
         pressure: 0.5,
         ..Default::default()
     };
@@ -124,11 +139,7 @@ fn timed_native_drags() {
 }
 
 fn exercise_ui(timed: bool) {
-    let runtime = Arc::new(
-        xilem::tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap(),
-    );
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     for (width, height) in [(1280, 800), (1160, 720), (850, 560), (680, 560), (520, 560)] {
         let mut ctx = ViewCtx::new(Arc::new(Local), runtime.clone());
         let mut app = App::new();
@@ -146,7 +157,7 @@ fn exercise_ui(timed: bool) {
                 default_properties: Arc::new(super::theme()),
                 use_system_fonts: true,
                 size_policy: WindowSizePolicy::User,
-                size: xilem::dpi::PhysicalSize::new(width, height),
+                size: PhysicalSize::new(width, height),
                 scale_factor: 1.,
                 test_font: None,
             },
@@ -208,14 +219,26 @@ fn exercise_ui(timed: bool) {
         }
         let mut pump = |root: &mut RenderRoot, app: &mut App| pump_step(root, app, true);
         if width == 1280 {
-            println!("Canvas dimensions {area:?}");
+            let next = controls
+                .iter()
+                .find(|(name, _)| name == "›")
+                .unwrap()
+                .1
+                .center();
+            drag(&mut root, next, next);
+            pump(&mut root, &mut app);
+            assert_eq!(app.shelf.dock_category(), Some(Category::Ink));
+            assert_eq!(app.shelf.active().name, "Round");
+            controls.clear();
+            inspect(root.get_subwindow_root(0), bounds, &mut controls);
+            assert!(controls.iter().any(|(name, _)| name == "Ink nib"));
             assert!(area.width() >= 1020. && area.height() >= 696.);
             let wheel = controls
                 .iter()
                 .find(|(name, _)| name.starts_with("Hue ring"))
                 .unwrap()
                 .1;
-            assert_eq!(wheel.size(), xilem::kurbo::Size::new(178., 162.));
+            assert_eq!(wheel.size(), Size::new(178., 162.));
             let red = wheel.center() + (73., 0.);
             drag(&mut root, red, red);
             pump(&mut root, &mut app);
@@ -245,9 +268,7 @@ fn exercise_ui(timed: bool) {
             app.editor.session.brush.ink
         );
         app.dispatch(Eraser);
-        root.handle_text_event(TextEvent::key_down(Key::Named(
-            xilem::masonry::core::keyboard::NamedKey::Alt,
-        )));
+        root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Alt)));
         pump(&mut root, &mut app);
         assert_eq!(app.editor.tool(), Tool::Eraser);
         root.handle_text_event(TextEvent::key_down(Key::Character("d".into())));
@@ -263,7 +284,7 @@ fn exercise_ui(timed: bool) {
         assert!(!app.dirty());
         if width == 1280 {
             app.dispatch(Brush);
-            for mode in [crate::app::TouchMode::Navigate, crate::app::TouchMode::Draw] {
+            for mode in [TouchMode::Navigate, TouchMode::Draw] {
                 app.pen.settings.touch = mode;
                 app.editor.canvas.fit();
                 pump(&mut root, &mut app);
@@ -275,7 +296,7 @@ fn exercise_ui(timed: bool) {
                 assert!(!app.dirty());
                 assert_eq!(app.editor.session.document.tile_count(), 0);
             }
-            app.pen.settings.touch = crate::app::TouchMode::Navigate;
+            app.pen.settings.touch = TouchMode::Navigate;
         }
         for command in [
             Line, Rectangle, Ellipse, Fill, Object, PickLayer, Select, Lasso, Brush, LayerMenu,
@@ -299,7 +320,7 @@ fn exercise_ui(timed: bool) {
                     .1;
                 drag(
                     &mut root,
-                    pad.center() - (xilem::kurbo::Vec2::new(90., 10.)),
+                    pad.center() - (Vec2::new(90., 10.)),
                     pad.center() + (90., 10.),
                 );
                 pump(&mut root, &mut app);
@@ -314,9 +335,7 @@ fn exercise_ui(timed: bool) {
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
             }
             if command == Training {
-                app.practice = Some(crate::app::training::Practice::new(
-                    &crate::app::training::LESSONS[1],
-                ));
+                app.practice = Some(Practice::new(&LESSONS[1]));
                 for overlay in [
                     Overlay::None,
                     Overlay::ReviewPractice,
@@ -333,14 +352,41 @@ fn exercise_ui(timed: bool) {
                     .filter(|(name, b)| name == "Pressure stroke" && b.height() > 45.)
                     .collect::<Vec<_>>();
                 assert_eq!(samples.len(), 9);
+                if width >= 850 && height >= 680 {
+                    assert!(samples[0].1.width() >= 170.);
+                }
                 let pencil = samples[1].1.center();
                 drag(&mut root, pencil, pencil);
                 pump(&mut root, &mut app);
                 assert_eq!(app.shelf.active().name, "Graphite");
+                app.dispatch(Brushes);
+                pump(&mut root, &mut app);
+                controls.clear();
+                inspect(root.get_subwindow_root(0), bounds, &mut controls);
+                let hair = controls
+                    .iter()
+                    .find(|(name, _)| name == "Hair")
+                    .unwrap()
+                    .1
+                    .center();
+                drag(&mut root, hair, hair);
+                pump(&mut root, &mut app);
+                assert_eq!(app.shelf.category, Some(Category::Hair));
+                assert_eq!(app.shelf.active().name, "Graphite");
+                controls.clear();
+                inspect(root.get_subwindow_root(0), bounds, &mut controls);
+                let silk = controls
+                    .iter()
+                    .find(|(name, _)| name == "Silk threads")
+                    .unwrap()
+                    .1
+                    .center();
+                drag(&mut root, silk, silk);
+                pump(&mut root, &mut app);
+                assert_eq!(app.shelf.active().name, "Silk threads");
+                assert_eq!(app.shelf.dock_category(), Some(Category::Hair));
                 assert!(matches!(app.overlay, Overlay::None));
             }
         }
     }
 }
-
-mod replay;

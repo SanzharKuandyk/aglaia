@@ -1,8 +1,14 @@
 //! Replay native events through Masonry and Xilem. Paint only on display ticks.
 //! These timings deliberately exclude the OS queue, GPU and presentation.
-use super::*;
 use std::time::{Duration, Instant};
+
+use xilem::dpi::PhysicalPosition;
 use xilem::masonry::core::WindowEvent;
+use xilem::masonry::core::keyboard::NamedKey;
+
+use crate::document::Tile;
+
+use super::*;
 
 fn event(point: Point, edge: Option<bool>) -> PointerEvent {
     let pointer = PointerInfo {
@@ -11,7 +17,7 @@ fn event(point: Point, edge: Option<bool>) -> PointerEvent {
         pointer_type: PointerType::Mouse,
     };
     let mut state = PointerState {
-        position: xilem::dpi::PhysicalPosition::new(point.x, point.y),
+        position: PhysicalPosition::new(point.x, point.y),
         ..Default::default()
     };
     if edge != Some(false) {
@@ -77,7 +83,7 @@ pub(super) fn verify_live_input(
         panic!("expected a canvas scene");
     };
     for tile in app.editor.session.current_layer().raster().values() {
-        let crate::document::Tile::Pixels(pixels) = tile else {
+        let Tile::Pixels(pixels) = tile else {
             continue;
         };
         assert!(scene.commands().iter().any(|op| {
@@ -141,7 +147,7 @@ pub(super) fn measure(
     for key in ["e", "b", "l", "l", "p", "Escape", "p", "Escape", "]", "["] {
         let start = Instant::now();
         let key_value = if key == "Escape" {
-            Key::Named(xilem::masonry::core::keyboard::NamedKey::Escape)
+            Key::Named(NamedKey::Escape)
         } else {
             Key::Character(key.into())
         };
@@ -206,20 +212,32 @@ pub(super) fn measure(
             pump(root, app, false);
             let mut rebuilds = 0;
             let mut costs = Vec::new();
+            let mut dispatch = Duration::ZERO;
+            let mut redraw = Duration::ZERO;
             for frame in 0..12 {
                 let start = Instant::now();
                 for i in 1..=samples {
                     let t = (frame * samples + i) as f64 / samples as f64;
                     p = center + (t * 16., (t * 0.6).sin() * 20.);
-                    root.handle_pointer_event(event(p, None));
+                    let input = event(p, None);
+                    let received = Instant::now();
+                    root.handle_pointer_event(input);
+                    dispatch += received.elapsed();
                     rebuilds += pump(root, app, false);
                 }
+                let paint = Instant::now();
                 root.handle_window_event(WindowEvent::AnimFrame(Duration::from_micros(16667)));
                 let _ = root.redraw();
+                redraw += paint.elapsed();
                 rebuilds += pump(root, app, false);
                 costs.push(start.elapsed());
             }
             costs.sort();
+            println!(
+                "mean dispatch {:?}, redraw {:?}",
+                dispatch / 12,
+                redraw / 12
+            );
             println!(
                 "{mode:?} {diameter}px, {samples} moves/frame, {rebuilds} rebuilds in 12 frames, median {:?}, max {:?}",
                 costs[6], costs[11]

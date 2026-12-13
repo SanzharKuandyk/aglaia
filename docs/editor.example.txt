@@ -1,0 +1,13 @@
+# Copy to %LOCALAPPDATA%\InsomniaPainter\editor.txt on Windows.
+# Restart Insomnia to apply settings. Leave out any line to use the default.
+
+# Shared by undo and redo. One large edit can exceed the memory budget.
+history_steps = 256         # 1 to 4096 edits
+history_mib = 128           # 1 to 1024 MiB per drawing session
+
+# Merge consecutive opacity adjustments on the same layer.
+# Zero gives each adjustment its own undo step.
+opacity_merge_ms = 400      # 0 to 5000 milliseconds
+
+# Maximum chord error in document pixels. Smaller values add more vertices.
+ellipse_error_px = 0.25     # 0.01 to 0.5 pixels

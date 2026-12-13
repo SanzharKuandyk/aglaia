@@ -1,5 +1,17 @@
-use crate::document::{Document, Layer, LayerId, TILE_BYTES, Tile, TileKey};
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    mem::{size_of, swap},
+    time::Instant,
+};
+
+use xilem::kurbo::Point;
+
+use crate::{
+    config::HistoryPolicy,
+    document::{Blend, Document, Frame, Layer, LayerId, TILE_BYTES, Tile, TileKey},
+};
+
+use super::paths::PathEdit;
 
 pub(super) type Patch = BTreeMap<TileKey, Option<Tile>>;
 
@@ -8,9 +20,9 @@ pub(super) enum Change {
     Visibility(LayerId),
     Lock(LayerId),
     AlphaLock(LayerId),
-    Blend(LayerId, crate::document::Blend),
-    Path(LayerId, super::paths::PathEdit),
-    Frame(crate::document::Frame, u32, u32),
+    Blend(LayerId, Blend),
+    Path(LayerId, PathEdit),
+    Frame(Frame, u32, u32),
     Opacity(LayerId, u8),
     Rename(LayerId, String),
     Layer {
@@ -35,18 +47,18 @@ impl Change {
                 }
                 *active = *id;
             }
-            Self::Blend(id, blend) => std::mem::swap(blend, &mut doc.layer_mut(*id).blend),
+            Self::Blend(id, blend) => swap(blend, &mut doc.layer_mut(*id).blend),
             Self::Path(id, edit) => {
                 edit.exchange(doc.layer_mut(*id));
                 *active = *id
             }
             Self::Frame(frame, w, h) => {
-                std::mem::swap(frame, &mut doc.frame);
-                std::mem::swap(w, &mut doc.width);
-                std::mem::swap(h, &mut doc.height);
+                swap(frame, &mut doc.frame);
+                swap(w, &mut doc.width);
+                swap(h, &mut doc.height);
             }
-            Self::Opacity(id, opacity) => std::mem::swap(opacity, &mut doc.layer_mut(*id).opacity),
-            Self::Rename(id, name) => std::mem::swap(name, &mut doc.layer_mut(*id).name),
+            Self::Opacity(id, opacity) => swap(opacity, &mut doc.layer_mut(*id).opacity),
+            Self::Rename(id, name) => swap(name, &mut doc.layer_mut(*id).name),
             Self::Lock(id) => {
                 let layer = doc.layer_mut(*id);
                 layer.locked = !layer.locked;
@@ -69,7 +81,7 @@ impl Change {
                 } else {
                     *detached = Some(doc.layers.remove(*index));
                 }
-                std::mem::swap(active, previous);
+                swap(active, previous);
             }
             Self::Move(a, b) => doc.layers.swap(*a, *b),
         }
@@ -81,7 +93,7 @@ impl Change {
             Self::Pixels(_, patch) => patch.len() * TILE_BYTES,
             Self::Layer {
                 detached: Some(l), ..
-            } => l.tile_count() * TILE_BYTES + l.point_count() * 16,
+            } => l.tile_count() * TILE_BYTES + l.point_count() * size_of::<Point>(),
             _ => 0,
         }
     }
@@ -96,14 +108,21 @@ struct Entry {
 
 #[derive(Default)]
 pub(super) struct History {
+    policy: HistoryPolicy,
     undo: VecDeque<Entry>,
     redo: VecDeque<Entry>,
     current: u64,
     next: u64,
-    opacity_drag: Option<std::time::Instant>,
+    opacity_drag: Option<Instant>,
 }
 
 impl History {
+    pub fn configure(&mut self, policy: HistoryPolicy) {
+        self.seal();
+        self.policy = policy;
+        self.trim();
+    }
+
     pub fn revision(&self) -> u64 {
         self.current
     }
@@ -114,10 +133,11 @@ impl History {
         // Slider changes close in time share one inverse. A snapshot or history
         // traversal always seals that entry so a saved revision cannot be lost.
         if let Change::Opacity(id, _) = &change {
-            let last = self.opacity_drag.replace(std::time::Instant::now());
-            if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400))
+            let now = Instant::now();
+            let last = self.opacity_drag.replace(now);
+            if last.is_some_and(|at| now.duration_since(at) < self.policy.opacity_merge)
                 && let Some(entry) = self.undo.back_mut()
-                && matches!(entry.change, Change::Opacity(previous,_) if previous==*id)
+                && matches!(entry.change, Change::Opacity(previous, _) if previous == *id)
             {
                 entry.after = self.next;
                 self.current = self.next;
@@ -141,7 +161,6 @@ impl History {
     }
 
     fn trim(&mut self) {
-        const LIMIT: usize = 128 * 1024 * 1024;
         let mut bytes = self
             .undo
             .iter()
@@ -149,15 +168,15 @@ impl History {
             .map(|entry| entry.change.bytes())
             .sum::<usize>();
         // Drop the farthest edits, preserving at least the most recent exchange.
-        while self.undo.len() + self.redo.len() > 256
-            || (bytes > LIMIT && self.undo.len() + self.redo.len() > 1)
-        {
+        let mut count = self.undo.len() + self.redo.len();
+        while count > 1 && (count > self.policy.steps || bytes > self.policy.bytes) {
             let queue = if self.undo.len() > self.redo.len() {
                 &mut self.undo
             } else {
                 &mut self.redo
             };
             if let Some(old) = queue.pop_front() {
+                count -= 1;
                 bytes -= old.change.bytes()
             }
         }
@@ -166,6 +185,7 @@ impl History {
     pub fn past(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         self.undo.iter().rev().map(|e| e.label)
     }
+
     pub fn future(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         self.redo.iter().rev().map(|e| e.label)
     }
@@ -179,6 +199,7 @@ impl History {
             self.trim();
         }
     }
+
     pub fn redo(&mut self, doc: &mut Document, active: &mut LayerId) {
         self.seal();
         if let Some(mut entry) = self.redo.pop_back() {
@@ -188,4 +209,21 @@ impl History {
             self.trim();
         }
     }
+}
+
+#[test]
+fn history_respects_step_and_merge_preferences() {
+    use crate::config::EditorConfig;
+
+    let mut history = History::default();
+    let layer = LayerId(1);
+    let policy = EditorConfig::parse("history_steps=2\nopacity_merge_ms=0")
+        .unwrap()
+        .history;
+    history.configure(policy);
+    for opacity in [100, 80, 60] {
+        history.record("Opacity", Change::Opacity(layer, opacity));
+    }
+    assert_eq!(history.past().len(), 2);
+    assert!(matches!(history.undo[0].change, Change::Opacity(_, 80)));
 }

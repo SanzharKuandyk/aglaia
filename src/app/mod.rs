@@ -1,37 +1,47 @@
-mod tablet;
-use tablet::TouchMode;
+use std::{io::Error, iter};
+
+use xilem::{
+    AppState, WindowId, WindowView,
+    core::fork,
+    masonry::core::keyboard::Code,
+    tokio::{sync::mpsc::UnboundedSender, task::spawn_blocking},
+    view::worker,
+    window,
+    winit::dpi::LogicalSize,
+};
+
+use crate::{
+    brush::{Brush, Recipe, Shelf},
+    config::{Command, EditorConfig, Keymap},
+    document::Document,
+    editor::Tool,
+    workspace::{self, Location, Reply, Request, SaveMode},
+};
+
 mod activity;
 mod commands;
 mod components;
 mod files;
 mod input;
 mod layout;
-pub(crate) use layout::theme;
 mod reference;
 mod root;
 mod screens;
+mod tablet;
 #[cfg(test)]
 mod tests;
 mod training;
 mod widgets;
 
-use crate::{
-    brush::{Brush, Recipe, Shelf},
-    config::{Command, Keymap},
-    document::Document,
-    workspace::{Location, Reply, Request, SaveMode},
-};
+use activity::Activity;
 use components::NewDocumentForm;
+pub(crate) use layout::theme;
+use layout::{FrameForm, PreviewCache, TestPad};
+use reference::Reference;
 use root::AppRootView;
 use screens::EditorScreen;
-use xilem::{
-    AppState, WindowId, WindowView,
-    core::fork,
-    tokio::{sync::mpsc::UnboundedSender, task::spawn_blocking},
-    view::worker,
-    window,
-    winit::dpi::LogicalSize,
-};
+use tablet::{PenInput, TouchMode};
+use training::Practice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Intent {
@@ -104,14 +114,15 @@ enum ColorDrag {
 }
 
 pub struct App {
-    activity: activity::Activity,
+    activity: Activity,
     running: bool,
     window: WindowId,
-    practice: Option<training::Practice>,
+    practice: Option<Practice>,
     editor: EditorScreen,
+    config: EditorConfig,
     page: Page,
     form: NewDocumentForm,
-    frame: layout::FrameForm,
+    frame: FrameForm,
     keys: Keymap,
     overlay: Overlay,
     focus_mode: bool,
@@ -134,14 +145,14 @@ pub struct App {
     leader: bool,
     shelf: Shelf,
     brush_name: String,
-    previews: layout::PreviewCache,
-    test_pad: layout::TestPad,
-    pen: tablet::PenInput,
+    previews: PreviewCache,
+    test_pad: TestPad,
+    pen: PenInput,
     export_path: String,
     transparent: bool,
     layer_name: String,
-    held_key: Option<xilem::masonry::core::keyboard::Code>,
-    reference: reference::Reference,
+    held_key: Option<Code>,
+    reference: Reference,
     palette: [[u8; 3]; 7],
     store_swatch: bool,
     secondary: [u8; 4],
@@ -173,6 +184,7 @@ impl App {
             window: WindowId::next(),
             practice: None,
             editor: EditorScreen::new(doc),
+            config: EditorConfig::default(),
             page: Page::Canvas,
             frame: Default::default(),
             form: NewDocumentForm {
@@ -226,19 +238,22 @@ impl App {
             layout::content(app),
             worker(
                 |proxy, mut rx| async move {
-                    if let Ok(Ok(data)) = spawn_blocking(crate::workspace::load_keys).await {
+                    if let Ok(settings) = spawn_blocking(workspace::load_editor_settings).await {
+                        let _ = proxy.message(Reply::EditorSettings(settings));
+                    }
+                    if let Ok(Ok(data)) = spawn_blocking(workspace::load_keys).await {
                         let _ = proxy.message(Reply::KeysLoaded(data));
                     }
-                    if let Ok(Ok(text)) = spawn_blocking(crate::workspace::load_tablet).await {
+                    if let Ok(Ok(text)) = spawn_blocking(workspace::load_tablet).await {
                         let _ = proxy.message(Reply::TabletLoaded(text));
                     }
-                    let brushes = spawn_blocking(crate::workspace::load_brushes)
+                    let brushes = spawn_blocking(workspace::load_brushes)
                         .await
-                        .unwrap_or_else(|_| Err(std::io::Error::other("Cannot load brushes")));
+                        .unwrap_or_else(|_| Err(Error::other("Cannot load brushes")));
                     let _ = proxy.message(Reply::BrushesLoaded(brushes));
-                    let activity = spawn_blocking(crate::workspace::load_activity)
+                    let activity = spawn_blocking(workspace::load_activity)
                         .await
-                        .unwrap_or_else(|_| Err(std::io::Error::other("Could not load activity")));
+                        .unwrap_or_else(|_| Err(Error::other("Could not load activity")));
                     let _ = proxy.message(Reply::ActivityLoaded(activity));
                     while let Some(request) = rx.recv().await {
                         let result = spawn_blocking(move || Request::run(request))
@@ -251,7 +266,7 @@ impl App {
                 App::receive,
             ),
         );
-        std::iter::once(
+        iter::once(
             window(app.window, "Insomnia", AppRootView(view, App::event)).with_options(|o| {
                 o.with_initial_inner_size(LogicalSize::new(1280., 800.))
                     .with_min_inner_size(LogicalSize::new(520., 560.))
@@ -277,7 +292,10 @@ impl App {
 
     fn select_brush(&mut self, index: usize) {
         self.shelf.choose(index, &mut self.editor.session.brush);
-        self.editor.session.tool = crate::editor::Tool::Brush;
+        if matches!(self.overlay, Overlay::Brushes) {
+            self.shelf.browse(self.shelf.category);
+        }
+        self.editor.session.tool = Tool::Brush;
         self.overlay = Overlay::None;
         self.notice.clear();
     }

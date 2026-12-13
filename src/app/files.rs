@@ -1,3 +1,7 @@
+use std::{io::ErrorKind, path::PathBuf};
+
+use crate::{config::EditorConfig, workspace::export};
+
 use super::{
     App, Command, Document, EditorScreen, Intent, Keymap, Library, Location, Overlay, Page, Reply,
     Request, SaveMode, Shelf,
@@ -50,6 +54,7 @@ impl App {
         self.reference = Default::default();
         self.document_generation += 1;
         self.editor = EditorScreen::new(doc);
+        self.editor.session.configure(self.config);
         self.editor.canvas.resize(size);
         self.editor.session.brush = brush;
         self.saved_revision = 0;
@@ -64,7 +69,8 @@ impl App {
         let saving_sheet = self.pending == Some(Command::Training);
         if !matches!(
             reply,
-            Reply::TabletLoaded(_)
+            Reply::EditorSettings(_)
+                | Reply::TabletLoaded(_)
                 | Reply::TabletWritten(_)
                 | Reply::ActivityLoaded(_)
                 | Reply::ActivityWritten(_)
@@ -76,6 +82,20 @@ impl App {
             self.pending = None
         }
         match reply {
+            Reply::EditorSettings(result) => match result {
+                Ok(text) => match EditorConfig::parse(&text) {
+                    Some(config) => {
+                        self.config = config;
+                        self.editor.session.configure(config);
+                        if let Some(practice) = &mut self.practice {
+                            practice.editor.session.configure(config);
+                        }
+                    }
+                    None => self.notice = "Invalid editor.txt. Using default settings.".into(),
+                },
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(_) => self.notice = "Could not read editor.txt".into(),
+            },
             Reply::TabletLoaded(text) => self.pen.load(&text),
             Reply::TabletWritten(result) => {
                 if result.is_err() {
@@ -93,7 +113,7 @@ impl App {
                         self.notice = "Invalid brush file. Saving disabled to preserve it.".into()
                     }
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.shelf.loaded = true,
+                Err(e) if e.kind() == ErrorKind::NotFound => self.shelf.loaded = true,
                 Err(_) => self.notice = "Cannot read brush library".into(),
             },
             Reply::BrushesWritten(result) => {
@@ -218,8 +238,8 @@ impl App {
         if self.pending.is_some() {
             return;
         }
-        let path = std::path::PathBuf::from(self.export_path.trim());
-        if let Err(msg) = crate::workspace::export::validate(&path) {
+        let path = PathBuf::from(self.export_path.trim());
+        if let Err(msg) = export::validate(&path) {
             self.notice = msg.into();
             return;
         }

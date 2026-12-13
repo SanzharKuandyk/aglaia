@@ -1,10 +1,12 @@
-use super::history::{Change, Patch};
-use crate::editor::Selection;
-use crate::{
-    brush::{Brush, Sample, over},
-    document::{Document, EDGE, LayerId, MAX_TILES, TILE_BYTES, TileKey},
-};
 use std::collections::BTreeMap;
+
+use crate::{
+    brush::{Brush, Ribbon, Sample, Tip, over},
+    document::{Document, EDGE, LayerId, MAX_TILES, TILE_BYTES, TileKey},
+    editor::{MAX_SEGMENT_PX, Selection},
+};
+
+use super::history::{Change, Patch};
 
 pub(super) fn paint_pixel(ink: [u8; 4], dst: [u8; 4], alpha_locked: bool) -> [u8; 4] {
     if !alpha_locked {
@@ -23,7 +25,7 @@ pub(super) struct Stroke {
     layer: LayerId,
     brush: Brush,
     last: Option<Sample>,
-    ribbon: crate::brush::Ribbon,
+    ribbon: Ribbon,
     before: Patch,
     coverage: BTreeMap<TileKey, Vec<u8>>,
     tile_count: usize,
@@ -51,7 +53,7 @@ impl Stroke {
     pub fn paint(&mut self, doc: &mut Document, to: Sample) -> Result<(), &'static str> {
         if self
             .last
-            .is_some_and(|last| last.position.distance(to.position) > 32_768.)
+            .is_some_and(|last| last.position.distance(to.position) > MAX_SEGMENT_PX)
         {
             return Err("Stroke segment too long. Zoom in and retry.");
         }
@@ -169,7 +171,7 @@ impl Stroke {
                 .last
                 .is_some_and(|p| p.position.distance(to.position) < 0.001)
         {
-            self.brush.tip = crate::brush::Tip::Round;
+            self.brush.tip = Tip::Round;
             self.brush.diameter = self.brush.diameter.div_ceil(3);
             self.last = None;
         }

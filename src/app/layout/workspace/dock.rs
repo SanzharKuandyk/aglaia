@@ -1,22 +1,29 @@
+use std::sync::Arc;
+
+use xilem::{
+    core::memoize,
+    kurbo::{Affine, BezPath, Rect, Stroke},
+    masonry::imaging::Painter,
+    peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
+    view::canvas,
+};
+
+use crate::{document::Layer, render::draw_paths};
+
 use super::*;
 
 /// Small, bounded samples of the raw layer. Repaint on committed changes,
 /// including a replacement document that happens to have the same revision.
-fn thumbnail(app: &App, layer: &crate::document::Layer) -> impl WidgetView<App> + use<> {
+fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
     let key = (
         app.document_generation,
         app.editor.session.revision(),
         layer.id,
         layer.name.clone(),
     );
-    xilem::core::memoize(key, |(_, _, id, name)| {
+    memoize(key, |(_, _, id, name)| {
         let id = *id;
-        xilem::view::canvas(move |a: &mut App, _, scene, size| {
-            use xilem::{
-                kurbo::Affine,
-                masonry::imaging::Painter,
-                peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
-            };
+        canvas(move |a: &mut App, _, scene, size| {
             let doc = &a.editor.session.document;
             let Some(layer) = doc.layer(id) else { return };
             if layer.is_vector() {
@@ -26,7 +33,7 @@ fn thumbnail(app: &App, layer: &crate::document::Layer) -> impl WidgetView<App> 
                     * Affine::translate(-doc.frame_rect().center().to_vec2());
                 let mut painter = Painter::new(scene);
                 painter.push_fill_clip(size.to_rect());
-                crate::render::draw_paths(&mut painter, layer, transform, doc.frame_rect());
+                draw_paths(&mut painter, layer, transform, doc.frame_rect());
                 painter.pop_clip();
                 return;
             }
@@ -52,7 +59,7 @@ fn thumbnail(app: &App, layer: &crate::document::Layer) -> impl WidgetView<App> 
                 }
             }
             let img = ImageBrush::new(ImageData {
-                data: Blob::new(std::sync::Arc::new(pixels)),
+                data: Blob::new(Arc::new(pixels)),
                 width: w,
                 height: h,
                 format: ImageFormat::Rgba8,
@@ -87,11 +94,7 @@ fn display_name(name: &str, limit: usize) -> String {
 
 fn lock_mark() -> impl WidgetView<App> {
     sized_box(
-        xilem::view::canvas(|_: &mut App, _, scene, _| {
-            use xilem::{
-                kurbo::{BezPath, Rect, Stroke},
-                masonry::imaging::Painter,
-            };
+        canvas(|_: &mut App, _, scene, _| {
             let mut shackle = BezPath::new();
             shackle.move_to((4., 6.));
             shackle.line_to((4., 4.));
@@ -113,58 +116,106 @@ fn lock_mark() -> impl WidgetView<App> {
     .dims(14.px())
 }
 
+const BRUSH_ROW_HEIGHT: f64 = 26.;
+const BRUSH_ROW_GAP: f64 = 3.;
+
 fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
     let shelf = &app.shelf;
-    let rows = if app.short { 1 } else { 2 };
-    let indices = shelf.quick_indices(rows * 3);
-    let rows = indices
-        .chunks(3)
-        .map(|row| {
-            let samples = row
-                .iter()
-                .map(|&i| {
-                    let selected = i == shelf.active;
-                    let recipe = &shelf.entries()[i];
-                    let settings = if selected {
-                        app.editor.session.brush
-                    } else {
-                        shelf.saved_brush(i)
-                    };
-                    button(
-                        sized_box(studio::named_preview(settings, recipe.name.clone()))
-                            .dims((50.px(), 24.px())),
-                        move |a: &mut App| {
-                            if !locked(a) {
-                                a.select_brush(i)
-                            }
-                        },
-                    )
-                    .dims((56.px(), 31.px()))
-                    .padding(2.px())
-                    .corner_radius(6.px())
-                    .border(if selected { MINT } else { RAISED }, 1.px())
-                    .background_color(if selected { ACTIVE } else { RAISED })
-                })
-                .collect::<Vec<_>>();
-            flex_row(samples).gap(5.px())
+    let rows = if app.short { 2 } else { 3 };
+    let (page, pages, indices) = shelf.dock_page(rows);
+    let categories = studio::CATEGORIES;
+    let current = categories
+        .iter()
+        .position(|(_, c)| *c == shelf.dock_category())
+        .unwrap_or(0);
+    let category = if current == 0 {
+        "Quick"
+    } else {
+        categories[current].0
+    };
+    let step = move |caption, index: usize| {
+        button(
+            label(caption).text_size(17.).color(FG),
+            move |a: &mut App| {
+                if !locked(a) {
+                    a.shelf.browse(categories[index].1);
+                }
+            },
+        )
+        .dims(24.px())
+        .padding(0.px())
+        .background_color(RAISED)
+        .border_width(0.px())
+        .corner_radius(5.px())
+    };
+    let header = flex_row((
+        step("‹", (current + categories.len() - 1) % categories.len()),
+        label(category).text_size(12.).color(FG).flex(1.),
+        step("›", (current + 1) % categories.len()),
+        button(
+            label(format!("{}/{}", page + 1, pages))
+                .text_size(11.5)
+                .color(MUTED),
+            move |a: &mut App| {
+                if !locked(a) {
+                    a.shelf.next_dock_page(rows)
+                }
+            },
+        )
+        .disabled(pages == 1)
+        .dims((34.px(), 24.px()))
+        .padding(0.px())
+        .background_color(PANEL)
+        .border_width(0.px()),
+        icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
+    ))
+    .gap(4.px());
+    let empty = indices.is_empty();
+    let entries = indices
+        .into_iter()
+        .map(|index| {
+            let recipe = &shelf.entries()[index];
+            let selected = index == shelf.active;
+            let settings = if selected {
+                app.editor.session.brush
+            } else {
+                shelf.saved_brush(index)
+            };
+            let ink = if selected { MINT } else { FG };
+            button(
+                flex_row((
+                    sized_box(studio::named_preview(settings, recipe.name.clone()))
+                        .dims((50.px(), 20.px())),
+                    label(display_name(&recipe.name, 12))
+                        .text_size(11.5)
+                        .color(ink)
+                        .flex(1.),
+                    label(settings.diameter.to_string())
+                        .text_size(11.)
+                        .color(if selected { MINT } else { MUTED }),
+                ))
+                .gap(5.px()),
+                move |a: &mut App| {
+                    if !locked(a) {
+                        a.select_brush(index)
+                    }
+                },
+            )
+            .height(BRUSH_ROW_HEIGHT.px())
+            .padding(Padding::from_vh(2.px(), 6.px()))
+            .corner_radius(6.px())
+            .border(if selected { MINT } else { RAISED }, 1.px())
+            .background_color(if selected { ACTIVE } else { RAISED })
         })
         .collect::<Vec<_>>();
     flex_col((
-        flex_row((
-            label("Brushes").text_size(12.5).color(FG),
-            FlexSpacer::Flex(1.),
-            tab(
-                format!("All   {}", app.keys.binding(Brushes).chord),
-                false,
-                Brushes,
-            ),
-            icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
-        ))
-        .gap(2.px()),
-        rows,
+        header,
+        entries,
+        empty.then(|| tab("+ Create brush", false, Studio)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(5.px())
+    .gap(BRUSH_ROW_GAP.px())
+    .height((BRUSH_ROW_HEIGHT + rows as f64 * (BRUSH_ROW_HEIGHT + BRUSH_ROW_GAP)).px())
 }
 
 pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {

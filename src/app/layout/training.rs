@@ -1,6 +1,11 @@
-use super::*;
-use crate::app::training::{LESSONS, Practice};
 use xilem::view::text_input;
+
+use crate::{
+    app::training::{LESSONS, Practice},
+    brush::Brush as BrushSettings,
+};
+
+use super::*;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     if let Some(p) = &app.practice {
@@ -10,7 +15,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let cards = LESSONS
         .iter()
         .map(|lesson| {
-            let preview = studio::preview(crate::brush::Brush::default().preset(lesson.tip));
+            let preview = studio::preview(BrushSettings::default().preset(lesson.tip));
             let card = flex_col((
                 (!compact).then(|| {
                     sized_box(preview)
@@ -22,7 +27,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 label(lesson.summary).text_size(12.).color(MUTED),
                 control("Start lesson", true, move |a| {
                     if a.practice.is_none() {
-                        a.practice = Some(Practice::new(lesson));
+                        let mut practice = Practice::new(lesson);
+                        practice.editor.session.configure(a.config);
+                        a.practice = Some(practice);
                         a.notice.clear();
                     }
                 }),

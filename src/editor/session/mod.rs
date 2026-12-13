@@ -1,21 +1,26 @@
+use xilem::kurbo::Point;
+
+use crate::{
+    brush::{Brush, Sample, Tip},
+    config::EditorConfig,
+    document::{Document, Frame, LayerId, MAX_SIDE, WORLD_LIMIT},
+};
+
+use super::{Selection, Tool};
+
 mod history;
 mod layers;
 mod paths;
 mod picking;
 mod region;
 mod stroke;
-pub use region::{FillJob, FillResult};
 
-use crate::{
-    brush::{Brush, Sample},
-    document::{Document, LayerId},
-    editor::{Selection, Tool},
-};
 use history::{Change, History};
+pub use region::{FillJob, FillResult};
 use stroke::Stroke;
-use xilem::kurbo::Point;
 
 pub struct Session {
+    ellipse_error_px: f64,
     pub document: Document,
     pub tool: Tool,
     pub fill_visible: bool,
@@ -45,9 +50,15 @@ impl Session {
             filtered: None,
             view_scale: 1.,
             history: History::default(),
+            ellipse_error_px: EditorConfig::default().ellipse_error_px,
             next_id,
             selection: None,
         }
+    }
+
+    pub fn configure(&mut self, config: EditorConfig) {
+        self.history.configure(config.history);
+        self.ellipse_error_px = config.ellipse_error_px;
     }
 
     pub fn active(&self) -> LayerId {
@@ -128,7 +139,7 @@ impl Session {
             end.x.clamp(bounds.x0, bounds.x1 - 0.001),
             end.y.clamp(bounds.y0, bounds.y1 - 0.001),
         );
-        tool.outline_points(start, end)
+        tool.outline_points(start, end, self.ellipse_error_px)
     }
 
     pub fn commit_outline(
@@ -154,7 +165,7 @@ impl Session {
         let mut brush = self.brush;
         if tool != Tool::Line && brush.tip.directional() {
             // Closed contours need a seamless join, without a pen-up taper.
-            brush.tip = crate::brush::Tip::Round;
+            brush.tip = Tip::Round;
         }
         let mut stroke = Stroke::new(
             self.active,
@@ -287,13 +298,7 @@ impl Session {
         self.history.record(label, change);
     }
 
-    pub fn resize(
-        &mut self,
-        frame: crate::document::Frame,
-        width: u32,
-        height: u32,
-    ) -> Result<(), &'static str> {
-        use crate::document::{MAX_SIDE, WORLD_LIMIT};
+    pub fn resize(&mut self, frame: Frame, width: u32, height: u32) -> Result<(), &'static str> {
         if !(1..=MAX_SIDE).contains(&width)
             || !(1..=MAX_SIDE).contains(&height)
             || frame.x.unsigned_abs() > (WORLD_LIMIT as u32 - MAX_SIDE)
@@ -322,9 +327,11 @@ impl Session {
 
 #[cfg(test)]
 mod outline_tests {
-    use super::*;
-    use crate::document::Blend;
     use xilem::kurbo::Rect;
+
+    use crate::document::Blend;
+
+    use super::*;
 
     #[test]
     fn rectangle_is_hollow_clipped_and_undoable() {

@@ -1,13 +1,17 @@
 //! Limit how often high-rate input asks Xilem to rebuild. Each packet keeps
 //! its samples in order, including pressure changes at the same position.
-use super::{PointerAreaAction, PointerPacket};
 use std::time::{Duration, Instant};
+
 use xilem::masonry::core::EventCtx;
+
+use crate::config::{Desktop, Profile};
+
+use super::{PointerAreaAction, PointerPacket};
 
 // Masonry delivers animation actions after presentation. Also flush during
 // sustained input so the displayed stroke stays close to the cursor.
-const INTERVAL: Duration = Duration::from_millis(4);
-const CAPACITY: usize = 256;
+const INTERVAL: Duration = Desktop::MOTION_INTERVAL;
+const CAPACITY: usize = Desktop::MOTION_CAPACITY;
 
 #[derive(Default)]
 pub(super) struct Motion {
@@ -68,9 +72,11 @@ impl Motion {
 
 #[test]
 fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
+    use xilem::kurbo::Point;
+
     use PointerAreaAction::Moved;
     let sample = |pressure| Moved {
-        point: xilem::kurbo::Point::ORIGIN,
+        point: Point::ORIGIN,
         pressure,
     };
     let mut motion = Motion::default();

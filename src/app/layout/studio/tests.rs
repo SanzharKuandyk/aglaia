@@ -1,9 +1,14 @@
+use std::collections::HashSet;
+use std::fs::File;
+
+use crate::brush::Shelf;
+
 use super::*;
 
 #[test]
 fn distinct_library_samples() {
-    let mut samples = std::collections::HashSet::new();
-    for recipe in crate::brush::Shelf::default().entries() {
+    let mut samples = HashSet::new();
+    for recipe in Shelf::default().entries() {
         let doc = sample(recipe.brush);
         let pixels: Vec<_> = (0..doc.height)
             .flat_map(|y| (0..doc.width).map(move |x| (x, y)))
@@ -18,12 +23,12 @@ fn distinct_library_samples() {
 #[test]
 #[ignore = "regenerate the small Figma sample set explicitly"]
 fn export_stroke_swatches() {
-    for (id, recipe) in crate::brush::Shelf::default().entries().iter().enumerate() {
+    for (id, recipe) in Shelf::default().entries().iter().enumerate() {
         let brush = Brush {
             ink: [232, 240, 242, 255],
             ..recipe.brush
         };
-        let file = std::fs::File::create(format!("target/insomnia-swatch-{id}.png")).unwrap();
+        let file = File::create(format!("target/insomnia-swatch-{id}.png")).unwrap();
         crate::workspace::export::png(&sample(brush), true, file).unwrap();
     }
 }
@@ -35,12 +40,12 @@ fn pen_trial(brush: Brush) -> Document {
     for mark in 0..=7 {
         for i in 0..=180 {
             let t = f64::from(i) / 180.;
-            let wave = (std::f64::consts::PI * t).sin();
+            let wave = (PI * t).sin();
             let jitter = (t * 209.).sin() * 0.64 + (t * 114.).sin() * 0.47;
             let at = if mark == 0 {
                 Point::new(
                     44. + 442. * t,
-                    116. - 79. * wave + 12. * t + 15. * (t * std::f64::consts::TAU).sin() + jitter,
+                    116. - 79. * wave + 12. * t + 15. * (t * TAU).sin() + jitter,
                 )
             } else {
                 let n = f64::from(mark);
@@ -64,7 +69,7 @@ fn pen_trial(brush: Brush) -> Document {
 #[test]
 #[ignore = "regenerate the Figma pressure pad comparisons explicitly"]
 fn export_pen_trials() {
-    for (id, recipe) in crate::brush::Shelf::default().entries().iter().enumerate() {
+    for (id, recipe) in Shelf::default().entries().iter().enumerate() {
         if !matches!(id, 2 | 24 | 26 | 27 | 32 | 33 | 34) {
             continue;
         }
@@ -72,7 +77,7 @@ fn export_pen_trials() {
             ink: [232, 240, 242, 255],
             ..recipe.brush
         };
-        let file = std::fs::File::create(format!("target/insomnia-trial-{id}.png")).unwrap();
+        let file = File::create(format!("target/insomnia-trial-{id}.png")).unwrap();
         crate::workspace::export::png(&pen_trial(brush), true, file).unwrap();
     }
 }

@@ -1,10 +1,37 @@
-use super::*;
+use std::f64::consts::{PI, TAU};
+
+use xilem::{
+    core::memoize,
+    kurbo::{Affine, Point, Size},
+    masonry::imaging::Painter,
+    view::{canvas, text_input},
+};
+
 use crate::{
-    brush::{Brush, Quality, Tip},
+    brush::{Brush, Category, Quality, Tip},
     document::Document,
     editor::Session,
 };
-use xilem::{kurbo::Point, view::canvas};
+
+use super::*;
+
+mod cache;
+mod library;
+#[cfg(test)]
+mod tests;
+
+pub(in crate::app) use cache::PreviewCache;
+pub(super) use library::grid;
+
+pub(super) const CATEGORIES: [(&str, Option<Category>); 7] = [
+    ("All", None),
+    ("Ink", Some(Category::Ink)),
+    ("Sketch", Some(Category::Sketch)),
+    ("Paint", Some(Category::Paint)),
+    ("Tone", Some(Category::Tone)),
+    ("Hair", Some(Category::Hair)),
+    ("Mine", Some(Category::Custom)),
+];
 
 fn adjust(app: &mut App, change: impl FnOnce(&mut Brush)) {
     if let Overlay::Studio(brush) = &mut app.overlay {
@@ -31,17 +58,33 @@ fn parameter(
     .gap(12.px())
 }
 
-// Use the real stroke accumulator, including pressure, grain and opacity.
+// Give the first and last dabs room to taper. One sine wave shows a
+// direction change and the full pressure range in every library card.
+const SAMPLE_SIZE: Size = Size::new(324., 108.);
+const END_PADDING: f64 = 26.;
+const WAVE_HEIGHT: f64 = 23.;
+const SAMPLE_STEPS: usize = 72;
+const MIN_PRESSURE: f64 = 0.04;
+
 fn sample(brush: Brush) -> Document {
-    let mut s = Session::new(Document::new("Preview".into(), 324, 108).unwrap());
+    let mut s = Session::new(
+        Document::new(
+            "Preview".into(),
+            SAMPLE_SIZE.width as u32,
+            SAMPLE_SIZE.height as u32,
+        )
+        .unwrap(),
+    );
+    let travel = SAMPLE_SIZE.width - 2. * END_PADDING;
+    let center = SAMPLE_SIZE.height / 2.;
     s.brush = brush;
-    for i in 0..=72 {
-        let t = i as f64 / 72.;
+    for i in 0..=SAMPLE_STEPS {
+        let t = i as f64 / SAMPLE_STEPS as f64;
         let p = Point::new(
-            26. + 272. * t,
-            54. - (t * std::f64::consts::TAU).sin() * 23.,
+            END_PADDING + travel * t,
+            center - (t * TAU).sin() * WAVE_HEIGHT,
         );
-        let pressure = (t * std::f64::consts::PI).sin().max(0.04);
+        let pressure = (t * PI).sin().max(MIN_PRESSURE);
         if i == 0 {
             s.begin_pressure(p, pressure).unwrap();
         } else {
@@ -51,9 +94,6 @@ fn sample(brush: Brush) -> Document {
     s.finish_sample();
     s.document
 }
-
-mod cache;
-pub(in crate::app) use cache::PreviewCache;
 
 fn preview_brush(brush: Brush) -> Brush {
     Brush {
@@ -67,17 +107,17 @@ pub(super) fn preview(brush: Brush) -> impl WidgetView<App> {
 }
 pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> {
     let brush = preview_brush(brush);
-    xilem::core::memoize((brush, name), |(brush, name)| {
+    memoize((brush, name), |(brush, name)| {
         let brush = *brush;
         canvas(move |app: &mut App, _, scene, size| {
-            use xilem::{kurbo::Affine, masonry::imaging::Painter};
-            let scale = (size.width / 324.).min(size.height / 108.);
+            let scale = (size.width / SAMPLE_SIZE.width).min(size.height / SAMPLE_SIZE.height);
             if scale <= 0. {
                 return;
             }
             let origin = size.to_rect().center().to_vec2();
-            let transform =
-                Affine::translate(origin) * Affine::scale(scale) * Affine::translate((-162., -54.));
+            let transform = Affine::translate(origin)
+                * Affine::scale(scale)
+                * Affine::translate(-SAMPLE_SIZE.to_rect().center().to_vec2());
             let (document, images) = app.previews.get(brush);
             images.draw(
                 &mut Painter::new(scene),
@@ -88,116 +128,6 @@ pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> 
         })
         .alt_text(name.clone())
     })
-}
-
-pub(super) fn grid(app: &App) -> impl WidgetView<App> + use<> {
-    use crate::brush::Shelf;
-    let shelf = &app.shelf;
-    let start = shelf.page * Shelf::PAGE_SIZE;
-    use crate::brush::Category::*;
-    let categories = [
-        ("All", None),
-        ("Ink", Some(Ink)),
-        ("Sketch", Some(Sketch)),
-        ("Paint", Some(Paint)),
-        ("Tone", Some(Tone)),
-        ("Hair", Some(Hair)),
-        ("Mine", Some(Custom)),
-    ];
-    let filters = categories
-        .into_iter()
-        .map(|(name, category)| {
-            control(name, shelf.category == category, move |a| {
-                a.shelf.filter(category)
-            })
-        })
-        .collect::<Vec<_>>();
-    let page = shelf
-        .filtered()
-        .skip(start)
-        .take(Shelf::PAGE_SIZE)
-        .collect::<Vec<_>>();
-    let rows = page
-        .chunks(3)
-        .map(|row| {
-            let cells = row
-                .iter()
-                .map(|&(index, recipe)| {
-                    let selected = shelf.active == index;
-                    let ink = if selected { MINT } else { FG };
-                    let settings = if selected {
-                        app.editor.session.brush
-                    } else {
-                        shelf.saved_brush(index)
-                    };
-                    let working = settings.diameter;
-                    let size = if working == recipe.brush.diameter {
-                        format!("{working} px")
-                    } else {
-                        format!("{working} px · base {}", recipe.brush.diameter)
-                    };
-                    let name = recipe.name.chars().take(16).collect::<String>();
-                    button(
-                        flex_col((
-                            sized_box(preview(settings)).height(47.px()),
-                            label(name).text_size(13.).color(ink),
-                            label(size).text_size(11.).color(MUTED),
-                        ))
-                        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                        .gap(2.px()),
-                        move |a: &mut App| a.select_brush(index),
-                    )
-                    .background_color(if selected { ACTIVE } else { RAISED })
-                    .border(if selected { MINT } else { RAISED }, 1.px())
-                    .corner_radius(10.px())
-                    .padding(9.px())
-                    .dims((141.px(), 103.px()))
-                })
-                .collect::<Vec<_>>();
-            flex_row(cells).gap(8.px())
-        })
-        .collect::<Vec<_>>();
-    dialog(
-        504.,
-        flex_col((
-            flex_row((
-                label("Brush library").text_size(19.).color(FG),
-                label(shelf.entries().len().to_string())
-                    .text_size(13.)
-                    .color(MUTED),
-                FlexSpacer::Flex(1.),
-                control("Close", false, cancel),
-            )),
-            flex_row(filters).gap(4.px()),
-            page.is_empty().then(|| {
-                label("Create a brush to save it here.")
-                    .text_size(13.)
-                    .color(MUTED)
-            }),
-            rows,
-            FlexSpacer::Flex(1.),
-            flex_row((
-                (shelf.pages() > 1).then(|| {
-                    control("Prev", false, |a| {
-                        a.shelf.page = a.shelf.page.saturating_sub(1)
-                    })
-                }),
-                label(format!("Page {} / {}", shelf.page + 1, shelf.pages()))
-                    .text_size(13.)
-                    .color(MUTED),
-                (shelf.pages() > 1).then(|| {
-                    control("Next", false, |a| {
-                        a.shelf.page = (a.shelf.page + 1).min(a.shelf.pages() - 1)
-                    })
-                }),
-                FlexSpacer::Flex(1.),
-                control("+ Create brush", true, |a| a.run_key(Studio)),
-            ))
-            .gap(8.px()),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(8.px()),
-    )
 }
 
 pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
@@ -267,7 +197,7 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                 }),
                 control("Draw", app.test_pad.manual, |a| a.test_pad.manual = true),
             )),
-            xilem::view::text_input(app.brush_name.clone(), |a: &mut App, v| a.brush_name = v)
+            text_input(app.brush_name.clone(), |a: &mut App, v| a.brush_name = v)
                 .placeholder("New brush name"),
             tips,
             if app.test_pad.manual {
@@ -311,6 +241,3 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         .gap(6.px()),
     )
 }
-
-#[cfg(test)]
-mod tests;

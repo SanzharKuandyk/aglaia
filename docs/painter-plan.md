@@ -2,6 +2,8 @@
 
 Design target for the desktop app on branch `codex/instant-painter`. Read this as a build order and a set of contracts. Sections 1–7 preserve the design process and targets. Section 8 records the implementation. See [editor and window specification](window-spec.md) for current behavior. [Editable workspace and shortcuts](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter).
 
+See [Rust conventions](rust-style.md) for import order and configuration rules. The [editor settings example](editor.example.txt) lists the defaults and accepted ranges.
+
 ## 1. The product decision
 
 A person with an idea should be able to launch, put down a mark and keep drawing. A person returning to a sketch should press one key combination and resume. Optimize those two sequences before adding tools. Open directly on an empty 1600 × 1000 sheet with a hard round brush ready. Let New change the size. Keep the last draft one action away even if it is missing or damaged. No blocking gallery, directory scan, account, network, splash animation or plugin discovery on the launch path.
@@ -201,14 +203,16 @@ The executable starts on Canvas. Home and Training are in-process pages. All vie
 |---|---|---|
 | app/commands.rs, input.rs | App::dispatch(Command), event(AppEvents), pointer(PointerAreaAction) | Ignore competing commands during a drag. Release a held override on key-up or focus loss. The OS owns Alt. |
 | main.rs, app/root.rs | EventLoop, App::event | Install the theme once. Using a fresh properties Arc on every update invalidates the whole tree. Consume window input and suppress the unused raw device stream. Return Nop on unused keys. |
-| app/widgets/pointer_area.rs, pointer_area/motion.rs | Motion::push, take, finish and PointerPacket | Dispatch the first move immediately. Flush in order at the next animation callback, on a move at least 4 ms after the last immediate dispatch, at 256 samples or on release. Cancel drops pending stroke samples. Hover repaints only the cursor. |
+| app/widgets/pointer_area.rs, pointer_area/motion.rs | Motion::push, take, finish and PointerPacket | Dispatch the first move immediately. Flush in order at the next animation callback, on a move at least 2 ms after the last immediate dispatch, at 256 samples or on release. Cancel drops pending stroke samples. Hover repaints only the cursor. |
 | app/layout/studio/cache.rs | PreviewCache::get, prepare | Share up to 48 preview documents and their image handles between the dock and the library. Key by complete brush settings with a fixed preview ink. First library open starts one short-lived worker for built-in recipes. An uncached preview can still render on demand. |
 | app/screens/editor_screen | EditorScreen::handle, hold, release, cancel, travel. CanvasView::document_point and fit | Camera transforms never change artwork. A held override released during a drag consumes the remaining motion. |
 | brush/catalog.rs, shelf.rs, storage.rs, stamp.rs | Shelf::choose, Recipe::new, Brush::spans, Sample::stabilized | Starter data ships in code. Serialize custom recipes only. Working size and color do not alter the recipe. Samples run the real engine. |
 | editor/session | Session::begin_pressure, input, finish, cancel, commit_outline | Commit one change per release. Recompute each stroke from original pixels and peak coverage. Shape preview and commit use the same vertices. |
 | editor/session/layers.rs, paths.rs, picking.rs | create_layer, toggle_lock, toggle_alpha_lock, add_path, adjust_path, remove_path, pick_layer, select_opaque | Protect locked contents. Copy paths by Arc. Copy individual path data only on mutation. |
 | editor/selection.rs, session/region.rs | Selection::lasso, contains, Session::prepare_fill → FillJob::run → Session::install_fill | Row intervals describe the mask. The source may be all visible layers. Blend into each destination pixel. Preserve source alpha when alpha lock is enabled. |
-| editor/session/history.rs | History::record and Change::exchange | Previous and next edits share a reversible value. The opacity slider merges edits within 400 ms until a save or history traversal. |
+| config/editor.rs, app/files.rs | EditorConfig::parse, Session::configure | Validate defaults at compile time. Load optional overrides once on the worker and apply them to current and future drawing and practice sessions. |
+| editor/session/history.rs | History::record and Change::exchange | Previous and next edits share a reversible value. Merge consecutive opacity changes on one layer within the configured interval until a save or history traversal. |
+| editor/ellipse.rs | outline, segment_count | Bound chord error at the larger radius. Split each quadrant evenly to include the four extrema. Preview and commit use the same document-space tolerance. |
 | document/composite.rs, render/mod.rs | Scanline::render and Images::draw | Export and visible fill use the same row implementation. Interactive display retains visible Peniko brushes and draws vector paths directly. Compare antialiasing at final scale. |
 | app/files.rs, workspace | App::submit, receive, Request::run, codec::encode and decode, export::png, reference::load | Failure keeps the old drawing. Create fails on conflicts. A private template produces a fresh untitled private canvas. |
 | app/activity.rs, training.rs | App::count_mark, flush_activity, Practice::new, next_task, save_practice | Training has its own EditorScreen. Practice saves never replace the project target or saved revision. Activity contains dates and counts only. |
@@ -235,7 +239,27 @@ The v03 draft starts with INSOMN03, dimensions, signed frame origin and infinite
 
 An empty sheet has zero occupied tiles. Infinite mode expands paint bounds to ±2²⁶ px while retaining a 1–8192 px per-side export frame. Resize repositions the frame without deleting outside pixels. Up to 32 layers, 4,096 tiles across the document, 16,384 paths per layer, 16,384 points per path and 1,048,576 points total. A fully expanded raster payload can occupy 256 MiB. History budgets 128 MiB across undo and redo and 256 transactions with a single large exchange allowed. These budgets exclude maps, the practice session, renderer copies, in-flight snapshots and transient masks. A maximal bucket operation can require a 64 MiB mask plus a queue and replacement tiles. Uniform fill compression occurs after painting. A true disk-backed canvas requires the next storage milestone.
 
-### Measurements on this checkout
+### Local preferences
+
+The Windows app reads `%LOCALAPPDATA%\InsomniaPainter\editor.txt` at startup using the same directory as the shortcut file. There is no setup step for default behavior. Start with [editor.example.txt](editor.example.txt) to change values. Use one `key = value` per line and `#` for comments. Restart to apply. Unknown keys, invalid numbers or an oversized file (over 4 KiB) leave the defaults in effect. The app never overwrites this file.
+
+The combined history limits apply separately to each session. The newest exchange remains undoable even if it exceeds the memory target. Set `opacity_merge_ms` to zero for individual edits. A smaller `ellipse_error_px` generates more segments in newly drawn shapes. Existing vector geometry stays intact.
+
+### Current input replay
+
+Run `cargo test --frozen timed_native_drags -- --ignored --nocapture`. The development profile keeps assertions enabled and uses optimization level 2 for Insomnia, tree_arena, masonry_core and masonry. A sustained stream can send a packet after 2 ms. That interval is a dispatch condition checked on arrival, not an input latency guarantee.
+
+These are the ranges of medians from three runs of 12 simulated frames per case at 1280 × 800. The harness times pointer dispatch, application updates and scene recording together. One simulated tick advances by 16.67 ms. Events arrive in a burst without waiting between them.
+
+| CPU time per burst | 16 moves | 128 moves |
+|---|---:|---:|
+| Round 16 px | 0.41–0.47 ms | 1.85–1.98 ms |
+| Hand | 0.32–0.36 ms | 1.67–1.78 ms |
+| Round 96 px | 0.56–0.58 ms | 2.93–3.00 ms |
+
+For the small brush, mean dispatch alone consumed 1.33–1.44 ms of the 128-move burst. One pan burst took 11.71 ms. The library took 6.74–6.86 ms on first open and 2.62–3.20 ms on reopen. Another page can block if the preview worker has yet to render its strokes. These runs omit OS delivery, hardware, GPU work, queueing and scanout. For a real latency budget, record input arrival, scene submission and presentation separately. At 60 Hz consecutive refreshes are 16.67 ms apart, at 144 Hz they are 6.94 ms apart.
+
+### Initial input optimization measurements at 95e34a2
 
 Run `cargo test --frozen timed_ -- --ignored --nocapture --test-threads=1` on Windows. The development profile keeps debug assertions, optimizes the app at level 1 and Masonry and masonry_core at level 2. The first table measures CPU work in isolation, without the filesystem or UI.
 

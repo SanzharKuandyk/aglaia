@@ -1,4 +1,6 @@
 //! Brushes are named recipes. Ink belongs to the artist's current palette.
+use std::collections::BTreeMap;
+
 use super::{Brush, Category, catalog};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,10 +41,13 @@ struct WorkingSettings {
     diameter: u32,
     smoothing: u8,
 }
+
 pub struct Shelf {
+    dock_category: Option<Category>,
+    dock_anchor: usize,
     entries: Vec<Recipe>,
     // Size and stabilization belong to the session and never modify a stored recipe.
-    working: std::collections::BTreeMap<usize, WorkingSettings>,
+    working: BTreeMap<usize, WorkingSettings>,
     // Keep the two dock configurations stable when the window is resized.
     quick_slots: [Vec<usize>; 2],
     recent: Vec<usize>,
@@ -56,8 +61,11 @@ impl Default for Shelf {
     fn default() -> Self {
         let entries = catalog::starters();
         Self {
-            quick_slots: [3, 6].map(|count| (0..count.min(entries.len())).collect()),
+            quick_slots: [3, Self::QUICK_SLOTS]
+                .map(|count| (0..count.min(entries.len())).collect()),
             entries,
+            dock_category: None,
+            dock_anchor: 0,
             recent: Vec::new(),
             category: None,
             active: 0,
@@ -69,23 +77,80 @@ impl Default for Shelf {
 }
 
 impl Shelf {
-    pub const PAGE_SIZE: usize = 9;
+    const QUICK_SLOTS: usize = 6;
+    const MAX_CUSTOM_BRUSHES: usize = 256;
+    pub const COLUMNS: usize = 3;
+    pub const PAGE_SIZE: usize = Self::COLUMNS * 3;
+
+    pub fn dock_category(&self) -> Option<Category> {
+        self.dock_category
+    }
+
+    pub fn browse(&mut self, category: Option<Category>) {
+        self.dock_category = category;
+        self.dock_anchor = self.active;
+    }
+
+    fn dock_indices(&self) -> Vec<usize> {
+        if let Some(category) = self.dock_category {
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, recipe)| recipe.category == category)
+                .map(|(index, _)| index)
+                .collect()
+        } else {
+            self.quick_indices(Self::QUICK_SLOTS)
+        }
+    }
+
+    // Keep the same brush in view when the window changes height.
+    pub fn dock_page(&self, rows: usize) -> (usize, usize, Vec<usize>) {
+        let rows = rows.max(1);
+        let indices = self.dock_indices();
+        let page = indices
+            .iter()
+            .position(|&i| i == self.dock_anchor)
+            .unwrap_or(0)
+            / rows;
+        let pages = indices.len().div_ceil(rows).max(1);
+        (
+            page,
+            pages,
+            indices.into_iter().skip(page * rows).take(rows).collect(),
+        )
+    }
+
+    pub fn next_dock_page(&mut self, rows: usize) {
+        let (page, pages, _) = self.dock_page(rows);
+        let first = ((page + 1) % pages) * rows;
+        self.dock_anchor = self
+            .dock_indices()
+            .get(first)
+            .copied()
+            .unwrap_or(self.active);
+    }
+
     pub fn entries(&self) -> &[Recipe] {
         &self.entries
     }
+
     pub fn active(&self) -> &Recipe {
         &self.entries[self.active]
     }
+
     pub fn filtered(&self) -> impl Iterator<Item = (usize, &Recipe)> {
         self.entries
             .iter()
             .enumerate()
             .filter(|(_, r)| self.category.is_none_or(|c| c == r.category))
     }
+
     pub fn filter(&mut self, category: Option<Category>) {
         self.category = category;
         self.page = 0;
     }
+
     pub fn open(&mut self) {
         if self.category.is_some_and(|c| c != self.active().category) {
             self.category = None
@@ -96,9 +161,11 @@ impl Shelf {
             .unwrap_or(0);
         self.page = index / Self::PAGE_SIZE;
     }
+
     pub fn pages(&self) -> usize {
         self.filtered().count().div_ceil(Self::PAGE_SIZE).max(1)
     }
+
     pub fn saved_brush(&self, index: usize) -> Brush {
         let mut brush = self.entries[index].brush;
         if let Some(settings) = self.working.get(&index) {
@@ -164,6 +231,7 @@ impl Shelf {
                 Self::place_in_slots(slots, index, &self.recent);
             }
             self.active = index;
+            self.browse(self.dock_category.map(|_| self.active().category));
             *working = Brush {
                 ink: working.ink,
                 ..self.saved_brush(index)
@@ -178,7 +246,7 @@ impl Shelf {
             .entries
             .iter()
             .filter(|r| r.category == Category::Custom);
-        if personal.clone().count() >= 256 {
+        if personal.clone().count() >= Self::MAX_CUSTOM_BRUSHES {
             return Err("Brush library is full.");
         }
         if personal.any(|r| r.name.eq_ignore_ascii_case(&recipe.name)) {
@@ -191,8 +259,23 @@ impl Shelf {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::brush::Quality;
+
+    use super::*;
+
+    #[test]
+    fn browsing_does_not_select_a_brush_or_lose_it_on_resize() {
+        let mut shelf = Shelf::default();
+        shelf.browse(Some(Category::Hair));
+        shelf.next_dock_page(3);
+        let (page, _, brushes) = shelf.dock_page(3);
+        assert_eq!(page, 1);
+        assert_eq!(shelf.active, 0);
+        let mut brush = Brush::default();
+        shelf.choose(brushes[2], &mut brush);
+        assert!(shelf.dock_page(2).2.contains(&shelf.active));
+        assert_eq!(shelf.active().category, Category::Hair);
+    }
 
     #[test]
     fn previous_brush_toggles_and_restores_working_size() {

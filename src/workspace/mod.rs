@@ -1,22 +1,33 @@
+use std::{
+    env,
+    fs::{self, File},
+    io::{self, BufReader, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
+
+use uuid::Uuid;
+use xilem::peniko::ImageData;
+
+use crate::{
+    document::Document,
+    editor::{FillJob, FillResult},
+};
+
 mod codec;
 pub mod export;
 mod location;
 mod reference;
-pub use location::Location;
 
-use crate::document::Document;
-use std::{
-    fs::{self, File},
-    io::{self, BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
-};
+pub use location::Location;
 
 pub enum Request {
     WriteTablet(String),
     WriteActivity(String),
     WriteKeys(String),
     WriteBrushes(String),
-    Fill(crate::editor::FillJob),
+    Fill(FillJob),
     Reference(PathBuf),
     Open(Location),
     Export {
@@ -39,16 +50,17 @@ pub enum SaveMode {
 
 #[derive(Debug)]
 pub enum Reply {
+    EditorSettings(io::Result<String>),
     TabletLoaded(String),
     TabletWritten(io::Result<()>),
     ActivityLoaded(io::Result<String>),
     ActivityWritten(io::Result<()>),
     BrushesLoaded(io::Result<String>),
     BrushesWritten(io::Result<()>),
-    Filled(Result<crate::editor::FillResult, &'static str>),
+    Filled(Result<FillResult, &'static str>),
     KeysLoaded(String),
     KeysWritten(io::Result<()>),
-    Reference(Result<xilem::peniko::ImageData, String>),
+    Reference(Result<ImageData, String>),
     Opened(Document, Location),
     Saved(u64, Location),
     Exported,
@@ -57,10 +69,10 @@ pub enum Reply {
 }
 
 fn directory() -> io::Result<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+    env::var_os("LOCALAPPDATA")
+        .or_else(|| env::var_os("XDG_DATA_HOME"))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
         .map(|p| p.join("InsomniaPainter"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No application data directory"))
 }
@@ -134,7 +146,6 @@ impl Request {
 }
 
 fn read_text(file: &str, limit: u64) -> io::Result<String> {
-    use std::io::Read;
     let mut text = String::new();
     File::open(directory()?.join(file))?
         .take(limit + 1)
@@ -144,6 +155,10 @@ fn read_text(file: &str, limit: u64) -> io::Result<String> {
     }
     Ok(text)
 }
+pub fn load_editor_settings() -> io::Result<String> {
+    read_text("editor.txt", 4096)
+}
+
 pub fn load_tablet() -> io::Result<String> {
     read_text("tablet.v1", 128)
 }
@@ -164,7 +179,7 @@ fn replace(
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?
     }
-    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let temp = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
     let file = File::create_new(&temp)?;
     let result = (|| {
         let mut writer = BufWriter::new(file);
@@ -181,7 +196,7 @@ fn replace(
                         Err(e)
                             if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) =>
                         {
-                            std::thread::sleep(std::time::Duration::from_millis(delay))
+                            thread::sleep(Duration::from_millis(delay))
                         }
                         result => return result,
                     }
@@ -203,7 +218,7 @@ mod tests {
     use super::*;
     #[test]
     fn failed_write_preserves_existing_slot() {
-        let path = std::env::temp_dir().join(format!("insomnia-{}", uuid::Uuid::new_v4()));
+        let path = env::temp_dir().join(format!("insomnia-{}", Uuid::new_v4()));
         replace(&path, SaveMode::Create, |out| out.write_all(b"previous")).unwrap();
         let failed = replace(&path, SaveMode::Replace, |out| {
             out.write_all(b"partial")?;

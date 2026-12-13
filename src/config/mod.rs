@@ -1,4 +1,11 @@
+use std::collections::BTreeSet;
+
 use xilem::masonry::core::keyboard::{Key, KeyboardEvent, NamedKey};
+
+mod editor;
+
+pub use editor::EditorConfig;
+pub(crate) use editor::{Desktop, HistoryPolicy, Profile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -180,7 +187,7 @@ impl Keymap {
 
     pub fn decode(text: &str) -> Option<Self> {
         let mut map = Self::default();
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for line in text.lines() {
             let (id, key) = line.split_once('=')?;
             if !seen.insert(id)
