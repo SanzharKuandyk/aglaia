@@ -16,4 +16,4 @@ Insomnia is a general-purpose painter. Start with a quiet workspace that feels f
 - Support pen, mouse and remappable shortcuts. Keep Alt available. Avoid detours through menus for repeat actions.
 - Animate only when motion clarifies what moved. Keep the pointer immediate. Preserve the page under dialogs, block background input and give actions room on every edge.
 
-Review the [workspace in Figma](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=3-740) alongside compact, scaled and keyboard-driven states.
+Review the workspace at compact widths, at different display scales and with keyboard navigation.
