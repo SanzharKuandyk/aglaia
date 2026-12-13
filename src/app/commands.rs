@@ -17,6 +17,7 @@ impl App {
             Err(error) => self.notice = error.into(),
         }
     }
+
     pub(super) fn dispatch(&mut self, command: Command) {
         use Command::*;
         if self.drawing_editor().busy()
@@ -200,9 +201,8 @@ impl App {
                 s.brush.cycle_stabilization();
                 self.notice = s.brush.stabilization_label();
             }
-            ResetSize => s.brush.diameter = self.shelf.active().brush.diameter,
-            Smaller => s.brush.diameter = s.brush.diameter.saturating_sub(2).max(1),
-            Larger => s.brush.diameter = (s.brush.diameter + 2).min(128),
+            ResetSize => s.set_tool_diameter(s.default_tool_diameter(&self.shelf.active().brush)),
+            Smaller | Larger => s.step_tool_diameter(command == Larger),
             Undo | Redo => self.editor.travel(command == Redo, 1),
             Fit => self.editor.canvas.fit(),
             NewLayer => self.add_layer(false, Blend::Normal),

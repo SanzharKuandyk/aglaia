@@ -9,7 +9,7 @@ mod settings;
 
 pub use editor::EditorConfig;
 pub(crate) use editor::{Desktop, HistoryPolicy, Profile};
-pub(crate) use settings::DOCK_WIDTH;
+pub(crate) use settings::{DOCK_WIDTH, TOOL_DIAMETER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -99,7 +99,7 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (HoldRotate, "Hold to rotate", "R"),
     (HoldPan, "Hold to pan", "Space"),
     (HoldPick, "Hold to sample", "D"),
-    (ResetSize, "Restore brush size", ", B"),
+    (ResetSize, "Restore brush or eraser size", ", B"),
     (Mirror, "Flip view", "M"),
     (Straighten, "Reset rotation", "9"),
     (Rectangle, "Rectangle outline", "T"),
@@ -131,8 +131,8 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (Eraser, "Eraser", "E"),
     (Hand, "Hand", "H"),
     (Picker, "Picker", "I"),
-    (Smaller, "Smaller brush", "["),
-    (Larger, "Larger brush", "]"),
+    (Smaller, "Smaller brush or eraser", "["),
+    (Larger, "Larger brush or eraser", "]"),
     (Fit, "Fit", "0"),
     (Undo, "Undo", "Ctrl+Z"),
     (Redo, "Redo", "Ctrl+Shift+Z"),
@@ -239,21 +239,25 @@ impl Keymap {
         }
         Some(map)
     }
+
     pub fn binding(&self, c: Command) -> &Binding {
         self.0
             .iter()
             .find(|b| b.command == c)
             .expect("every command has one binding")
     }
+
     pub fn resolve(&self, key: &str) -> Option<Command> {
         self.0.iter().find(|b| b.chord == key).map(|b| b.command)
     }
+
     pub fn matches(&self, query: &str) -> impl Iterator<Item = &Binding> {
         let query = query.to_lowercase();
         self.0
             .iter()
             .filter(move |b| b.label.to_lowercase().contains(&query))
     }
+
     pub fn rebind(&mut self, command: Command, key: String) -> Result<(), String> {
         if let Some(other) = self.resolve(&key)
             && other != command

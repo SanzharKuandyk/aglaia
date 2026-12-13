@@ -13,6 +13,7 @@ impl App {
             Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
             Request::WriteLayouts(_)
+            | Request::WriteTools(_)
             | Request::WriteTablet(_)
             | Request::WriteActivity(_)
             | Request::WriteBrushes(_)
@@ -50,6 +51,7 @@ impl App {
     pub(super) fn install(&mut self, doc: Document, target: Option<Location>) {
         self.page = Page::Canvas;
         let brush = self.editor.session.brush;
+        let eraser = self.editor.session.eraser_override_px;
         // Replacing a page doesn't resize the window or re-fire the layout observer.
         let size = self.editor.canvas.viewport.view_rect().size();
         self.reference = Default::default();
@@ -58,6 +60,7 @@ impl App {
         self.editor.session.configure(self.config);
         self.editor.canvas.resize(size);
         self.editor.session.brush = brush;
+        self.editor.session.eraser_override_px = eraser;
         self.saved_revision = 0;
         self.private_origin = false;
         self.target = target;
@@ -71,6 +74,8 @@ impl App {
         if !matches!(
             reply,
             Reply::EditorSettings(_)
+                | Reply::ToolsLoaded(_)
+                | Reply::ToolsWritten(_)
                 | Reply::LayoutsLoaded(_)
                 | Reply::LayoutsWritten(_)
                 | Reply::TabletLoaded(_)
@@ -116,9 +121,8 @@ impl App {
             Reply::ActivityWritten(result) => self.activity_written(result),
             Reply::BrushesLoaded(result) => match result {
                 Ok(text) => {
-                    if let Some(mut shelf) = Shelf::decode(&text) {
-                        shelf.active = self.shelf.active.min(shelf.entries().len() - 1);
-                        self.shelf = shelf
+                    if let Some(shelf) = Shelf::decode(&text) {
+                        self.shelf.install_library(shelf);
                     } else {
                         self.notice = "Invalid brush file. Saving disabled to preserve it.".into()
                     }
@@ -126,6 +130,34 @@ impl App {
                 Err(e) if e.kind() == ErrorKind::NotFound => self.shelf.loaded = true,
                 Err(_) => self.notice = "Cannot read brush library".into(),
             },
+            Reply::ToolsLoaded(result) => {
+                let text = match result {
+                    Ok(text) => Some(text),
+                    Err(e) if e.kind() == ErrorKind::NotFound => Some(String::new()),
+                    Err(_) => None,
+                };
+                let session = &mut self.editor.session;
+                self.saved_tools = text.filter(|text| {
+                    self.shelf.loaded
+                        && self
+                            .shelf
+                            .restore_tools(
+                                text,
+                                &mut session.brush,
+                                &mut session.eraser_override_px,
+                            )
+                            .is_some()
+                });
+                if self.saved_tools.is_none() {
+                    self.notice = "Tool adjustments available this session only".into();
+                }
+            }
+            Reply::ToolsWritten(result) => {
+                if result.is_err() {
+                    self.notice = "Could not save tool adjustments".into();
+                }
+                self.flush_activity(true);
+            }
             Reply::BrushesWritten(result) => {
                 self.brush_write = false;
                 if result.is_err() {
@@ -241,9 +273,24 @@ impl App {
             }
             Intent::Open => self.submit(Request::Open(Location::Quick)),
             Intent::LoadNamed => self.named_file(false),
-            Intent::Close => self.flush_activity(true),
+            Intent::Close => self.close_with_tools(),
             Intent::Overwrite => self.save(SaveMode::Replace),
         }
+    }
+
+    // Persist only on confirmed close. A slider drag never queues disk work.
+    fn close_with_tools(&mut self) {
+        if let (Some(previous), Some(jobs)) = (&self.saved_tools, &self.jobs) {
+            let session = &self.editor.session;
+            let text = self
+                .shelf
+                .encode_tools(session.brush, session.eraser_override_px);
+            if text != *previous && jobs.send(Request::WriteTools(text)).is_ok() {
+                self.saved_tools = None;
+                return;
+            }
+        }
+        self.flush_activity(true);
     }
 
     pub(super) fn export(&mut self) {

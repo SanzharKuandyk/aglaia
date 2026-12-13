@@ -6,6 +6,7 @@ quick_brush_slots = 6      # 3..24 brushes kept in the Quick list
 
 # Defaults that editor.txt can override per installation.
 dock_width_px = 208
+eraser_diameter_px = 32    # Initial and reset size in document pixels
 history_steps = 256
 history_mib = 128
 opacity_merge_ms = 400

@@ -29,7 +29,7 @@ The starting window is 1280 × 800 logical pixels. The minimum is 520 × 560. Ho
 
 | Enter | During | Finish or recover |
 |---|---|---|
-| B brush, E eraser | Use [ and ] to adjust size. E shows an eraser mark and uses a full-strength hard raster tip with the current size and pressure. On vector layers E removes paths. B restores the brush. | Release commits one edit. Esc rolls it back. Comma then B restores the recipe size. |
+| B brush, E eraser | [ and ] adjust only the active tool. The white brush ring and mint eraser ring share a center. The raster eraser starts at 32 px with a hard round edge. On vector layers E removes paths and hides pixel size controls. | Release commits one edit. Esc rolls it back. Comma then B restores the active recipe size or configured eraser size. |
 | U line, T rectangle, O ellipse | The three shape choices replace the brush menu. Drag previews the centerline or outline. | Release creates one stroke or one editable path. Raster selection clips the final stroke. |
 | S rectangle select, Q lasso | Drag the selection outline. A lasso uses even-odd coverage. | Release returns to Brush. Backspace clears selected pixels. Ctrl+D deselects. |
 | Comma then O | Select covered pixels on the raster layer within the export frame. The outline shows the tight enclosing box. | Transparent gaps remain protected. A complexity guard leaves the old selection intact. |

@@ -1,9 +1,11 @@
 //! Brushes are named recipes. Ink belongs to the artist's current palette.
 use std::{array, collections::BTreeMap};
 
-use crate::config::{Desktop, Profile};
+use crate::config::{Desktop, Profile, TOOL_DIAMETER};
 
 use super::{Brush, Category, catalog};
+
+mod working;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recipe {
@@ -18,7 +20,7 @@ impl Recipe {
         if name.is_empty() || name.chars().count() > 24 || name.chars().any(char::is_control) {
             return Err("Enter a brush name of 1–24 characters.");
         }
-        if !(1..=128).contains(&brush.diameter)
+        if !TOOL_DIAMETER.contains(&brush.diameter)
             || !(1..=100).contains(&brush.opacity)
             || brush.smoothing > 100
             || brush.grain > 100
@@ -38,9 +40,10 @@ impl Recipe {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct WorkingSettings {
     diameter: u32,
+    opacity: u8,
     smoothing: u8,
 }
 
@@ -50,7 +53,7 @@ pub struct Shelf {
     dock_category: Option<Category>,
     dock_anchor: usize,
     entries: Vec<Recipe>,
-    // Size and stabilization belong to the session and never modify a stored recipe.
+    // Working adjustments never modify a stored recipe.
     working: BTreeMap<usize, WorkingSettings>,
     quick_slots: QuickSlots,
     recent: Vec<usize>,
@@ -171,6 +174,7 @@ impl Shelf {
         let mut brush = self.entries[index].brush;
         if let Some(settings) = self.working.get(&index) {
             brush.diameter = settings.diameter;
+            brush.opacity = settings.opacity;
             brush.smoothing = settings.smoothing;
         }
         brush
@@ -200,13 +204,8 @@ impl Shelf {
 
     pub fn choose(&mut self, index: usize, working: &mut Brush) {
         if index < self.entries.len() {
-            self.working.insert(
-                self.active,
-                WorkingSettings {
-                    diameter: working.diameter,
-                    smoothing: working.smoothing,
-                },
-            );
+            self.working
+                .insert(self.active, WorkingSettings::from(*working));
             if index != self.active {
                 self.recent
                     .retain(|&item| item != self.active && item != index);

@@ -1,20 +1,18 @@
-use std::sync::OnceLock;
-
 use xilem::Color;
-use xilem::kurbo::{Affine, BezPath, Circle, Point, Rect, Stroke, Vec2};
+use xilem::kurbo::{Circle, Point, Rect, Stroke};
 use xilem::masonry::core::CursorIcon;
 use xilem::masonry::imaging::Painter;
 
-// A tighter ring collides with the native crosshair.
+use crate::app::layout::MINT;
+
+// Below this radius the outline would cover the hotspot. Keep the crosshair.
 const MIN_RING_RADIUS: f64 = 2.;
-// Allow room for the symbol and its outline inside the canvas edge.
-const ERASER_OFFSET: f64 = 17.;
-const ERASER_MARGIN: f64 = 9.;
+const OUTLINE_WIDTH: f64 = 2.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PointerCursor {
     Brush(f64),
-    Eraser(Option<f64>),
+    Eraser(f64),
     Icon(CursorIcon),
 }
 
@@ -28,60 +26,26 @@ impl PointerCursor {
     }
 
     pub(super) fn has_footprint(self) -> bool {
-        matches!(self, Self::Brush(radius) if radius >= MIN_RING_RADIUS)
-            || matches!(self, Self::Eraser(_))
+        matches!(self, Self::Brush(r) | Self::Eraser(r) if r >= MIN_RING_RADIUS)
     }
 
     pub(super) fn paint(self, painter: &mut Painter<'_>, bounds: Rect, center: Point) {
-        let (radius, erasing) = match self {
-            Self::Brush(radius) if radius >= MIN_RING_RADIUS => (Some(radius), false),
-            Self::Eraser(radius) => (radius, true),
-            _ => return,
+        if !self.has_footprint() {
+            return;
+        }
+        // Both strokes straddle the exact full-pressure edge. Clip at the
+        // viewport without displacing the pointer or covering its center.
+        let (radius, accent, width) = match self {
+            Self::Brush(radius) => (radius, Color::WHITE, 1.),
+            Self::Eraser(radius) => (radius, MINT, 1.5),
+            Self::Icon(_) => return,
         };
-
+        let ring = Circle::new(center, radius);
         painter.push_fill_clip(bounds);
-        if let Some(radius) = radius.filter(|&radius| radius >= MIN_RING_RADIUS) {
-            for (width, color) in [(2.75, Color::BLACK), (1., Color::WHITE)] {
-                painter
-                    .stroke(Circle::new(center, radius), &Stroke::new(width), color)
-                    .draw();
-            }
-        }
-        if erasing {
-            let reach = ERASER_OFFSET + ERASER_MARGIN;
-            let x = if center.x + reach <= bounds.x1 {
-                ERASER_OFFSET
-            } else {
-                -ERASER_OFFSET
-            };
-            let y = if center.y - reach >= bounds.y0 {
-                -ERASER_OFFSET
-            } else {
-                ERASER_OFFSET
-            };
-            let offset = Affine::translate(center.to_vec2() + Vec2::new(x, y));
-            let glyph = eraser_glyph();
-            painter.fill(glyph, Color::BLACK).transform(offset).draw();
-            painter
-                .stroke(glyph, &Stroke::new(1.), Color::WHITE)
-                .transform(offset)
-                .draw();
-        }
+        painter
+            .stroke(ring, &Stroke::new(OUTLINE_WIDTH), Color::BLACK)
+            .draw();
+        painter.stroke(ring, &Stroke::new(width), accent).draw();
         painter.pop_clip();
     }
-}
-
-fn eraser_glyph() -> &'static BezPath {
-    static GLYPH: OnceLock<BezPath> = OnceLock::new();
-    GLYPH.get_or_init(|| {
-        let mut path = BezPath::new();
-        path.move_to((-7., 1.));
-        path.line_to((1., -7.));
-        path.line_to((7., -1.));
-        path.line_to((-1., 7.));
-        path.close_path();
-        path.move_to((-3., -3.));
-        path.line_to((3., 3.));
-        path
-    })
 }

@@ -76,6 +76,7 @@ struct Library {
     private: bool,
     template: bool,
 }
+
 impl Default for Library {
     fn default() -> Self {
         Self {
@@ -149,6 +150,7 @@ pub struct App {
     window_height: f64,
     leader: bool,
     shelf: Shelf,
+    saved_tools: Option<String>,
     brush_name: String,
     previews: PreviewCache,
     test_pad: TestPad,
@@ -223,6 +225,7 @@ impl App {
             window_height: 800.,
             leader: false,
             shelf,
+            saved_tools: None,
             brush_name: String::new(),
             previews: Default::default(),
             test_pad: Default::default(),
@@ -265,6 +268,10 @@ impl App {
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Cannot load brushes")));
                     let _ = proxy.message(Reply::BrushesLoaded(brushes));
+                    let tools = spawn_blocking(workspace::load_tools)
+                        .await
+                        .unwrap_or_else(|_| Err(Error::other("Cannot load tool settings")));
+                    let _ = proxy.message(Reply::ToolsLoaded(tools));
                     let activity = spawn_blocking(workspace::load_activity)
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Could not load activity")));
@@ -300,6 +307,7 @@ impl App {
     fn is_private(&self) -> bool {
         self.target.as_ref().is_some_and(Location::private) || self.private_origin
     }
+
     fn dirty(&self) -> bool {
         self.editor.session.revision() != self.saved_revision
     }

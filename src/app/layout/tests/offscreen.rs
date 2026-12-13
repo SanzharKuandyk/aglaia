@@ -6,11 +6,13 @@ use std::{
 
 use masonry_imaging::{ImageRenderer, Layer, PreparedFrame, image_render::new_headless_renderer};
 use png::{ColorType, Encoder};
-use xilem::{dpi::PhysicalSize, masonry::app::VisualLayerKind, tokio::runtime::Builder};
+use xilem::{
+    dpi::PhysicalSize, kurbo::Point, masonry::app::VisualLayerKind, tokio::runtime::Builder,
+};
 
 use super::{
-    App, BASE, Colors, Intent, Layouts, NewLayer, Overlay, Studio, Tablet, drag, geometry, mount,
-    pen,
+    App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Studio, Tablet, drag, geometry,
+    mount, pen, replay,
 };
 
 #[test]
@@ -30,7 +32,7 @@ fn render_workspace_offscreen() {
         pump(&mut root, &mut app, true);
         app.dispatch(NewLayer);
         for name in [
-            "editor", "close", "layout", "pressure", "studio", "mixer", "slider",
+            "editor", "close", "layout", "pressure", "studio", "mixer", "slider", "eraser",
         ] {
             app.overlay = Overlay::None;
             match name {
@@ -57,6 +59,15 @@ fn render_workspace_offscreen() {
                 pump(&mut root, &mut app, true);
                 assert_eq!(app.editor.session.brush.diameter, 53);
             }
+            let center = Point::new(f64::from(width / 2), f64::from(height / 2));
+            if name == "eraser" {
+                // Switch at a stationary pointer. A hover must not paint.
+                replay::hover(&mut root, center);
+                pump(&mut root, &mut app, true);
+                app.dispatch(Eraser);
+                pump(&mut root, &mut app, true);
+                assert_eq!(app.editor.session.document.tile_count(), 0);
+            }
             let (layers, _) = root.redraw();
             let VisualLayerKind::Scene(scene) = &layers.root_layer().unwrap().kind else {
                 unreachable!()
@@ -75,6 +86,34 @@ fn render_workspace_offscreen() {
                 .collect::<Vec<_>>();
             let mut frame = PreparedFrame::new(width, height, scale, BASE, scene, &overlays);
             let image = renderer.render_source(&mut frame, width, height).unwrap();
+            if name == "eraser" {
+                let radius = f64::from(app.editor.session.tool_diameter())
+                    * app.editor.canvas.viewport.zoom()
+                    * scale
+                    / 2.;
+                let mut quadrants = [false; 4];
+                let reach = (radius + 32. * scale).ceil() as i32;
+                for y in -reach..=reach {
+                    for x in -reach..=reach {
+                        let i = ((center.y as i32 + y) * width as i32 + center.x as i32 + x)
+                            as usize
+                            * 4;
+                        let pixel = &image.data[i..i + 3];
+                        if pixel == [255; 3] {
+                            continue;
+                        }
+                        let distance = (f64::from(x) + 0.5).hypot(f64::from(y) + 0.5);
+                        assert!(
+                            (distance - radius).abs() <= 2.5 * scale,
+                            "off-ring mark at {x},{y} for {width}"
+                        );
+                        if pixel[1] > pixel[0].saturating_add(20) {
+                            quadrants[usize::from(x > 0) + 2 * usize::from(y > 0)] = true;
+                        }
+                    }
+                }
+                assert_eq!(quadrants, [true; 4], "missing ring at {width}");
+            }
             let file = File::create(format!("target/insomnia-ui/{name}-{width}.png")).unwrap();
             let mut encoder = Encoder::new(file, width, height);
             encoder.set_color(ColorType::Rgba);

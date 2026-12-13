@@ -383,6 +383,76 @@ fn pinch_never_fills_or_deletes_a_path() {
 }
 
 #[test]
+fn working_tools_survive_switches_documents_and_clean_close() {
+    let mut a = App::new();
+    a.receive(Reply::EditorSettings(Ok("eraser_diameter_px=26".into())));
+    a.receive(Reply::BrushesLoaded(Ok(a.shelf.encode())));
+    a.receive(Reply::ToolsLoaded(Ok(String::new())));
+    a.editor.session.set_tool_diameter(9);
+    a.editor.session.brush.opacity = 43;
+    a.dispatch(Command::Eraser);
+    assert_eq!(a.editor.session.tool_diameter(), 26);
+    a.dispatch(Command::Larger);
+    a.dispatch(Command::Brush);
+    assert_eq!(a.editor.session.tool_diameter(), 9);
+    a.select_brush(1);
+    a.editor.session.set_tool_diameter(17);
+    a.dispatch(Command::Eraser);
+    assert_eq!(a.editor.session.tool_diameter(), 28);
+    a.dispatch(Command::ResetSize);
+    assert_eq!(a.editor.session.tool_diameter(), 26);
+    a.dispatch(Command::Smaller);
+    a.install(Document::new("Next".into(), 128, 128).unwrap(), None);
+    assert_eq!(a.editor.session.tool_diameter(), 17);
+    a.dispatch(Command::Eraser);
+    assert_eq!(a.editor.session.tool_diameter(), 24);
+    assert!(!a.dirty());
+    let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
+    a.jobs = Some(tx);
+    a.request(Intent::Close);
+    let Request::WriteTools(data) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(a.running);
+    a.receive(Reply::ToolsWritten(Ok(())));
+    assert!(!a.running);
+
+    let mut b = App::new();
+    b.receive(Reply::BrushesLoaded(Ok(b.shelf.encode())));
+    b.receive(Reply::ToolsLoaded(Ok(data)));
+    assert_eq!(b.shelf.active().name, "Pencil");
+    assert_eq!(b.editor.session.tool_diameter(), 9);
+    assert_eq!(b.editor.session.brush.opacity, 43);
+    b.dispatch(Command::Eraser);
+    assert_eq!(b.editor.session.tool_diameter(), 24);
+    b.select_brush(1);
+    assert_eq!(b.editor.session.tool_diameter(), 17);
+    b.select_brush(0);
+    assert_eq!(b.editor.session.brush.opacity, 43);
+    assert!(!b.dirty());
+}
+
+#[test]
+fn tool_restore_is_atomic_and_preserves_early_input() {
+    let mut app = App::new();
+    app.editor.session.set_tool_diameter(7);
+    app.dispatch(Command::Eraser);
+    app.editor.session.set_tool_diameter(55);
+    app.receive(Reply::BrushesLoaded(Ok(app.shelf.encode())));
+    let saved = "eraser\t40\nPencils\tPencil\t31\t83\t11\n";
+    app.receive(Reply::ToolsLoaded(Ok(saved.into())));
+    assert_eq!(app.editor.session.tool_diameter(), 55);
+    app.dispatch(Command::Brush);
+    assert_eq!(app.editor.session.tool_diameter(), 7);
+    let mut b = App::new();
+    b.receive(Reply::BrushesLoaded(Ok(b.shelf.encode())));
+    b.receive(Reply::ToolsLoaded(Ok(format!("{saved}eraser\t900\n"))));
+    assert!(b.saved_tools.is_none());
+    assert_eq!(b.editor.session.brush, b.shelf.active().brush);
+    assert_eq!(b.editor.session.eraser_override_px, None);
+}
+
+#[test]
 fn flipping_the_pen_erases_then_restores_brush() {
     use super::widgets::PointerAreaAction::*;
     let mut a = App::new();
@@ -399,10 +469,14 @@ fn flipping_the_pen_erases_then_restores_brush() {
         pressure: 1.,
     });
     assert_ne!(pixel(&a), [255; 4]);
+    a.dispatch(Command::Eraser);
+    a.editor.session.set_tool_diameter(47);
+    a.dispatch(Command::Brush);
     a.pointer(EraserPressed {
         point,
         pressure: 1.,
     });
+    assert_eq!(a.editor.session.tool_diameter(), 47);
     a.pointer(Cancelled);
     assert_ne!(pixel(&a), [255; 4]);
     assert_eq!(a.editor.tool(), Tool::Brush);

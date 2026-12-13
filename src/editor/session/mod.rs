@@ -1,8 +1,8 @@
 use xilem::kurbo::Point;
 
 use crate::{
-    brush::{Brush, Neighbors, Sample, Tip},
-    config::EditorConfig,
+    brush::{Brush, Neighbors, Quality, Sample, Tip},
+    config::{EditorConfig, TOOL_DIAMETER},
     document::{Document, Frame, LayerId, MAX_SIDE, WORLD_LIMIT},
 };
 
@@ -27,6 +27,8 @@ pub struct Session {
     pub tool: Tool,
     pub fill_visible: bool,
     pub brush: Brush,
+    default_eraser_px: u32,
+    pub(crate) eraser_override_px: Option<u32>,
     active: LayerId,
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
@@ -48,6 +50,8 @@ impl Session {
             tool: Tool::Brush,
             fill_visible: false,
             brush: Brush::default(),
+            default_eraser_px: EditorConfig::default().eraser_diameter_px,
+            eraser_override_px: None,
             stroke: None,
             filtered: None,
             view_scale: 1.,
@@ -61,14 +65,51 @@ impl Session {
     pub fn configure(&mut self, config: EditorConfig) {
         self.history.configure(config.history);
         self.ellipse_error_px = config.ellipse_error_px;
+        self.default_eraser_px = config.eraser_diameter_px;
+    }
+
+    pub fn tool_diameter(&self) -> u32 {
+        if self.tool == Tool::Eraser {
+            self.eraser_override_px.unwrap_or(self.default_eraser_px)
+        } else {
+            self.brush.diameter
+        }
+    }
+
+    pub fn set_tool_diameter(&mut self, diameter: u32) {
+        let diameter = diameter.clamp(*TOOL_DIAMETER.start(), *TOOL_DIAMETER.end());
+        if self.tool == Tool::Eraser {
+            // A vector hit deletes the whole path. It has no editable pixel size.
+            if !self.current_layer().is_vector() {
+                self.eraser_override_px = (diameter != self.default_eraser_px).then_some(diameter);
+            }
+        } else {
+            self.brush.diameter = diameter;
+        }
+    }
+
+    pub fn step_tool_diameter(&mut self, increase: bool) {
+        // Move the edge one document pixel per bracket press.
+        let radius_step = if increase { 1 } else { -1 };
+        self.set_tool_diameter(self.tool_diameter().saturating_add_signed(2 * radius_step));
+    }
+
+    pub fn default_tool_diameter(&self, recipe: &Brush) -> u32 {
+        if self.tool == Tool::Eraser {
+            self.default_eraser_px
+        } else {
+            recipe.diameter
+        }
     }
 
     pub fn active(&self) -> LayerId {
         self.active
     }
+
     pub fn revision(&self) -> u64 {
         self.history.revision()
     }
+
     pub fn drawing(&self) -> bool {
         self.stroke.is_some()
     }
@@ -76,9 +117,11 @@ impl Session {
     pub fn begin(&mut self, at: Point) -> Result<(), &'static str> {
         self.begin_pressure(at, 1.)
     }
+
     pub fn begin_pressure(&mut self, at: Point, pressure: f64) -> Result<(), &'static str> {
         self.begin_at_scale(at, pressure, 1.)
     }
+
     pub fn begin_at_scale(
         &mut self,
         at: Point,
@@ -102,11 +145,10 @@ impl Session {
             Tool::Fill => return Ok(()),
             Tool::Line | Tool::Rectangle | Tool::Ellipse => {}
             Tool::Eraser => {
-                // Share working size and pressure response with the paint tool.
-                // Pigment properties must not leave textured residue in the erased area.
+                // Keep pressure, hardness and coverage independent of the paint recipe.
                 brush = Brush {
-                    diameter: brush.diameter,
-                    sensitivity: brush.sensitivity,
+                    diameter: self.tool_diameter(),
+                    quality: Quality::Fine,
                     ink: [0; 4],
                     ..Brush::default()
                 };
@@ -201,9 +243,11 @@ impl Session {
     pub fn extend(&mut self, at: Point) -> Result<(), &'static str> {
         self.extend_pressure(at, 1.)
     }
+
     pub fn extend_pressure(&mut self, at: Point, pressure: f64) -> Result<(), &'static str> {
         self.input(at, pressure, false)
     }
+
     pub fn input(&mut self, at: Point, pressure: f64, released: bool) -> Result<(), &'static str> {
         if !self.drawing() {
             return Ok(());
@@ -303,15 +347,18 @@ impl Session {
     pub fn past(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         self.history.past()
     }
+
     pub fn future(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         self.history.future()
     }
+
     pub fn undo(&mut self) {
         if !self.drawing() {
             self.selected_path = None;
             self.history.undo(&mut self.document, &mut self.active)
         }
     }
+
     pub fn redo(&mut self) {
         if !self.drawing() {
             self.selected_path = None;
@@ -371,6 +418,41 @@ impl Session {
         self.history.seal();
         self.document.clone()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn wide_eraser_has_a_smooth_symmetric_edge_across_tiles() {
+    let mut session = Session::new(Document::new("Edge".into(), 320, 256).unwrap());
+    let line = |session: &mut Session, y| {
+        session.begin((32.5, y).into()).unwrap();
+        session.extend((288.5, y).into()).unwrap();
+        session.finish();
+    };
+    session.brush.diameter = 48;
+    line(&mut session, 64.5);
+    line(&mut session, 192.5);
+    session.tool = Tool::Eraser;
+    session.set_tool_diameter(128);
+    line(&mut session, 128.5);
+    let alpha = |x, y| session.current_layer().pixel(x, y).unwrap_or_default()[3];
+    for x in 33..288 {
+        // Pixel centers on the radius should lose half their coverage,
+        // within 0.16 px of scalloping at the maximum dab spacing.
+        assert!(
+            (126..=169).contains(&alpha(x, 64)),
+            "column {x}, alpha {}",
+            alpha(x, 64)
+        );
+        assert_eq!(alpha(x, 64), alpha(x, 192));
+        assert_eq!(alpha(x, 65), 0);
+        assert_eq!(alpha(x, 63), 255);
+    }
+    session.undo();
+    assert_eq!(
+        session.current_layer().pixel(128, 64),
+        Some(session.brush.ink)
+    );
 }
 
 #[cfg(test)]

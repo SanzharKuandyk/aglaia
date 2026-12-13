@@ -7,6 +7,7 @@ pub fn desktop(text: &str) -> Result<String, String> {
     let interval_us: u64 = settings.number("motion_interval_us", 100..=16_000, None)?;
     let slots: usize = settings.number("quick_brush_slots", 3..=24, None)?;
     let EditorValues {
+        eraser_diameter_px,
         dock_width_px,
         history_steps,
         history_mib,
@@ -23,6 +24,7 @@ pub fn desktop(text: &str) -> Result<String, String> {
     const MOTION_INTERVAL_US: u64 = {interval_us};
     const QUICK_BRUSH_SLOTS: usize = {slots};
     const EDITOR: EditorValues = EditorValues {{
+        eraser_diameter_px: {eraser_diameter_px},
         dock_width_px: {dock_width_px},
         history_steps: {history_steps},
         history_mib: {history_mib},

@@ -44,6 +44,14 @@ fn event(point: Point, edge: Option<bool>) -> PointerEvent {
     }
 }
 
+pub(super) fn hover(root: &mut RenderRoot, point: Point) {
+    let PointerEvent::Move(mut movement) = event(point, None) else {
+        unreachable!()
+    };
+    movement.current.buttons.clear();
+    root.handle_pointer_event(PointerEvent::Move(movement));
+}
+
 pub(super) fn verify_live_input(
     root: &mut RenderRoot,
     app: &mut App,
@@ -202,10 +210,16 @@ pub(super) fn measure(
         );
     }
     for samples in [16, 128] {
-        for (mode, diameter) in [(Brush, 16), (Hand, 16), (Brush, 96)] {
-            app.editor.session.brush.diameter = diameter;
+        for (mode, diameter) in [
+            (Brush, 16),
+            (Hand, 16),
+            (Brush, 96),
+            (Eraser, 32),
+            (Eraser, 128),
+        ] {
             app.dispatch(Fit);
             app.dispatch(mode);
+            app.editor.session.set_tool_diameter(diameter);
             pump(root, app, true);
             let mut p = center;
             root.handle_pointer_event(event(p, Some(true)));

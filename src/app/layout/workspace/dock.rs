@@ -24,6 +24,7 @@ use crate::{
         LockLayer, Rename, Studio, Up,
     },
     document::Layer,
+    editor::Tool,
     render::draw_paths,
 };
 
@@ -282,8 +283,9 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
         .into_iter()
         .map(|index| {
             let recipe = &shelf.entries()[index];
-            let selected = index == shelf.active;
-            let settings = if selected {
+            let current = index == shelf.active;
+            let selected = current && app.editor.tool() != Tool::Eraser;
+            let settings = if current {
                 app.editor.session.brush
             } else {
                 shelf.saved_brush(index)

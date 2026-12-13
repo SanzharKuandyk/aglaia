@@ -1,4 +1,5 @@
 use crate::app::reference;
+use crate::config::TOOL_DIAMETER;
 
 use super::*;
 
@@ -184,12 +185,13 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     )
     .height(26.px())
     .padding(Padding::from_vh(2.px(), 7.px()))
-    .background_color(RAISED)
+    .background_color(if erasing { ACTIVE } else { RAISED })
     .border_width(0.px())
     .corner_radius(6.px());
     let tool = app.editor.tool();
     let shape = matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse);
     let size = shape || matches!(tool, Tool::Brush | Tool::Eraser);
+    let show_size = size && !(erasing && s.current_layer().is_vector());
     let options = if app.picking_layer {
         flex_row((
             label("Click artwork to pick its layer")
@@ -246,21 +248,25 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                     if erasing { Eraser } else { Object },
                 )
             }),
-            size.then(|| {
+            show_size.then(|| {
                 sized_box(
-                    scrub("Size", brush.diameter, 1..=128, " px", |a, v| {
-                        a.editor.session.brush.diameter = v
+                    scrub("Size", s.tool_diameter(), TOOL_DIAMETER, " px", |a, v| {
+                        a.editor.session.set_tool_diameter(v)
                     })
                     .disabled(locked(app))
                     .height(SLIDER_HEIGHT.px()),
                 )
                 .width(width.px())
             }),
-            size.then(|| {
+            show_size.then(|| {
                 icon(
                     Icon::Rotate,
-                    "Restore brush size",
-                    brush.diameter != current.brush.diameter,
+                    if erasing {
+                        "Restore eraser size"
+                    } else {
+                        "Restore brush size"
+                    },
+                    s.tool_diameter() != s.default_tool_diameter(&current.brush),
                     |a| a.dispatch(ResetSize),
                 )
             }),

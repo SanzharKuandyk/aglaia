@@ -43,14 +43,16 @@ impl CanvasView {
     }
 
     pub fn content(editor: &EditorScreen, touch: TouchMode) -> impl WidgetView<App> + use<> {
-        let radius = f64::from(editor.session.brush.diameter) * editor.canvas.viewport.zoom() * 0.5;
+        let radius =
+            f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
         let cursor = match editor.tool() {
             Tool::Brush | Tool::Line | Tool::Rectangle | Tool::Ellipse => {
                 PointerCursor::Brush(radius)
             }
-            Tool::Eraser => PointerCursor::Eraser(
-                (!editor.session.current_layer().is_vector()).then_some(radius),
-            ),
+            Tool::Eraser if editor.session.current_layer().is_vector() => {
+                PointerCursor::Icon(CursorIcon::Crosshair)
+            }
+            Tool::Eraser => PointerCursor::Eraser(radius),
             Tool::Hand => PointerCursor::Icon(CursorIcon::Grab),
             Tool::Rotate => PointerCursor::Icon(CursorIcon::AllScroll),
             Tool::Object => PointerCursor::Icon(CursorIcon::Move),

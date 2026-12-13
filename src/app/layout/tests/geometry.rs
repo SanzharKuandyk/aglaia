@@ -17,10 +17,33 @@ use xilem::{
 use crate::{config::DOCK_WIDTH, editor::Tool};
 
 use super::super::scrub::Scrubber;
-use super::{App, Intent, Layouts, NewLayer, Overlay, PANEL, drag, drag_with_modifiers, mount};
+use super::{
+    App, Command, Eraser, Intent, Layouts, NewLayer, Overlay, PANEL, drag, drag_with_modifiers,
+    mount,
+};
 
 pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
     bounds(find_widget(tree, &|w| w.downcast::<Scrubber>().is_some()).unwrap())
+}
+
+#[test]
+fn dragging_eraser_size_keeps_the_pencil_unchanged() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let pencil = app.editor.session.brush;
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    app.dispatch(Eraser);
+    pump(&mut root, &mut app, true);
+    let center = first_slider(root.get_subwindow_root(0)).center();
+    drag(&mut root, center, center);
+    pump(&mut root, &mut app, true);
+    let adjusted = app.editor.session.tool_diameter();
+    assert!((63..=66).contains(&adjusted));
+    app.dispatch(Command::Brush);
+    assert_eq!(app.editor.session.brush, pencil);
+    app.dispatch(Eraser);
+    assert_eq!(app.editor.session.tool_diameter(), adjusted);
+    assert!(!app.dirty());
 }
 
 #[test]

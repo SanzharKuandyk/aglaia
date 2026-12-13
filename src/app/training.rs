@@ -83,6 +83,7 @@ impl App {
         }
         &mut self.editor
     }
+
     pub(super) fn training_command(&mut self, command: Command) {
         use Command::*;
         let Some(p) = self.practice.as_mut() else {
@@ -97,14 +98,14 @@ impl App {
                 s.brush.cycle_stabilization();
                 self.notice = s.brush.stabilization_label();
             }
-            Smaller => s.brush.diameter = s.brush.diameter.saturating_sub(2).max(1),
-            Larger => s.brush.diameter = (s.brush.diameter + 2).min(128),
+            Smaller | Larger => s.step_tool_diameter(command == Larger),
             Fit => p.editor.canvas.fit(),
             Undo | Redo => p.editor.travel(command == Redo, 1),
             Save if self.pending.is_none() => self.overlay = Overlay::SavePractice,
             _ => self.notice = "Switch to Canvas for this command".into(),
         }
     }
+
     pub(super) fn next_task(&mut self) {
         let Some(p) = &mut self.practice else { return };
         if p.editor.busy() {
@@ -123,6 +124,7 @@ impl App {
             p.task_start = p.marks;
         }
     }
+
     pub(super) fn save_practice(&mut self) {
         if self.pending.is_some() {
             return;

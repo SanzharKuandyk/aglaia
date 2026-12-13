@@ -29,6 +29,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                     if a.practice.is_none() {
                         let mut practice = Practice::new(lesson);
                         practice.editor.session.configure(a.config);
+                        practice.editor.session.eraser_override_px =
+                            a.editor.session.eraser_override_px;
                         a.practice = Some(practice);
                         a.notice.clear();
                     }
@@ -86,7 +88,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         tab("Brush", tool == Tool::Brush, Brush),
         tab("Eraser", tool == Tool::Eraser, Eraser),
         tab("−", false, Smaller),
-        label(format!("{} px", p.editor.session.brush.diameter))
+        label(format!("{} px", p.editor.session.tool_diameter()))
             .text_size(12.)
             .color(FG),
         tab("+", false, Larger),

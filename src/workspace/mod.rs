@@ -23,6 +23,7 @@ mod reference;
 pub use location::Location;
 
 pub enum Request {
+    WriteTools(String),
     WriteLayouts(String),
     WriteTablet(String),
     WriteActivity(String),
@@ -43,6 +44,7 @@ pub enum Request {
         mode: SaveMode,
     },
 }
+
 #[derive(Clone, Copy, Debug)]
 pub enum SaveMode {
     Create,
@@ -51,6 +53,8 @@ pub enum SaveMode {
 
 #[derive(Debug)]
 pub enum Reply {
+    ToolsLoaded(io::Result<String>),
+    ToolsWritten(io::Result<()>),
     EditorSettings(io::Result<String>),
     LayoutsLoaded(io::Result<String>),
     LayoutsWritten(io::Result<()>),
@@ -106,8 +110,10 @@ impl Request {
         self.execute()
             .unwrap_or_else(|e| Reply::Failed(e.to_string()))
     }
+
     fn execute(self) -> io::Result<Reply> {
         match self {
+            Self::WriteTools(text) => Ok(Reply::ToolsWritten(store_text("tools.v1", &text))),
             Self::Reference(path) => Ok(Reply::Reference(reference::load(path))),
             Self::Export {
                 doc,
@@ -159,6 +165,7 @@ fn read_text(file: &str, limit: u64) -> io::Result<String> {
     }
     Ok(text)
 }
+
 pub fn load_editor_settings() -> io::Result<String> {
     read_text("editor.txt", 4096)
 }
@@ -170,15 +177,24 @@ pub fn load_layouts() -> io::Result<String> {
 pub fn load_tablet() -> io::Result<String> {
     read_text("tablet.v1", 128)
 }
+
 pub fn load_activity() -> io::Result<String> {
     read_text("activity.v1", 1_048_576)
 }
+
 pub fn load_brushes() -> io::Result<String> {
     read_text("brushes.v1", 65_536)
 }
+
+pub fn load_tools() -> io::Result<String> {
+    // At most one short line per recipe, including the 256 personal slots.
+    read_text("tools.v1", 65_536)
+}
+
 pub fn load_keys() -> io::Result<String> {
     read_text("shortcuts.txt", 8192)
 }
+
 fn replace(
     path: &Path,
     mode: SaveMode,

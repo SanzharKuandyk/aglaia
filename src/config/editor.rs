@@ -7,6 +7,7 @@ const MIB: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorConfig {
+    pub(crate) eraser_diameter_px: u32,
     pub(crate) history: HistoryPolicy,
     pub(crate) dock_width_px: u16,
     pub(crate) ellipse_error_px: f64,
@@ -47,6 +48,7 @@ impl EditorConfig {
 
     const fn from_values(values: EditorValues) -> Self {
         Self {
+            eraser_diameter_px: values.eraser_diameter_px,
             dock_width_px: values.dock_width_px,
             history: HistoryPolicy {
                 steps: values.history_steps,
@@ -77,6 +79,8 @@ fn partial_settings_inherit_defaults_and_invalid_files_are_rejected() {
         "history_steps=2\nhistory_steps=3",
         "dock_width_px=175",
         "dock_width_px=241",
+        "eraser_diameter_px=0",
+        "eraser_diameter_px=129",
         "history_steps=0",
         "history_mib=18446744073709551615",
         "ellipse_error_px=NaN",

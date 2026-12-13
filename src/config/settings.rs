@@ -3,9 +3,11 @@
 use std::{collections::BTreeMap, fmt::Display, ops::RangeInclusive, str::FromStr};
 
 pub const DOCK_WIDTH: RangeInclusive<u16> = 176..=240;
+pub const TOOL_DIAMETER: RangeInclusive<u32> = 1..=128;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorValues {
+    pub eraser_diameter_px: u32,
     pub dock_width_px: u16,
     pub history_steps: usize,
     pub history_mib: usize,
@@ -61,6 +63,11 @@ impl<'a> Settings<'a> {
 
     pub fn editor(&mut self, defaults: Option<EditorValues>) -> Result<EditorValues, String> {
         Ok(EditorValues {
+            eraser_diameter_px: self.number(
+                "eraser_diameter_px",
+                TOOL_DIAMETER,
+                defaults.map(|d| d.eraser_diameter_px),
+            )?,
             // Leave room for the six layer actions, gaps and insets.
             dock_width_px: self.number(
                 "dock_width_px",
