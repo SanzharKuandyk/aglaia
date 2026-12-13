@@ -1,3 +1,5 @@
+use std::path::Component;
+use std::path::Prefix;
 use std::{
     fs::{self, File},
     io::{Cursor, Read},
@@ -5,6 +7,8 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
+use png::Encoder;
 use png::{BitDepth, ColorType, Decoder, Limits, Transformations};
 use xilem::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 
@@ -19,8 +23,8 @@ pub fn load(path: PathBuf) -> Result<ImageData, String> {
     #[cfg(windows)]
     if !matches!(
         path.components().next(),
-        Some(std::path::Component::Prefix(prefix))
-            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
     ) {
         return Err("Choose a PNG on a local drive".into());
     }
@@ -139,7 +143,7 @@ mod tests {
     #[test]
     fn decodes_grayscale_alpha_into_straight_rgba() {
         let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, 2, 1);
+        let mut encoder = Encoder::new(&mut png, 2, 1);
         encoder.set_color(ColorType::GrayscaleAlpha);
         encoder
             .write_header()

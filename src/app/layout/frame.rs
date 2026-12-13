@@ -1,6 +1,8 @@
-use super::*;
-use crate::document::{Document, Frame};
 use xilem::{kurbo::Point, view::text_input};
+
+use crate::document::{Document, Frame};
+
+use super::*;
 
 #[derive(Default)]
 pub(in crate::app) struct FrameForm {

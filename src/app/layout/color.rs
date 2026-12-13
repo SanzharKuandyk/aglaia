@@ -1,12 +1,17 @@
 //! The picker's working hue survives black and gray, where RGB has no hue.
-use super::*;
-use crate::app::widgets::{PointerAreaAction, PointerAreaView};
+use std::f32::consts::TAU as TAU_F32;
+use std::f64::consts::TAU;
+
 use xilem::{
     kurbo::{Circle, Point, Rect, Stroke, Vec2},
     masonry::imaging::Painter,
     peniko::Gradient,
     view::canvas,
 };
+
+use crate::app::widgets::{PointerAreaAction, PointerAreaView};
+
+use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Hsv {
@@ -82,8 +87,7 @@ impl Wheel {
                     let t = i as f64 / 6.;
                     (t as f32, hue(t))
                 });
-                let rainbow =
-                    Gradient::new_sweep(center, 0., std::f32::consts::TAU).with_stops(stops);
+                let rainbow = Gradient::new_sweep(center, 0., TAU_F32).with_stops(stops);
                 painter
                     .stroke(Circle::new(center, radius), &Stroke::new(15.), &rainbow)
                     .draw();
@@ -94,7 +98,7 @@ impl Wheel {
                     .with_stops([(0., Color::TRANSPARENT), (1., Color::BLACK)]);
                 painter.fill(rect, &saturation).draw();
                 painter.fill(rect, &shadow).draw();
-                let hue_point = center + Vec2::from_angle(value.h * std::f64::consts::TAU) * radius;
+                let hue_point = center + Vec2::from_angle(value.h * TAU) * radius;
                 let sv_point =
                     square.origin() + (square.width() * value.s, square.height() * (1. - value.v));
                 for point in [hue_point, sv_point] {
@@ -131,7 +135,7 @@ impl Wheel {
         let mut color = Hsv::from_ink(a.editor.session.brush.ink, a.last_hue, a.last_saturation);
         match a.color_drag {
             Some(ColorDrag::Hue) if delta.hypot() > 0.1 => {
-                color.h = (delta.atan2() / std::f64::consts::TAU).rem_euclid(1.)
+                color.h = (delta.atan2() / TAU).rem_euclid(1.)
             }
             Some(ColorDrag::Tone) => {
                 color.s = ((point.x - self.square.x0) / self.square.width()).clamp(0., 1.);

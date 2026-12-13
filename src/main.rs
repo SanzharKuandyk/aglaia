@@ -1,4 +1,5 @@
 use xilem::winit::error::EventLoopError;
+use xilem::winit::event_loop::DeviceEvents;
 use xilem::{EventLoop, Xilem};
 
 pub mod app;
@@ -15,7 +16,7 @@ fn main() -> Result<(), EventLoopError> {
     let event_loop = EventLoop::with_user_event().build()?;
     // Canvas input comes from window events. Masonry discards the parallel
     // raw device stream, which can otherwise wake the loop 8,000 times/s.
-    event_loop.listen_device_events(xilem::winit::event_loop::DeviceEvents::Never);
+    event_loop.listen_device_events(DeviceEvents::Never);
     let proxy = event_loop.create_proxy();
     let (driver, windows) = Xilem::new(App::new(), App::run)
         .into_driver_and_windows(move |event| proxy.send_event(event).map_err(|e| e.0));

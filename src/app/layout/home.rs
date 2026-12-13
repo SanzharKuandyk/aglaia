@@ -1,5 +1,6 @@
-use super::*;
 use xilem::view::canvas;
+
+use super::*;
 
 fn preset(
     name: &'static str,

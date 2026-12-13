@@ -1,11 +1,16 @@
+#[cfg(test)]
+use std::time::Instant;
+use std::{
+    io::{self, Read, Write},
+    sync::Arc,
+};
+
+use xilem::kurbo::Point;
+
 use crate::document::{
     Blend, Document, EDGE, Frame, InkPath, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME,
     MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SIDE, MAX_TILES, TILE_BYTES, Tile, TileKey,
     WORLD_LIMIT,
-};
-use std::{
-    io::{self, Read, Write},
-    sync::Arc,
 };
 
 const MAGIC: &[u8; 8] = b"INSOMN03";
@@ -220,7 +225,7 @@ fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerCon
         *points_left = points_left.checked_sub(size).ok_or_else(invalid)?;
         let mut points = Vec::with_capacity(size);
         for _ in 0..size {
-            points.push(xilem::kurbo::Point::new(
+            points.push(Point::new(
                 f64::from_le_bytes(bytes(r)?),
                 f64::from_le_bytes(bytes(r)?),
             ));
@@ -356,7 +361,7 @@ mod tests {
         encode(&doc, &mut bytes).unwrap();
         let mut times = vec![];
         for _ in 0..30 {
-            let t = std::time::Instant::now();
+            let t = Instant::now();
             let d = decode(bytes.as_slice()).unwrap();
             times.push(t.elapsed());
             assert_eq!(d.tile_count(), 128);

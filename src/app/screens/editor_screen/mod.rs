@@ -1,12 +1,16 @@
-mod canvas_view;
-mod gestures;
+use xilem::kurbo::BezPath;
+use xilem::kurbo::{Point, Rect};
+
 use crate::{
     document::Document,
     editor::{Session, Tool},
 };
+
+mod canvas_view;
+mod gestures;
+
 pub use canvas_view::CanvasView;
 use gestures::Gesture;
-use xilem::kurbo::{Point, Rect};
 
 pub struct EditorScreen {
     pub session: Session,
@@ -70,8 +74,8 @@ impl EditorScreen {
             self.session.selection.as_ref().map(|s| s.bounds)
         }
     }
-    fn outline(&self) -> Option<xilem::kurbo::BezPath> {
-        use xilem::kurbo::{BezPath, Shape};
+    fn outline(&self) -> Option<BezPath> {
+        use xilem::kurbo::Shape;
         if let Gesture::Lasso(points) = &self.gesture {
             let mut path = BezPath::new();
             path.move_to(points[0]);

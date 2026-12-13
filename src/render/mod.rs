@@ -1,18 +1,22 @@
-use crate::document::{Blend, Document, EDGE, Layer, LayerId, Tile, TileKey};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use xilem::Color;
+use xilem::kurbo::Point;
 use xilem::{
     kurbo::{Affine, Rect},
     masonry::imaging::{Painter, record::Scene},
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat, ImageQuality},
 };
 
+use crate::document::{Blend, Document, EDGE, Layer, LayerId, Tile, TileKey};
+
 #[derive(Default)]
 pub struct Images {
     visible: BTreeMap<(LayerId, TileKey), ImageBrush>,
 }
 
-fn image(tile: &std::sync::Arc<Vec<u8>>) -> ImageBrush {
+fn image(tile: &Arc<Vec<u8>>) -> ImageBrush {
     ImageBrush::new(ImageData {
         data: Blob::new(tile.clone()),
         width: EDGE,
@@ -87,7 +91,7 @@ impl Images {
                 let [r, g, b, alpha] = tile.pixel(0);
                 let alpha = ((u16::from(alpha) * u16::from(opacity) + 50) / 100) as u8;
                 painter
-                    .fill(rect, xilem::Color::from_rgba8(r, g, b, alpha))
+                    .fill(rect, Color::from_rgba8(r, g, b, alpha))
                     .transform(transform)
                     .draw();
                 continue;
@@ -126,7 +130,7 @@ pub fn draw_paths(
 
 pub fn draw_ink(
     painter: &mut Painter<'_, Scene>,
-    points: &[xilem::kurbo::Point],
+    points: &[Point],
     width: u32,
     ink: [u8; 4],
     transform: Affine,
@@ -136,7 +140,7 @@ pub fn draw_ink(
         return;
     };
     let [r, g, b, a] = ink;
-    let color = xilem::Color::from_rgba8(r, g, b, a);
+    let color = Color::from_rgba8(r, g, b, a);
     if rest.is_empty() {
         painter
             .fill(Circle::new(first, width as f64 * 0.5), color)

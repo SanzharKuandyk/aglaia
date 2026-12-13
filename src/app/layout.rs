@@ -1,30 +1,5 @@
-mod tablet;
-mod try_brush;
-pub(super) use try_brush::TestPad;
-mod activity;
-mod color;
-mod frame;
-mod mixer;
-mod training;
-pub(super) use frame::FrameForm;
-mod dialogs;
-mod home;
-mod icons;
-mod library;
-mod studio;
-pub(super) use studio::PreviewCache;
-#[cfg(test)]
-mod tests;
-mod workspace;
-use super::{
-    App, Intent, Overlay, Page, QuickKeys as QuickKeysState, components::NewDocumentForm,
-    screens::CanvasView,
-};
-use crate::{
-    config::Command::{self, *},
-    editor::Tool,
-};
-use icons::{Icon, icon};
+use xilem::masonry::core::DefaultProperties;
+use xilem::masonry::imaging::Painter;
 use xilem::{
     AnyWidgetView, Color, WidgetView,
     core::lens,
@@ -38,6 +13,37 @@ use xilem::{
         sized_box, slider, zstack,
     },
 };
+
+use crate::{
+    config::Command::{self, *},
+    editor::Tool,
+};
+
+use super::{
+    App, Intent, Overlay, Page, QuickKeys as QuickKeysState, components::NewDocumentForm,
+    screens::CanvasView,
+};
+
+mod activity;
+mod color;
+mod dialogs;
+mod frame;
+mod home;
+mod icons;
+mod library;
+mod mixer;
+mod studio;
+mod tablet;
+#[cfg(test)]
+mod tests;
+mod training;
+mod try_brush;
+mod workspace;
+
+pub(super) use frame::FrameForm;
+use icons::{Icon, icon};
+pub(super) use studio::PreviewCache;
+pub(super) use try_brush::TestPad;
 
 pub(super) const PANEL: Color = Color::from_rgb8(27, 30, 35);
 pub(super) const BASE: Color = Color::from_rgb8(20, 22, 25);
@@ -141,8 +147,7 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
     });
     let dim = modal.then(|| {
         xilem::view::canvas(|_: &mut App, _, scene, size| {
-            xilem::masonry::imaging::Painter::new(scene)
-                .fill_rect(size.to_rect(), Color::from_rgba8(9, 11, 15, 174));
+            Painter::new(scene).fill_rect(size.to_rect(), Color::from_rgba8(9, 11, 15, 174));
         })
         .alt_text("Dialog backdrop")
     });
@@ -358,7 +363,7 @@ fn quick_keys(app: &App, keys: &QuickKeysState) -> impl WidgetView<App> + use<> 
     )
 }
 
-pub(crate) fn theme() -> xilem::masonry::core::DefaultProperties {
+pub(crate) fn theme() -> DefaultProperties {
     use xilem::masonry::{
         properties::{ThumbColor, ThumbRadius, TrackColor, TrackThickness},
         widgets::Slider,

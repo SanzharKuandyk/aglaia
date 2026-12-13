@@ -1,4 +1,9 @@
-use super::*;
+use xilem::{
+    kurbo::{Affine, Point, Size},
+    masonry::imaging::Painter,
+    view::canvas,
+};
+
 use crate::{
     app::widgets::{PointerAreaAction, PointerAreaView},
     brush::Brush,
@@ -6,11 +11,8 @@ use crate::{
     editor::Session,
     render::Images,
 };
-use xilem::{
-    kurbo::{Affine, Point, Size},
-    masonry::imaging::Painter,
-    view::canvas,
-};
+
+use super::*;
 
 const WIDTH: u32 = 884;
 const HEIGHT: u32 = 160;

@@ -1,25 +1,27 @@
-use super::{Change, Session};
+use crate::document::Blend;
+use crate::document::MAX_NAME;
+use crate::document::MAX_POINTS;
+use crate::document::MAX_TILES;
 use crate::document::{Layer, LayerId, MAX_LAYERS};
+
+use super::{Change, Session};
+
 impl Session {
     pub fn current_layer(&self) -> &Layer {
         &self.document.layers[self.index()]
     }
 
     pub fn add_layer(&mut self) -> Result<(), &'static str> {
-        self.create_layer(false, crate::document::Blend::Normal)
+        self.create_layer(false, Blend::Normal)
     }
 
-    pub fn set_blend(&mut self, blend: crate::document::Blend) {
+    pub fn set_blend(&mut self, blend: Blend) {
         if self.current_layer().blend != blend {
             self.apply("Blend mode", Change::Blend(self.active, blend))
         }
     }
-    pub fn create_layer(
-        &mut self,
-        vector: bool,
-        blend: crate::document::Blend,
-    ) -> Result<(), &'static str> {
-        use crate::document::{Blend, LayerContent};
+    pub fn create_layer(&mut self, vector: bool, blend: Blend) -> Result<(), &'static str> {
+        use crate::document::LayerContent;
         if self.document.layers.len() >= MAX_LAYERS {
             return Err("Maximum of 32 layers reached");
         }
@@ -120,8 +122,8 @@ impl Session {
     pub fn duplicate(&mut self) -> Result<(), &'static str> {
         let source = &self.document.layers[self.index()];
         if self.document.layers.len() >= MAX_LAYERS
-            || self.document.point_count() + source.point_count() > crate::document::MAX_POINTS
-            || self.document.tile_count() + source.tile_count() > crate::document::MAX_TILES
+            || self.document.point_count() + source.point_count() > MAX_POINTS
+            || self.document.tile_count() + source.tile_count() > MAX_TILES
         {
             return Err("Document limit reached");
         }
@@ -130,7 +132,7 @@ impl Session {
         let mut layer = source.clone();
         layer.id = id;
         layer.locked = false;
-        while layer.name.len() + " copy".len() > crate::document::MAX_NAME {
+        while layer.name.len() + " copy".len() > MAX_NAME {
             layer.name.pop();
         }
         layer.name.push_str(" copy");
@@ -147,10 +149,7 @@ impl Session {
 
     pub fn rename(&mut self, name: &str) -> Result<(), &'static str> {
         let name = name.trim();
-        if name.is_empty()
-            || name.len() > crate::document::MAX_NAME
-            || name.chars().any(char::is_control)
-        {
+        if name.is_empty() || name.len() > MAX_NAME || name.chars().any(char::is_control) {
             return Err("Use a name of 1–96 bytes.");
         }
         if self.document.layers[self.index()].name != name {

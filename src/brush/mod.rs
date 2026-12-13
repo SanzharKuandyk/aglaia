@@ -1,12 +1,14 @@
-mod ribbon;
-pub(crate) use ribbon::Ribbon;
+use xilem::kurbo::Point;
+
 mod catalog;
+mod ribbon;
+mod shelf;
 mod stamp;
 mod storage;
+
 pub use catalog::Category;
-mod shelf;
+pub(crate) use ribbon::Ribbon;
 pub use shelf::{Recipe, Shelf};
-use xilem::kurbo::Point;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tip {

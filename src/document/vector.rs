@@ -1,9 +1,12 @@
 //! Resolution-independent line art. The viewport strokes the centerline directly.
 //! Frame exports evaluate the same round caps and joins at pixel centers.
-use super::WORLD_LIMIT;
-use crate::brush::over;
 use std::sync::Arc;
+
 use xilem::kurbo::{Point, Rect, Vec2};
+
+use crate::brush::over;
+
+use super::WORLD_LIMIT;
 
 pub const MAX_POINTS: usize = 1_048_576;
 pub const MAX_PATH_POINTS: usize = 16_384;

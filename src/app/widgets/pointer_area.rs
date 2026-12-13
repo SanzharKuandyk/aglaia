@@ -1,6 +1,8 @@
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::kurbo::{Axis, Point, Size, Vec2};
 use xilem::masonry::accesskit::{Node, Role};
+use xilem::masonry::core::CursorIcon;
+use xilem::masonry::core::QueryCtx;
 use xilem::masonry::core::pointer::{PointerInfo, PointerType};
 use xilem::masonry::core::{
     AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerButtonEvent,
@@ -13,11 +15,12 @@ use xilem::masonry::layout::{LenReq, Length};
 use xilem::view::PointerButton;
 use xilem::{Pod, ViewCtx};
 
+use crate::{App, app::TouchMode};
+
 mod motion;
 mod touch;
-use touch::{Finger, Touch};
 
-use crate::{App, app::TouchMode};
+use touch::{Finger, Touch};
 
 const LOGICAL_PIXELS_PER_ZOOM_STEP: f64 = 40.0;
 const MAX_ZOOM_STEPS_PER_EVENT: f64 = 8.0;
@@ -172,12 +175,8 @@ impl Widget for PointerArea {
     where
         Self: Sized;
 
-    fn get_cursor(
-        &self,
-        _: &xilem::masonry::core::QueryCtx<'_>,
-        _: Point,
-    ) -> xilem::masonry::core::CursorIcon {
-        xilem::masonry::core::CursorIcon::Crosshair
+    fn get_cursor(&self, _: &QueryCtx<'_>, _: Point) -> CursorIcon {
+        CursorIcon::Crosshair
     }
 
     fn on_pointer_event(

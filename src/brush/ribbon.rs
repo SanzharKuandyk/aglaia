@@ -1,7 +1,9 @@
 //! Continuous, direction-following ink. A stroke joins corresponding fibers
 //! instead of rotating a comb of overlapping stamps at every input sample.
-use super::{Brush, Sample, Tip};
 use xilem::kurbo::{Point, Rect, Vec2};
+
+use super::Quality;
+use super::{Brush, Sample, Tip};
 
 #[derive(Clone, Copy)]
 struct Knot {
@@ -180,9 +182,9 @@ fn draw_link(
 ) {
     let span = b.length - a.length;
     let resolution = match brush.quality {
-        super::Quality::Fast => 24.,
-        super::Quality::Balanced => 12.,
-        super::Quality::Fine => 6.,
+        Quality::Fast => 24.,
+        Quality::Balanced => 12.,
+        Quality::Fine => 6.,
     };
     let steps = (span / resolution).ceil() as usize;
     let envelope = |t: f64| {

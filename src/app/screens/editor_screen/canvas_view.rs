@@ -1,4 +1,6 @@
-use crate::{App, app::widgets::PointerAreaView, document::Document, render::Images};
+use std::f64::consts::PI;
+use std::f64::consts::TAU;
+
 use understory_view2d::Viewport2D;
 use xilem::{
     Color, WidgetView,
@@ -6,6 +8,13 @@ use xilem::{
     masonry::imaging::{Painter, record::Scene},
     view::{canvas, resize_observer, zstack},
 };
+
+use crate::app::TouchMode;
+use crate::editor::Tool;
+use crate::render::draw_ink;
+use crate::{App, app::widgets::PointerAreaView, document::Document, render::Images};
+
+use super::EditorScreen;
 
 pub struct CanvasView {
     pub(crate) page: Rect,
@@ -30,11 +39,7 @@ impl CanvasView {
         }
     }
 
-    pub fn content(
-        editor: &super::EditorScreen,
-        touch: crate::app::TouchMode,
-    ) -> impl WidgetView<App> + use<> {
-        use crate::editor::Tool;
+    pub fn content(editor: &EditorScreen, touch: TouchMode) -> impl WidgetView<App> + use<> {
         let radius = matches!(
             editor.tool(),
             Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
@@ -66,7 +71,7 @@ impl CanvasView {
                             .paint_bounds()
                             .intersect(transform.inverse().transform_rect_bbox(size.to_rect()));
                         painter.push_fill_clip_transformed(clip, transform);
-                        crate::render::draw_ink(
+                        draw_ink(
                             &mut painter,
                             &points,
                             editor.session.brush.diameter,
@@ -127,8 +132,7 @@ impl CanvasView {
 
     pub fn turn(&mut self, delta: f64) {
         self.auto_fit = false;
-        self.angle = (self.angle + delta + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-            - std::f64::consts::PI;
+        self.angle = (self.angle + delta + PI).rem_euclid(TAU) - PI;
     }
 
     pub fn fit(&mut self) {
@@ -203,11 +207,11 @@ impl CanvasView {
     }
 }
 
-impl super::EditorScreen {
+impl EditorScreen {
     fn draw_path_preview(&self, painter: &mut Painter<'_, Scene>, transform: Affine, scale: f64) {
         use super::Gesture;
         if let Gesture::Ink(points) = &self.gesture {
-            crate::render::draw_ink(
+            draw_ink(
                 painter,
                 points,
                 self.session.brush.diameter,
@@ -215,7 +219,7 @@ impl super::EditorScreen {
                 transform,
             );
         }
-        if self.tool() == crate::editor::Tool::Object
+        if self.tool() == Tool::Object
             && let Some(path) = self.session.selected_path()
         {
             let offset = match self.gesture {

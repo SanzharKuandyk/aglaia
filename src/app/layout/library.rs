@@ -1,5 +1,6 @@
-use super::*;
 use xilem::view::text_input;
+
+use super::*;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let lib = &app.library;

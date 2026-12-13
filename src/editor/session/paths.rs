@@ -1,8 +1,11 @@
 //! Path edits retain just one old path, including when moving an entire stroke.
-use super::{Change, Session};
-use crate::document::{InkPath, Layer, LayerContent, MAX_PATHS, MAX_POINTS};
 use std::sync::Arc;
+
 use xilem::kurbo::{Point, Vec2};
+
+use crate::document::{InkPath, Layer, LayerContent, MAX_PATHS, MAX_POINTS};
+
+use super::{Change, Session};
 
 pub(super) enum PathEdit {
     Insert(usize, Arc<InkPath>),

@@ -1,4 +1,7 @@
+use std::ops::RangeInclusive;
+
 use super::*;
+
 mod dock;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
@@ -120,7 +123,7 @@ fn locked(app: &App) -> bool {
 fn parameter(
     name: &'static str,
     value: u32,
-    range: std::ops::RangeInclusive<u32>,
+    range: RangeInclusive<u32>,
     unit: &'static str,
     change: fn(&mut App, u32),
     locked: bool,

@@ -1,7 +1,8 @@
 //! A practice sheet owns its own document, camera and undo stack.
 //! Only an explicit save creates a file. The project target is never reused.
-use super::{App, Command, Document, EditorScreen, Location, Overlay, Page, Request, SaveMode};
 use crate::{brush::Tip, editor::Tool};
+
+use super::{App, Command, Document, EditorScreen, Location, Overlay, Page, Request, SaveMode};
 
 pub(super) struct Lesson {
     pub title: &'static str,

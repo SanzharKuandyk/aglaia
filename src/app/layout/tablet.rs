@@ -1,5 +1,9 @@
-use super::*;
 use crate::app::tablet::{Response, TouchMode};
+use crate::brush::Brush as BrushSettings;
+use crate::brush::Tip;
+use crate::workspace::Request;
+
+use super::*;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let settings = app.pen.draft;
@@ -65,7 +69,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 FlexSpacer::Flex(1.),
                 control("Clear", false, |a| a.test_pad.clear()),
             )),
-            try_brush::pad(crate::brush::Brush::default().preset(crate::brush::Tip::Nib)),
+            try_brush::pad(BrushSettings::default().preset(Tip::Nib)),
             FlexSpacer::Flex(1.),
             flex_row((
                 control("Cancel", false, cancel),
@@ -73,10 +77,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 control("Apply", true, |a| {
                     let data = a.pen.apply();
                     cancel(a);
-                    if !a.jobs.as_ref().is_some_and(|tx| {
-                        tx.send(crate::workspace::Request::WriteTablet(data))
-                            .is_ok()
-                    }) {
+                    if !a
+                        .jobs
+                        .as_ref()
+                        .is_some_and(|tx| tx.send(Request::WriteTablet(data)).is_ok())
+                    {
                         a.notice = "Pen settings available this session only".into()
                     }
                 }),

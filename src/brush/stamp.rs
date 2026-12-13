@@ -1,6 +1,9 @@
 //! Coverage and spacing are independent of the document and undo system.
-use super::{Brush, Quality, Sample, Tip};
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use xilem::kurbo::{Point, Rect};
+
+use super::{Brush, Quality, Sample, Tip};
 
 /// Paper stays fixed under the tip. A fine tooth sits over a coarser fiber pattern.
 pub(super) fn paper(x: i32, y: i32) -> f64 {
@@ -33,8 +36,8 @@ impl Stamp {
                 falloff * (1. - softness + softness * falloff)
             }
             Tip::Flat => {
-                let major = (dx + dy).abs() * std::f64::consts::FRAC_1_SQRT_2;
-                let minor = (dy - dx).abs() * std::f64::consts::FRAC_1_SQRT_2;
+                let major = (dx + dy).abs() * FRAC_1_SQRT_2;
+                let minor = (dy - dx).abs() * FRAC_1_SQRT_2;
                 ((r * 0.86 - major).min(r * 0.31 - minor) + 0.5) / (1. + r * 0.33 * softness)
             }
             _ => (r + 0.5 - d) / (1. + r * softness),

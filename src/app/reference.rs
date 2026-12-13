@@ -12,12 +12,13 @@ use xilem::{
     },
 };
 
+use crate::{config::Command, workspace::Request};
+
 use super::{
     App, Overlay, Page,
     layout::{BASE, FG, MINT, MUTED, PANEL, RAISED, cancel, control, dialog},
     widgets::{PointerAreaAction, PointerAreaView},
 };
-use crate::{config::Command, workspace::Request};
 
 const VIEW_WIDTH: f64 = 196.;
 const VIEW_HEIGHT: f64 = 158.;

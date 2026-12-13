@@ -1,7 +1,9 @@
 //! Local drawing effort. Keep artwork, paths and project identities out of this file.
-use super::{App, Request};
-use jiff::{ZonedDateTime, civil::Date};
 use std::{collections::BTreeMap, io};
+
+use jiff::{ZonedDateTime, civil::Date};
+
+use super::{App, Request};
 
 type Days = BTreeMap<Date, [u32; 2]>;
 

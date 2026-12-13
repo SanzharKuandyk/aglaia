@@ -1,5 +1,8 @@
-use super::{Blend, InkPath, vector_row};
 use std::{collections::BTreeMap, sync::Arc};
+
+use xilem::kurbo::Rect;
+
+use super::{Blend, InkPath, vector_row};
 
 pub const EDGE: u32 = 128;
 pub const TILE_BYTES: usize = (EDGE * EDGE * 4) as usize;
@@ -62,8 +65,8 @@ impl TileKey {
         let offset = (y.rem_euclid(edge) * edge + x.rem_euclid(edge)) * 4;
         (key, offset as usize)
     }
-    pub fn rect(self) -> xilem::kurbo::Rect {
-        xilem::kurbo::Rect::from_origin_size(
+    pub fn rect(self) -> Rect {
+        Rect::from_origin_size(
             (self.x as f64 * EDGE as f64, self.y as f64 * EDGE as f64),
             (EDGE as f64, EDGE as f64),
         )

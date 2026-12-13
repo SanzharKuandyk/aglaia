@@ -1,5 +1,4 @@
 //! Small, built-in single-stroke glyphs. Coordinates use a 24 px view box.
-use super::{ACTIVE, App, FG, MINT, PANEL};
 use xilem::{
     WidgetView,
     core::memoize,
@@ -8,6 +7,8 @@ use xilem::{
     style::Style,
     view::{button, canvas, sized_box},
 };
+
+use super::{ACTIVE, App, FG, MINT, PANEL};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {

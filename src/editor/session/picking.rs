@@ -1,9 +1,11 @@
-use super::Session;
+use xilem::kurbo::{Point, Rect};
+
 use crate::{
     document::{Tile, TileKey},
     editor::Selection,
 };
-use xilem::kurbo::{Point, Rect};
+
+use super::Session;
 
 impl Session {
     pub fn pick_layer(&mut self, point: Point) -> Result<(), &'static str> {

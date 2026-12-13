@@ -1,7 +1,9 @@
 //! Persist custom tools only. Upgrades can extend the starter palette without
 //! replacing a user's color or duplicating the first nine bundled presets.
-use super::{Brush, Category, Quality, Recipe, Shelf, Tip};
 use std::fmt::Write;
+
+use super::{Brush, Category, Quality, Recipe, Shelf, Tip};
+
 const HEADER: &str = "INSOMNIA-BRUSHES-2";
 
 impl Shelf {

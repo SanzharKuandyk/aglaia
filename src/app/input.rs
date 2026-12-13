@@ -1,9 +1,12 @@
-use super::{App, Overlay, Page, root::AppEvents, widgets::PointerAreaAction};
+use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+
+use crate::workspace::Request;
 use crate::{
     config::{Command, chord},
     editor::Tool,
 };
-use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+
+use super::{App, Overlay, Page, root::AppEvents, widgets::PointerAreaAction};
 
 impl App {
     pub(super) fn canvas_pointer(&mut self, action: PointerAreaAction, practice: bool) {
@@ -34,7 +37,7 @@ impl App {
                     return;
                 }
                 match self.editor.session.prepare_fill(at) {
-                    Ok(job) => self.submit(crate::workspace::Request::Fill(job)),
+                    Ok(job) => self.submit(Request::Fill(job)),
                     Err(error) => self.notice = error.into(),
                 }
                 return;

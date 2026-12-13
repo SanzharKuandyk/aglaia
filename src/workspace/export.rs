@@ -1,9 +1,19 @@
 //! Export one scanline at a time from a copy-on-write document snapshot.
-use crate::document::{Document, Scanline};
 use std::{
     io::{self, Write},
     path::Path,
 };
+
+use png::BitDepth;
+use png::ColorType;
+use png::Compression;
+#[cfg(test)]
+use png::Decoder;
+use png::Encoder;
+
+use crate::document::{Document, Scanline};
+#[cfg(test)]
+use crate::editor::Session;
 
 pub fn validate(path: &Path) -> Result<(), &'static str> {
     if !path.is_absolute()
@@ -17,10 +27,10 @@ pub fn validate(path: &Path) -> Result<(), &'static str> {
 }
 
 pub(crate) fn png(doc: &Document, transparent: bool, output: impl Write) -> io::Result<()> {
-    let mut encoder = png::Encoder::new(output, doc.width, doc.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
+    let mut encoder = Encoder::new(output, doc.width, doc.height);
+    encoder.set_color(ColorType::Rgba);
+    encoder.set_depth(BitDepth::Eight);
+    encoder.set_compression(Compression::Fast);
     let mut writer = encoder.write_header()?;
     let mut stream = writer.stream_writer()?;
     let mut scanline = Scanline::new(doc.width as usize);
@@ -36,7 +46,7 @@ pub(crate) fn png(doc: &Document, transparent: bool, output: impl Write) -> io::
 
 #[test]
 fn export_matches_picker_and_preserves_alpha() {
-    let mut s = crate::editor::Session::new(Document::new("Test".into(), 137, 36).unwrap());
+    let mut s = Session::new(Document::new("Test".into(), 137, 36).unwrap());
     s.begin((128., 8.).into()).unwrap();
     s.finish();
     s.layer_opacity(50);
@@ -48,9 +58,7 @@ fn export_matches_picker_and_preserves_alpha() {
     for transparent in [true, false] {
         let mut bytes = vec![];
         png(&s.document, transparent, &mut bytes).unwrap();
-        let mut reader = png::Decoder::new(io::Cursor::new(bytes))
-            .read_info()
-            .unwrap();
+        let mut reader = Decoder::new(io::Cursor::new(bytes)).read_info().unwrap();
         let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut decoded).unwrap();
         let pixels = decoded.as_chunks::<4>().0;

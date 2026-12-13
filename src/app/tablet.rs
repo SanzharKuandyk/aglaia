@@ -1,14 +1,17 @@
 //! Map OS samples into editor actions and keep device preferences independent
 //! of any open document or practice sheet.
-use super::{App, Overlay, Page, widgets::PointerAreaAction};
+use xilem::kurbo::Point;
+
 use crate::{config::Command, editor::Tool};
+
+use super::{App, Overlay, Page, widgets::PointerAreaAction};
 
 #[derive(Default)]
 pub(super) struct PenInput {
     pub settings: TabletSettings,
     pub draft: TabletSettings,
     changed: bool,
-    pending_tap: Option<(xilem::kurbo::Point, f64)>,
+    pending_tap: Option<(Point, f64)>,
     eraser_return: Option<Tool>,
 }
 

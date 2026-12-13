@@ -1,6 +1,8 @@
-use super::*;
+use jiff::ZonedDateTime;
 use jiff::civil::{Date, date};
 use xilem::{kurbo::Rect, masonry::imaging::Painter, view::canvas};
+
+use super::*;
 
 const FIRST_YEAR: i16 = 1970;
 const MONTHS: [&str; 12] = [
@@ -37,7 +39,7 @@ fn year_button(text: &'static str, year: i16, disabled: bool) -> impl WidgetView
 }
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let today = jiff::ZonedDateTime::now().date();
+    let today = ZonedDateTime::now().date();
     let current_year = today.year();
     let year = app.activity.year;
     let first = date(year, 1, 1);

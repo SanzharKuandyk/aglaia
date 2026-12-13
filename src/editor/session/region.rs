@@ -1,18 +1,23 @@
 //! Resolve contiguous fills on a snapshot. Only the UI thread installs the patch.
+use std::collections::VecDeque;
+use std::collections::btree_map::Entry;
+
+use xilem::kurbo::{Point, Rect};
+
+use crate::document::{EDGE, Layer, LayerId, MAX_TILES, Scanline, Tile, TileKey};
+use crate::editor::Selection;
+
 use super::{
     Session,
     history::{Change, Patch},
     stroke::paint_pixel,
 };
-use crate::document::{EDGE, Layer, LayerId, MAX_TILES, Scanline, Tile, TileKey};
-use std::collections::VecDeque;
-use xilem::kurbo::{Point, Rect};
 
 pub struct FillJob {
     layer: Layer,
     visible_layers: Option<Vec<Layer>>,
     bounds: Rect,
-    selection: Option<crate::editor::Selection>,
+    selection: Option<Selection>,
     seed: Point,
     color: [u8; 4],
     capacity: usize,
@@ -233,7 +238,7 @@ impl FillJob {
                     l += n;
                     continue;
                 }
-                if let std::collections::btree_map::Entry::Vacant(slot) = result.patch.entry(key) {
+                if let Entry::Vacant(slot) = result.patch.entry(key) {
                     let data = match source {
                         Some(tile) => tile.clone(),
                         None => {

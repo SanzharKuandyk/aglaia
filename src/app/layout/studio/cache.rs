@@ -1,13 +1,16 @@
 //! Share pressure strokes and their image handles across dock and grid mounts.
-use super::{Brush, Document, preview_brush, sample};
-use crate::{
-    brush::{Category, Shelf},
-    render::Images,
-};
+use std::thread::Builder;
 use std::{
     collections::VecDeque,
     sync::{Arc, OnceLock},
 };
+
+use crate::{
+    brush::{Category, Shelf},
+    render::Images,
+};
+
+use super::{Brush, Document, preview_brush, sample};
 
 // Each 324 × 108 preview uses up to three 128px tiles. 9 MiB of source pixels.
 const LIMIT: usize = 48;
@@ -69,15 +72,13 @@ impl PreviewCache {
             }
         }
         if !jobs.is_empty() {
-            let _ = std::thread::Builder::new()
-                .name("brush previews".into())
-                .spawn(move || {
-                    for (brush, slot) in jobs {
-                        if let Some(doc) = slot.upgrade() {
-                            doc.get_or_init(|| sample(brush));
-                        }
+            let _ = Builder::new().name("brush previews".into()).spawn(move || {
+                for (brush, slot) in jobs {
+                    if let Some(doc) = slot.upgrade() {
+                        doc.get_or_init(|| sample(brush));
                     }
-                });
+                }
+            });
         }
     }
 }

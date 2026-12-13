@@ -1,13 +1,16 @@
 //! One active drag owns the pointer. A released override consumes the rest of
 //! that drag so a pan or rotation can never become an accidental pen stroke.
-use super::EditorScreen;
+use xilem::kurbo::Rect;
+use xilem::kurbo::{Point, Vec2};
+
 use crate::{
     app::widgets::PointerAreaAction,
     brush::Sample,
     document::MAX_PATH_POINTS,
     editor::{Selection, Tool},
 };
-use xilem::kurbo::{Point, Vec2};
+
+use super::EditorScreen;
 
 #[derive(Default)]
 pub(super) enum Gesture {
@@ -157,9 +160,7 @@ impl EditorScreen {
             Select(start, p) => {
                 *p = at;
                 if end {
-                    let region = xilem::kurbo::Rect::from_points(*start, at)
-                        .expand()
-                        .intersect(bounds);
+                    let region = Rect::from_points(*start, at).expand().intersect(bounds);
                     self.session.selection = (region.area() > 0.).then(|| region.into());
                     self.session.tool = Tool::Brush;
                 }

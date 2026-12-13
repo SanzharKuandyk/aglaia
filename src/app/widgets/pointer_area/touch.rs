@@ -1,8 +1,12 @@
+#[cfg(test)]
+use std::f64::consts::FRAC_PI_2;
+
 use xilem::kurbo::{Point, Vec2};
 use xilem::masonry::core::PointerInfo;
 
-use super::PointerAreaAction;
 use crate::app::TouchMode;
+
+use super::PointerAreaAction;
 
 #[derive(Clone, Copy)]
 pub(super) struct Finger {
@@ -159,7 +163,7 @@ mod tests {
         assert_eq!(anchor, Point::new(5., 0.));
         assert_eq!(delta, Vec2::new(-5., 10.));
         assert_eq!(factor, 2.);
-        assert!((radians - std::f64::consts::FRAC_PI_2).abs() < 1e-10);
+        assert!((radians - FRAC_PI_2).abs() < 1e-10);
         assert!(touch.end(Some(second)).is_none());
         assert!(touch.motion(first).is_none());
         assert!(touch.end(Some(first)).is_none());

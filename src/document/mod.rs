@@ -1,13 +1,14 @@
-mod composite;
-pub(crate) use composite::Scanline;
-mod blend;
-mod vector;
-pub use blend::Blend;
-pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
-mod layer;
 use xilem::kurbo::Rect;
 
+mod blend;
+mod composite;
+mod layer;
+mod vector;
+
+pub use blend::Blend;
+pub(crate) use composite::Scanline;
 pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
+pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
 
 pub const MAX_SIDE: u32 = 8192;
 pub const MAX_LAYERS: usize = 32;
