@@ -29,7 +29,17 @@ use history::History;
 use stroke::Stroke;
 ```
 
-Keep a blank line between types and their implementations. Group related items by responsibility. Prefer explicit imports to a broad glob that hides which module provides a type. Keep a module path on a function when the name needs its context.
+Leave one empty line between neighboring functions, methods, structs, enums, traits and implementation blocks. Keep attributes and documentation attached to the item they describe. Keep consecutive imports in the same group together. Rustfmt can preserve missing blank lines, so check the boundaries in review.
+
+Group related items by responsibility. Prefer explicit imports to a broad glob that hides which module provides a type. Keep a module path on a function when the name needs its context.
+
+## Comments and language
+
+Start a domain module with the artist's concept, the data that represents it and one real tradeoff. For example, a raster layer stores colored pixels in sparse tiles. It preserves pencil grain and lets the artist erase part of a mark. A vector layer stores editable paths. It scales cleanly and its eraser removes a whole path. See [layer.rs](../src/document/layer.rs).
+
+Explain the constraint behind non-obvious code. Include units, coordinate space, ownership or a failure case where relevant. A useful comment explains why averaging transparent samples must weight their color by alpha. Avoid narrating each operation or referring to chat history, past screenshots, dates or authors.
+
+Write lesson content in [resources/en/lessons](../resources/en/lessons). Keep stable IDs, artwork supplied by artists and translated UI text separate. Follow [the extension plan](extensibility.md) when moving other text into resources.
 
 ## Configuration and readable math
 

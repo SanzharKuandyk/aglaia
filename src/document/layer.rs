@@ -1,3 +1,15 @@
+//! A layer stores either colored pixels or editable strokes. The layer stack
+//! blends them in the same order, but edits operate on different things.
+//!
+//! Raster painting changes individual pixels. That preserves pencil grain and
+//! lets an eraser cut through part of a mark. Zooming in reveals the pixel grid.
+//! Empty regions cost no tiles. Dense paintings cost more memory.
+//!
+//! Vector painting records a centerline, width and color for each path. The
+//! renderer can redraw smooth curves at any zoom and the artist can move a
+//! stroke after drawing. Erasing removes a whole path. This representation
+//! cannot capture the changing grain or pressure of a textured raster brush.
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use xilem::kurbo::Rect;
@@ -6,6 +18,7 @@ use super::{Blend, InkPath, vector_row};
 
 pub const EDGE: u32 = 128;
 pub const TILE_BYTES: usize = (EDGE * EDGE * 4) as usize;
+
 /// Uniform fills stay four bytes until the next edit touches the tile.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tile {
@@ -27,6 +40,8 @@ impl Tile {
         }
     }
 
+    /// Undo and the renderer can share the old pixels. Copy only when the
+    /// first write would change a snapshot that another owner still needs.
     pub fn edit(&mut self) -> &mut [u8] {
         if let Self::Solid(color) = self {
             *self = Self::Pixels(Arc::new(color.repeat(TILE_BYTES / 4)));
@@ -61,6 +76,8 @@ pub struct TileKey {
 }
 
 impl TileKey {
+    /// Return the tile and byte offset. Euclidean division places x = -1
+    /// at the last column of the tile immediately left of the origin.
     pub fn address(x: i32, y: i32) -> (Self, usize) {
         let edge = EDGE as i32;
         let key = Self {
@@ -81,7 +98,9 @@ impl TileKey {
 
 #[derive(Debug, Clone)]
 pub enum LayerContent {
+    /// A missing tile means transparent pixels, even outside the export frame.
     Raster(BTreeMap<TileKey, Tile>),
+    /// Later paths cover earlier ones. History can share unchanged paths.
     Vector(Vec<Arc<InkPath>>),
 }
 

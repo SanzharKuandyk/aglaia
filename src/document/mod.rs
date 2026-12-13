@@ -1,3 +1,9 @@
+//! A document owns the artwork. Its frame defines the rectangle to export.
+//! Infinite mode lets artists paint past that rectangle with signed tile
+//! coordinates. It still enforces a tile budget and a finite coordinate range.
+//! Zoom, pan and tool choices live outside the document, so navigating or
+//! adjusting a brush cannot change the pixels saved to disk.
+
 use xilem::kurbo::Rect;
 
 mod blend;
