@@ -16,20 +16,31 @@ use xilem::{
     view::PointerButton,
 };
 
-use crate::app::tablet::Response;
+use crate::app::tablet::{Response, TabletSettings, TouchMode};
 
 use super::{App, Overlay, Tablet, drag, inspect, mount};
 
 pub(super) fn draw_trials(root: &mut RenderRoot, pad: Rect, scale: f64) {
+    trials(root, pad, scale, PointerType::Pen);
+}
+
+fn trials(root: &mut RenderRoot, pad: Rect, scale: f64, source: PointerType) {
     let pointer = PointerInfo {
-        pointer_id: Some(PointerId::PRIMARY),
+        // A synthetic touch must never alias a real Windows contact.
+        pointer_id: if source == PointerType::Touch {
+            PointerId::new(u64::MAX)
+        } else {
+            Some(PointerId::PRIMARY)
+        },
         persistent_device_id: None,
-        pointer_type: PointerType::Pen,
+        pointer_type: source,
     };
-    let button = Some(PointerButton::Primary);
+    let button = (source == PointerType::Pen).then_some(PointerButton::Primary);
     for (i, peak) in [0.67, 0.82, 0.74].into_iter().enumerate() {
         let mut state = PointerState::default();
-        state.buttons.insert(PointerButton::Primary);
+        if let Some(button) = button {
+            state.buttons.insert(button);
+        }
         for step in 0..=60 {
             let t = f64::from(step) / 60.;
             let wave = (PI * t).sin();
@@ -80,6 +91,42 @@ pub(super) fn pad_bounds(root: &RenderRoot) -> Rect {
         .find(|(name, _)| name.starts_with("Brush test area"))
         .unwrap()
         .1
+}
+
+#[test]
+fn touch_reported_stylus_calibrates_and_draws_without_panning() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let area = Rect::new(400., 260., 640., 360.);
+    let center = area.center();
+    let start = app.editor.canvas.document_point(center);
+    trials(&mut root, area, 1., PointerType::Touch);
+    pump(&mut root, &mut app, true);
+    assert_ne!(app.editor.canvas.document_point(center), start);
+    assert!(!app.dirty());
+    app.editor.canvas.fit();
+    app.dispatch(Tablet);
+    app.pen.draft.touch = TouchMode::AsPen;
+    pump(&mut root, &mut app, true);
+    let pad = pad_bounds(&root);
+    trials(&mut root, pad, 1., PointerType::Touch);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.pen.source, Some(PointerType::Pen));
+    assert_eq!(app.test_pad.calibration.count(), 3);
+    assert_eq!(app.pen.settings.touch, TouchMode::Navigate);
+    let saved = app.pen.apply();
+    app.pen.settings.touch = TouchMode::Navigate;
+    app.pen.settings = TabletSettings::decode(&saved).unwrap();
+    app.overlay = Overlay::None;
+    pump(&mut root, &mut app, true);
+    let before = app.editor.canvas.document_point(center);
+    trials(&mut root, area, 1., PointerType::Touch);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.canvas.document_point(center), before);
+    assert_eq!(app.editor.session.past().len(), 3);
+    assert!(!app.editor.busy());
 }
 
 #[test]

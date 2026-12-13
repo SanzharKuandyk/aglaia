@@ -200,6 +200,7 @@ pub(super) enum TouchMode {
     #[default]
     Navigate,
     Draw,
+    AsPen,
     Ignore,
 }
 
@@ -255,6 +256,7 @@ impl TabletSettings {
         let touch = match fields.next()? {
             "Navigate" => TouchMode::Navigate,
             "Draw" => TouchMode::Draw,
+            "AsPen" => TouchMode::AsPen,
             "Ignore" => TouchMode::Ignore,
             _ => return None,
         };

@@ -5,7 +5,7 @@ use xilem::{
 };
 
 use crate::{
-    app::tablet::Calibration,
+    app::tablet::{Calibration, TouchMode},
     app::widgets::{PointerAreaAction, PointerAreaView},
     brush::Brush,
     document::Document,
@@ -155,11 +155,16 @@ impl TestPad {
     }
 }
 
-pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
-    drawing_pad(brush, 80., false)
+pub(super) fn pad(brush: Brush, touch: TouchMode) -> impl WidgetView<App> + use<> {
+    drawing_pad(brush, 80., false, touch)
 }
 
-pub(super) fn drawing_pad(brush: Brush, height: f64, empty: bool) -> impl WidgetView<App> + use<> {
+pub(super) fn drawing_pad(
+    brush: Brush,
+    height: f64,
+    empty: bool,
+    touch: TouchMode,
+) -> impl WidgetView<App> + use<> {
     sized_box(resize_observer(
         |app: &mut App, size| app.test_pad.size = size,
         zstack((
@@ -201,7 +206,7 @@ pub(super) fn drawing_pad(brush: Brush, height: f64, empty: bool) -> impl Widget
                     app.notice = error.into();
                 }
             })
-            .track_source(),
+            .track_source(touch),
         )),
     ))
     .height(height.px())

@@ -11,6 +11,10 @@ uuid = { version = "1.29.3", features = ["v4"] }
 xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
 masonry_winit = { git = "https://github.com/linebender/xilem", branch = "main" }
 
+# Use the same Win32 pointer bindings already compiled by winit.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.52.0", features = ["Win32_Foundation", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
+
 # Already linked by masonry_winit. Exercise the same renderer without a window.
 [dev-dependencies]
 masonry_imaging = { git = "https://github.com/linebender/xilem", branch = "main" }

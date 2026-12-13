@@ -173,6 +173,7 @@ fn touch(app: &App) -> impl WidgetView<App> + use<> {
     let modes = [
         ("Navigate", TouchMode::Navigate),
         ("Draw", TouchMode::Draw),
+        ("As pen", TouchMode::AsPen),
         ("Ignore", TouchMode::Ignore),
     ]
     .into_iter()
@@ -233,6 +234,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         app.notice.as_str()
     } else if app.pen.source == Some(PointerType::Mouse) {
         "Mouse previews ink only. Use a pressure pen to calibrate."
+    } else if app.pen.source == Some(PointerType::Touch) && app.pen.draft.touch != TouchMode::AsPen
+    {
+        "Pen reported as touch? Choose As pen and test again."
     } else if count == Calibration::STROKES {
         "Choose Fit curve, then draw again to check the response."
     } else if matches!(curve, Response::Fixed) {
@@ -268,6 +272,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 BrushSettings::default().preset(Tip::Nib),
                 pad_height,
                 count == 0 && pressure == 0.,
+                app.pen.draft.touch,
             ),
             flex_row((
                 label(format!("{} / {} strokes", count, Calibration::STROKES))
@@ -302,6 +307,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             label(match app.pen.draft.touch {
                 TouchMode::Navigate => "One finger pans. Pinch with two fingers to zoom.",
                 TouchMode::Draw => "One finger draws. Two fingers move the view.",
+                TouchMode::AsPen => "Treat touch as a pen. Finger gestures are disabled.",
                 TouchMode::Ignore => "The canvas ignores touch contacts.",
             })
             .text_size(12.)

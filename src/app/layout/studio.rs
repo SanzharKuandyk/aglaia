@@ -198,7 +198,7 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                 .placeholder("New brush name"),
             tips,
             if app.test_pad.manual {
-                try_brush::pad(brush).boxed()
+                try_brush::pad(brush, app.pen.settings.touch).boxed()
             } else {
                 sized_box(preview(brush))
                     .height(80.px())

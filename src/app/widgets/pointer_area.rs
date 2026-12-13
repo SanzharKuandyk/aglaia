@@ -3,7 +3,7 @@ use xilem::kurbo::{Axis, Point, Size, Vec2};
 use xilem::masonry::accesskit::{Node, Role};
 use xilem::masonry::core::CursorIcon;
 use xilem::masonry::core::QueryCtx;
-use xilem::masonry::core::pointer::{PointerInfo, PointerType};
+use xilem::masonry::core::pointer::{PointerId, PointerInfo, PointerType};
 use xilem::masonry::core::{
     AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerButtonEvent,
     PointerEvent, PointerGesture, PointerGestureEvent, PointerScrollEvent, PointerState,
@@ -18,6 +18,7 @@ use xilem::{Pod, ViewCtx};
 use crate::{App, app::TouchMode};
 
 mod cursor;
+mod device;
 mod motion;
 mod touch;
 
@@ -173,16 +174,38 @@ impl PointerArea {
         })
     }
 
-    fn update_cursor_position(&mut self, ctx: &mut EventCtx<'_>, event: &PointerEvent) {
+    // The contact keeps its original identity so motion and release still
+    // match if the pen leaves proximity or the system recycles its ID.
+    fn translated_pen(&self, event: &PointerEvent, is_pen: impl FnOnce(PointerId) -> bool) -> bool {
+        if !self.track_source {
+            return false;
+        }
+        let pointer = match event {
+            PointerEvent::Down(e) if e.pointer.pointer_type == PointerType::Touch => {
+                return e.button == Some(PointerButton::PenEraser)
+                    || self.touch_mode == Some(TouchMode::AsPen)
+                    || e.pointer.pointer_id.is_some_and(is_pen);
+            }
+            PointerEvent::Move(e) => e.pointer,
+            PointerEvent::Up(e) => e.pointer,
+            PointerEvent::Cancel(pointer) => *pointer,
+            _ => return false,
+        };
+        pointer.pointer_type == PointerType::Touch && self.contact == Some(pointer)
+    }
+
+    fn update_cursor_position(&mut self, ctx: &mut EventCtx<'_>, event: &PointerEvent, pen: bool) {
         let Some(cursor) = self.cursor else {
             return;
         };
         let at = match event {
-            PointerEvent::Move(event) if event.pointer.pointer_type != PointerType::Touch => {
+            PointerEvent::Move(event)
+                if pen || event.pointer.pointer_type != PointerType::Touch =>
+            {
                 Some(ctx.local_position(event.current.position))
             }
             PointerEvent::Down(event) | PointerEvent::Up(event)
-                if event.pointer.pointer_type != PointerType::Touch =>
+                if pen || event.pointer.pointer_type != PointerType::Touch =>
             {
                 Some(ctx.local_position(event.state.position))
             }
@@ -266,8 +289,10 @@ impl Widget for PointerArea {
         _: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
-        self.update_cursor_position(ctx, event);
-        if let Some(mode) = self.touch_mode
+        let pen = self.translated_pen(event, device::is_pen);
+        self.update_cursor_position(ctx, event, pen);
+        if !pen
+            && let Some(mode) = self.touch_mode
             && self.on_touch(ctx, event, mode)
         {
             return;
@@ -348,7 +373,7 @@ impl Widget for PointerArea {
                 pointer,
                 state,
             }) if self.touch_mode.is_some()
-                && pointer.pointer_type == PointerType::Pen
+                && (pen || pointer.pointer_type == PointerType::Pen)
                 && *button == Some(PointerButton::Secondary)
                 && self.contact.is_none()
                 && !self.touch.active() =>
@@ -378,7 +403,11 @@ impl Widget for PointerArea {
                             PointerType::Touch | PointerType::Pen
                         ))) =>
             {
-                let source = contact_source(event);
+                let source = if pen {
+                    PointerType::Pen
+                } else {
+                    contact_source(event)
+                };
                 if self.touch.active()
                     && source != PointerType::Pen
                     && ctx.is_pointer_capture_target()
@@ -529,8 +558,10 @@ impl<F> PointerAreaView<F> {
         }
     }
 
-    pub fn track_source(mut self) -> Self {
+    pub fn track_source(mut self, touch: TouchMode) -> Self {
         self.track_source = true;
+        // Test pads never pan. Only the explicit device override is relevant.
+        self.touch_mode = (touch == TouchMode::AsPen).then_some(touch);
         self
     }
 }
@@ -610,12 +641,39 @@ where
 mod tests {
     use xilem::kurbo::Point;
     use xilem::masonry::core::pointer::PointerInfo;
-    use xilem::masonry::core::{PointerButtonEvent, PointerState, PointerType};
+    use xilem::masonry::core::{
+        PointerButtonEvent, PointerEvent, PointerId, PointerState, PointerType,
+    };
     use xilem::view::PointerButton;
 
     use crate::App;
 
-    use super::{PointerAreaAction, PointerPacket, contact_source};
+    use super::{PointerArea, PointerAreaAction, PointerPacket, TouchMode, contact_source};
+
+    #[test]
+    fn recognition_uses_the_native_id_only_on_down() {
+        let mut area = PointerArea {
+            track_source: true,
+            touch_mode: Some(TouchMode::Navigate),
+            ..Default::default()
+        };
+        let contact = PointerButtonEvent {
+            button: None,
+            pointer: PointerInfo {
+                pointer_type: PointerType::Touch,
+                pointer_id: PointerId::new(43),
+                persistent_device_id: None,
+            },
+            state: PointerState::default(),
+        };
+        let down = PointerEvent::Down(contact.clone());
+        assert!(!area.translated_pen(&down, |_| false));
+        assert!(area.translated_pen(&down, |id| Some(id) == contact.pointer.pointer_id));
+        area.contact = Some(contact.pointer);
+        assert!(area.translated_pen(&PointerEvent::Up(contact), |_| panic!(
+            "pen-up must keep the original source"
+        )));
+    }
 
     #[test]
     fn down_changes_the_source_after_cancelling_the_previous_contact() {

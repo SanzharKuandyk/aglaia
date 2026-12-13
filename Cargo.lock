@@ -1423,6 +1423,7 @@ dependencies = [
  "png",
  "understory_view2d",
  "uuid",
+ "windows-sys 0.52.0",
  "xilem",
 ]
 
