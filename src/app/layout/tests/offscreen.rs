@@ -10,6 +10,8 @@ use xilem::{
     dpi::PhysicalSize, kurbo::Point, masonry::app::VisualLayerKind, tokio::runtime::Builder,
 };
 
+use crate::config::Command::{Opacity, Preset, QuickKeys, ShadowLayer};
+
 use super::{
     App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Settings, Studio, Tablet, drag,
     geometry, mount, pen, replay,
@@ -33,10 +35,32 @@ fn render_workspace_offscreen() {
         app.dispatch(NewLayer);
         for name in [
             "editor", "close", "layout", "pad", "pressure", "studio", "mixer", "slider", "entry",
-            "eraser", "settings",
+            "eraser", "keys", "record", "macro", "settings",
         ] {
             app.overlay = Overlay::None;
             match name {
+                "keys" => app.dispatch(QuickKeys),
+                "record" => {
+                    app.dispatch(QuickKeys);
+                    app.capture(ShadowLayer);
+                    app.edit_keys(|s| {
+                        s.capture.as_mut().unwrap().keys = vec!["Ctrl+Shift+J".into(), "S".into()]
+                    });
+                }
+                "macro" => {
+                    app.dispatch(QuickKeys);
+                    app.open_macro(None);
+                    let index = app
+                        .shelf
+                        .entries()
+                        .iter()
+                        .position(|r| r.name == "Soft shadow")
+                        .unwrap();
+                    app.edit_macro(|d| {
+                        d.name = "Soft shadows".into();
+                        d.steps = vec![ShadowLayer, Preset(index), Opacity(35)];
+                    });
+                }
                 "close" => app.request(Intent::Close),
                 "layout" => app.dispatch(Layouts),
                 "pressure" | "pad" => app.dispatch(Tablet),

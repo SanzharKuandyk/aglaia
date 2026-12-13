@@ -26,6 +26,7 @@ mod input;
 mod layout;
 mod layouts;
 mod preferences;
+mod quick_keys;
 mod reference;
 mod root;
 mod screens;
@@ -41,6 +42,7 @@ pub(crate) use layout::theme;
 use layout::{FrameForm, PreviewCache, TestPad};
 use layouts::{LayoutDraft, Layouts};
 use preferences::DisplaySettings;
+use quick_keys::QuickKeys;
 use reference::Reference;
 use root::AppRootView;
 use screens::EditorScreen;
@@ -63,14 +65,6 @@ enum Page {
     Home,
     Training,
     Canvas,
-}
-
-#[derive(Default)]
-struct QuickKeys {
-    query: String,
-    selected: usize,
-    capture: Option<Command>,
-    leader: bool,
 }
 
 struct Library {
@@ -152,7 +146,10 @@ pub struct App {
     layouts: Layouts,
     window_width: f64,
     window_height: f64,
-    leader: bool,
+    prefix: String,
+    key_writes: usize,
+    key_file_ready: bool,
+    keys_loading: bool,
     shelf: Shelf,
     saved_tools: Option<String>,
     brush_name: String,
@@ -228,7 +225,10 @@ impl App {
             layouts: Layouts::default(),
             window_width: 1280.,
             window_height: 800.,
-            leader: false,
+            prefix: String::new(),
+            key_writes: 0,
+            key_file_ready: false,
+            keys_loading: false,
             shelf,
             saved_tools: None,
             brush_name: String::new(),
@@ -267,9 +267,10 @@ impl App {
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Cannot load layouts")));
                     let _ = proxy.message(Reply::LayoutsLoaded(layouts));
-                    if let Ok(Ok(data)) = spawn_blocking(workspace::load_keys).await {
-                        let _ = proxy.message(Reply::KeysLoaded(data));
-                    }
+                    let keys = spawn_blocking(workspace::load_keys)
+                        .await
+                        .unwrap_or_else(|_| Err(Error::other("Cannot load shortcuts")));
+                    let _ = proxy.message(Reply::KeysLoaded(keys));
                     if let Ok(Ok(text)) = spawn_blocking(workspace::load_tablet).await {
                         let _ = proxy.message(Reply::TabletLoaded(text));
                     }
@@ -292,7 +293,10 @@ impl App {
                         let _ = proxy.message(result);
                     }
                 },
-                |s: &mut App, sender| s.jobs = Some(sender),
+                |s: &mut App, sender| {
+                    s.keys_loading = true;
+                    s.jobs = Some(sender);
+                },
                 App::receive,
             ),
         );
@@ -353,11 +357,15 @@ impl App {
     }
 
     fn store_keys(&mut self) {
-        if !self
+        if !self.key_file_ready {
+            self.notice = "Shortcut file unavailable. Changes apply this session only.".into();
+        } else if self
             .jobs
             .as_ref()
             .is_some_and(|tx| tx.send(Request::WriteKeys(self.keys.encode())).is_ok())
         {
+            self.key_writes += 1;
+        } else {
             self.notice = "Could not save shortcuts".into()
         }
     }

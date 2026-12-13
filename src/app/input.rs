@@ -62,7 +62,7 @@ impl App {
     pub(super) fn event(&mut self, event: AppEvents) -> bool {
         match event {
             AppEvents::FocusChanged(false) => {
-                self.leader = false;
+                self.prefix.clear();
                 self.picking_layer = false;
                 self.held_key = None;
                 self.home_preview = false;
@@ -88,19 +88,21 @@ impl App {
         }
         self.pen.cancel_tap();
         if e.key == Key::Named(NamedKey::Escape) {
+            if !self.prefix.is_empty() {
+                self.prefix.clear();
+                return true;
+            }
             if self.pending == Some(Command::Reference)
                 && matches!(self.overlay, Overlay::Reference)
             {
                 return false;
             }
             self.held_key = None;
-            self.leader = false;
             self.picking_layer = false;
             self.notice.clear();
             if let Overlay::Keys(keys) = &mut self.overlay
-                && keys.capture.take().is_some()
+                && keys.back()
             {
-                keys.leader = false;
                 return true;
             }
             if matches!(self.overlay, Overlay::None) && !self.drawing_editor().busy() {
@@ -124,9 +126,18 @@ impl App {
                 true
             }
             Overlay::None => {
-                let was_leader = self.leader;
-                if let Some(command) =
-                    sequence(&e, &mut self.leader).and_then(|c| self.keys.resolve(&c))
+                let Some(key) = chord(&e) else { return false };
+                if e.repeat && !self.prefix.is_empty() {
+                    return false;
+                }
+                let pending = !self.prefix.is_empty();
+                let sequence = if pending && key != "Ctrl+K" {
+                    format!("{} {key}", self.prefix)
+                } else {
+                    key
+                };
+                self.prefix.clear();
+                if let Some(command) = self.keys.resolve(&sequence)
                     && (!e.repeat || matches!(command, Command::Smaller | Command::Larger))
                 {
                     let held = match command {
@@ -150,104 +161,16 @@ impl App {
                     }
                     true
                 } else {
-                    was_leader != self.leader
+                    if !e.repeat && self.keys.pending(&sequence) {
+                        self.prefix = sequence;
+                        true
+                    } else {
+                        pending
+                    }
                 }
             }
             _ => false,
         }
-    }
-
-    pub(super) fn capture(&mut self, command: Command) {
-        if let Overlay::Keys(keys) = &mut self.overlay
-            && command != Command::QuickKeys
-        {
-            keys.capture = Some(command);
-            keys.leader = false;
-            self.notice.clear();
-        }
-    }
-
-    fn quick_key(&mut self, e: KeyboardEvent) {
-        let Overlay::Keys(keys) = &mut self.overlay else {
-            return;
-        };
-        if let Some(command) = keys.capture {
-            if !e.repeat
-                && let Some(key) = sequence(&e, &mut keys.leader)
-            {
-                match self.keys.rebind(command, key) {
-                    Ok(()) => {
-                        keys.capture = None;
-                        self.notice = "Shortcut updated".into();
-                        self.store_keys();
-                    }
-                    Err(msg) => self.notice = msg,
-                }
-            }
-            return;
-        }
-        let len = self.keys.matches(&keys.query).count();
-        match chord(&e).as_deref() {
-            Some("Ctrl+J") => {
-                keys.selected = (keys.selected + 1).min(len.saturating_sub(1));
-                return;
-            }
-            Some("Ctrl+K") => {
-                keys.selected = keys.selected.saturating_sub(1);
-                return;
-            }
-            _ => {}
-        }
-        let selected = self
-            .keys
-            .matches(&keys.query)
-            .nth(keys.selected)
-            .map(|b| b.command);
-        match &e.key {
-            Key::Named(NamedKey::ArrowDown) => {
-                keys.selected = (keys.selected + 1).min(len.saturating_sub(1))
-            }
-            Key::Named(NamedKey::ArrowUp) => keys.selected = keys.selected.saturating_sub(1),
-            Key::Named(NamedKey::Backspace) => {
-                keys.query.pop();
-                keys.selected = 0
-            }
-            Key::Named(NamedKey::F2) => {
-                if let Some(cmd) = selected {
-                    self.capture(cmd)
-                }
-            }
-            Key::Named(NamedKey::Enter) => {
-                if let Some(cmd) = selected {
-                    self.run_key(cmd)
-                }
-            }
-            Key::Character(s)
-                if !e.modifiers.ctrl() && !e.modifiers.alt() && keys.query.len() < 32 =>
-            {
-                keys.query.push_str(s);
-                keys.selected = 0;
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn run_key(&mut self, command: Command) {
-        self.overlay = Overlay::None;
-        self.dispatch(command);
-    }
-}
-
-fn sequence(e: &KeyboardEvent, leader: &mut bool) -> Option<String> {
-    let key = chord(e)?;
-    if key == "," {
-        *leader = true;
-        return None;
-    }
-    if std::mem::take(leader) {
-        Some(format!(", {key}"))
-    } else {
-        Some(key)
     }
 }
 

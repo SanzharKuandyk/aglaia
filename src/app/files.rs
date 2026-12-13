@@ -191,13 +191,21 @@ impl App {
                 Err(msg) => self.notice = msg.into(),
             },
             Reply::KeysLoaded(data) => {
-                if let Some(keys) = Keymap::decode(&data) {
-                    self.keys = keys
+                self.keys_loading = false;
+                let profile = match data {
+                    Ok(text) => Keymap::decode(&text),
+                    Err(error) if error.kind() == ErrorKind::NotFound => Some(Keymap::default()),
+                    Err(_) => None,
+                };
+                if let Some(keys) = profile {
+                    self.keys = keys;
+                    self.key_file_ready = true;
                 } else {
-                    self.notice = "Invalid shortcuts. Defaults remain active.".into()
+                    self.notice = "Invalid shortcuts. Changes apply this session only.".into()
                 }
             }
             Reply::KeysWritten(result) => {
+                self.key_writes = self.key_writes.saturating_sub(1);
                 if result.is_err() {
                     self.notice = "Could not save shortcuts".into()
                 }
@@ -252,7 +260,10 @@ impl App {
 
     pub(super) fn request(&mut self, intent: Intent) {
         if self.pending.is_some()
-            || ((self.brush_write || self.display.writing || self.layouts.pending > 0)
+            || ((self.brush_write
+                || self.key_writes > 0
+                || self.display.writing
+                || self.layouts.pending > 0)
                 && intent == Intent::Close)
         {
             self.notice = "Wait for draft I/O to finish".into();

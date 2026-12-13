@@ -202,6 +202,37 @@ fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
 }
 
 #[test]
+fn quick_keys_captures_chords_through_the_native_widget_tree() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(520, 560), 1., runtime);
+    app.dispatch(Command::QuickKeys);
+    pump(&mut root, &mut app, true);
+    let at = action_bounds(root.get_subwindow_root(0), "Tools").center();
+    drag(&mut root, at, at);
+    pump(&mut root, &mut app, true);
+    let mut press = |key: Key, app: &mut App| {
+        root.handle_text_event(TextEvent::key_down(key.clone()));
+        pump(&mut root, app, true);
+        root.handle_text_event(TextEvent::key_up(key));
+        pump(&mut root, app, true);
+    };
+    for c in "eraser".chars() {
+        press(Key::Character(c.to_string()), &mut app);
+    }
+    press(Key::Named(NamedKey::F2), &mut app);
+    press(Key::Character("j".into()), &mut app);
+    press(Key::Named(NamedKey::F6), &mut app);
+    press(Key::Named(NamedKey::Enter), &mut app);
+    assert_eq!(app.keys.resolve("J F6"), Some(Eraser));
+    press(Key::Named(NamedKey::Escape), &mut app);
+    press(Key::Character("j".into()), &mut app);
+    assert_eq!(app.editor.tool(), Tool::Brush);
+    press(Key::Named(NamedKey::F6), &mut app);
+    assert_eq!(app.editor.tool(), Tool::Eraser);
+}
+
+#[test]
 fn display_changes_apply_without_editing_the_artwork() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     let mut app = App::new();

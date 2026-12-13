@@ -68,7 +68,7 @@ pub enum Reply {
     BrushesLoaded(io::Result<String>),
     BrushesWritten(io::Result<()>),
     Filled(Result<FillResult, &'static str>),
-    KeysLoaded(String),
+    KeysLoaded(io::Result<String>),
     KeysWritten(io::Result<()>),
     Reference(Result<ImageData, String>),
     Opened(Document, Location),
@@ -200,7 +200,7 @@ pub fn load_tools() -> io::Result<String> {
 }
 
 pub fn load_keys() -> io::Result<String> {
-    read_text("shortcuts.txt", 8192)
+    read_text("shortcuts.txt", 65_536)
 }
 
 fn replace(

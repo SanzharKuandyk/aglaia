@@ -1,18 +1,26 @@
-use std::collections::BTreeSet;
-
 use xilem::masonry::core::keyboard::{Code, Key, KeyboardEvent, NamedKey};
 
 #[cfg(test)]
 mod compile;
 mod editor;
+mod keys;
 mod settings;
 
 pub use editor::EditorConfig;
 pub(crate) use editor::{Desktop, HistoryPolicy, Profile};
+pub(crate) use keys::{Binding, Group, Keymap, MAX_CHORDS, MAX_STEPS};
 pub(crate) use settings::{DOCK_WIDTH, TOOL_DIAMETER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    Preset(usize),
+    Swatch(usize),
+    Opacity(u8),
+    Smoothing(u8),
+    Macro(u8),
+    LayerAbove,
+    LayerBelow,
+    LayersOnly,
     Settings,
     Tablet,
     PreviousBrush,
@@ -158,126 +166,18 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (Open, "Open", "Ctrl+O"),
     (Focus, "Focus mode", "Tab"),
     (QuickKeys, "Quick keys", "Ctrl+K"),
+    (LayerAbove, "Select layer above", ""),
+    (LayerBelow, "Select layer below", ""),
+    (LayersOnly, "Expand or collapse layers", ""),
 ];
 
-#[derive(Debug, Clone)]
-pub struct Binding {
-    pub command: Command,
-    pub label: &'static str,
-    pub chord: String,
-}
-
-#[derive(Debug)]
-pub struct Keymap(Vec<Binding>);
-
-impl Default for Keymap {
-    fn default() -> Self {
-        Self(
-            DEFAULTS
-                .iter()
-                .map(|&(command, label, chord)| Binding {
-                    command,
-                    label,
-                    chord: chord.into(),
-                })
-                .collect(),
-        )
-    }
-}
-
-impl Keymap {
-    pub fn encode(&self) -> String {
-        self.0
+impl Command {
+    pub fn tool_label(self) -> &'static str {
+        DEFAULTS
             .iter()
-            .map(|b| format!("{:?}={}\n", b.command, b.chord))
-            .collect()
-    }
-
-    pub fn decode(text: &str) -> Option<Self> {
-        let mut map = Self::default();
-        let mut seen = BTreeSet::new();
-        for line in text.lines() {
-            let (id, key) = line.split_once('=')?;
-            if !seen.insert(id)
-                || key.is_empty()
-                || key.len() > 32
-                || !key.is_ascii()
-                || key.chars().any(char::is_control)
-            {
-                return None;
-            }
-            let b = map
-                .0
-                .iter_mut()
-                .find(|b| format!("{:?}", b.command) == id)?;
-            if b.command == QuickKeys && key != "Ctrl+K" {
-                return None;
-            }
-            b.chord = key.into();
-        }
-        // An older profile may use a new default key for a different action.
-        // Preserve explicit assignments and give new actions unused leader chords.
-        for &(command, _, default) in DEFAULTS {
-            let current = &map.binding(command).chord;
-            let retired = current == "Alt";
-            let missing = !seen.contains(format!("{command:?}").as_str());
-            let collision = map
-                .0
-                .iter()
-                .any(|b| b.command != command && b.chord == default);
-            if retired || (missing && collision) {
-                let fallback = std::iter::once(default.to_owned())
-                    .chain(('A'..='Z').map(|c| format!(", {c}")))
-                    .find(|key| map.resolve(key).is_none())?;
-                map.0.iter_mut().find(|b| b.command == command)?.chord = fallback;
-            }
-        }
-        if map
-            .0
-            .iter()
-            .any(|b| map.resolve(&b.chord) != Some(b.command))
-        {
-            return None;
-        }
-        Some(map)
-    }
-
-    pub fn binding(&self, c: Command) -> &Binding {
-        self.0
-            .iter()
-            .find(|b| b.command == c)
-            .expect("every command has one binding")
-    }
-
-    pub fn resolve(&self, key: &str) -> Option<Command> {
-        self.0.iter().find(|b| b.chord == key).map(|b| b.command)
-    }
-
-    pub fn matches(&self, query: &str) -> impl Iterator<Item = &Binding> {
-        let query = query.to_lowercase();
-        self.0
-            .iter()
-            .filter(move |b| b.label.to_lowercase().contains(&query))
-    }
-
-    pub fn rebind(&mut self, command: Command, key: String) -> Result<(), String> {
-        if let Some(other) = self.resolve(&key)
-            && other != command
-        {
-            return Err(format!(
-                "{key} is assigned to {}. Press another key.",
-                self.binding(other).label
-            ));
-        }
-        if command == QuickKeys
-            || matches!(key.as_str(), "Ctrl+K" | "Ctrl+W" | "Ctrl+Q" | "Alt+Tab")
-        {
-            return Err("Reserved shortcut. Press another key.".into());
-        }
-        if let Some(b) = self.0.iter_mut().find(|b| b.command == command) {
-            b.chord = key
-        }
-        Ok(())
+            .find(|item| item.0 == self)
+            .expect("tool has a default label")
+            .1
     }
 }
 
@@ -314,6 +214,17 @@ pub fn chord(event: &KeyboardEvent) -> Option<String> {
         }
         Key::Named(NamedKey::Delete) => result.push_str("Delete"),
         Key::Named(NamedKey::Tab) => result.push_str("Tab"),
+        Key::Named(key) => {
+            use NamedKey::*;
+            match key {
+                F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | F13 | F14 | F15
+                | F16 | F17 | F18 | F19 | F20 | F21 | F22 | F23 | F24 | ArrowUp | ArrowDown
+                | ArrowLeft | ArrowRight | Home | End | PageUp | PageDown | Insert => {
+                    result.push_str(&format!("{key:?}"))
+                }
+                _ => return None,
+            }
+        }
         _ => return None,
     }
     Some(result)
@@ -391,6 +302,9 @@ mod tests {
     fn conflicts_do_not_unbind_either_command() {
         let mut keys = Keymap::default();
         for &(command, _, chord) in DEFAULTS {
+            if chord.is_empty() {
+                continue;
+            }
             assert_eq!(keys.resolve(chord), Some(command))
         }
         assert!(keys.rebind(Brush, "E".into()).is_err());

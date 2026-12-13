@@ -60,11 +60,11 @@ fn divider() -> impl WidgetView<App> {
 }
 
 fn tools(app: &App) -> impl WidgetView<App> + use<> {
-    let tool = |cmd, tool, glyph| {
+    let tool = |cmd: Command, tool, glyph| {
         let on = app.editor.tool() == tool
             || (tool == Tool::Line && matches!(app.editor.tool(), Tool::Rectangle | Tool::Ellipse));
         button(
-            sized_box(icons::symbol(glyph, app.keys.binding(cmd).label, on)).dims(18.px()),
+            sized_box(icons::symbol(glyph, cmd.tool_label(), on)).dims(18.px()),
             move |a: &mut App| a.dispatch(cmd),
         )
         .dims(32.px())

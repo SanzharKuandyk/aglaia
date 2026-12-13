@@ -19,10 +19,7 @@ use crate::{
     editor::Tool,
 };
 
-use super::{
-    App, Intent, Overlay, Page, QuickKeys as QuickKeysState, components::NewDocumentForm,
-    screens::CanvasView,
-};
+use super::{App, Intent, Overlay, Page, components::NewDocumentForm, screens::CanvasView};
 
 mod activity;
 mod color;
@@ -34,6 +31,7 @@ mod layouts;
 mod library;
 mod mixer;
 mod palette;
+mod quick_keys;
 mod scrub;
 mod settings;
 mod studio;
@@ -128,7 +126,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Export => Some(library::export(app).boxed()),
         Overlay::Library => Some(library::content(app).boxed()),
         Overlay::New => Some(new_document(app).boxed()),
-        Overlay::Keys(keys) => Some(quick_keys(app, keys).boxed()),
+        Overlay::Keys(keys) => Some(quick_keys::content(app, keys)),
         Overlay::Confirm(intent) => Some(dialogs::confirm(app, *intent).boxed()),
     };
     let drawing = app.page == Page::Canvas;
@@ -157,8 +155,13 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     .gap(0.px())
     .background_color(BASE);
 
-    let notice = if app.leader {
-        "Leader   ,   •   Press the next key or Esc"
+    let hint;
+    let notice = if !app.prefix.is_empty() {
+        hint = format!(
+            "{}    →    Next key or Esc",
+            app.prefix.replace(' ', "  →  ")
+        );
+        &hint
     } else if app.pending == Some(Open) {
         "Opening saved draft…"
     } else if app.pending == Some(Reference) {
@@ -321,63 +324,6 @@ fn new_document(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(14.px()),
-    )
-}
-
-fn quick_keys(app: &App, keys: &QuickKeysState) -> impl WidgetView<App> + use<> {
-    let mut rows: Vec<Box<AnyWidgetView<App>>> = Vec::new();
-    let count = app.keys.matches(&keys.query).count();
-    for (i, b) in app
-        .keys
-        .matches(&keys.query)
-        .enumerate()
-        .skip(keys.selected / 6 * 6)
-        .take(6)
-    {
-        let cmd = b.command;
-        rows.push(
-            flex_row((
-                control(b.label, i == keys.selected, move |app| app.run_key(cmd)).flex(1.),
-                sized_box(control(
-                    b.chord.clone(),
-                    keys.capture == Some(cmd),
-                    move |app| app.capture(cmd),
-                ))
-                .width(140.px()),
-            ))
-            .gap(8.px())
-            .boxed(),
-        );
-    }
-    let prompt = if keys.leader {
-        "Leader   ,   •   Press the next key".to_owned()
-    } else if let Some(cmd) = keys.capture {
-        format!("Press a new shortcut for {}", app.keys.binding(cmd).label)
-    } else if keys.query.is_empty() {
-        "Type to filter commands".to_string()
-    } else {
-        format!("{}    ·    {count} matches", keys.query)
-    };
-    dialog(
-        flex_col((
-            flex_row((
-                label("Quick keys").text_size(20.).color(FG),
-                FlexSpacer::Flex(1.),
-                control("Reset", false, |app| {
-                    app.keys = Default::default();
-                    app.store_keys();
-                }),
-                control("Esc", false, cancel),
-            )),
-            label(prompt).text_size(16.).color(accent()),
-            rows,
-            label(app.notice.clone()).text_size(12.5).color(accent()),
-            label("Ctrl J / K   Move      Enter   Run      F2   Rebind      ,   Leader")
-                .text_size(12.5)
-                .color(MUTED),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(10.px()),
     )
 }
 

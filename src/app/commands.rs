@@ -32,7 +32,7 @@ impl App {
         self.picking_layer =
             command == PickLayer && !self.picking_layer && self.page != Page::Training;
         self.notice.clear();
-        self.leader = false;
+        self.prefix.clear();
         if self.page == Page::Training
             && !matches!(command, Home | Training | Canvas | QuickKeys | Settings)
         {
@@ -46,6 +46,38 @@ impl App {
         }
         let s = &mut self.editor.session;
         match command {
+            Macro(_) => {
+                let steps = self.keys.binding(command).steps.clone();
+                for step in steps {
+                    self.dispatch(step);
+                    if !self.notice.is_empty() {
+                        break;
+                    }
+                }
+            }
+            Preset(index) => self.select_brush(index),
+            Swatch(index) => s.brush.ink[..3].copy_from_slice(&self.palette[index]),
+            Opacity(value) => s.brush.opacity = value,
+            Smoothing(value) => s.brush.smoothing = value,
+            LayersOnly => {
+                self.layers_only = !self.layers_only;
+                self.show_inspector = true;
+                self.focus_mode = false;
+            }
+            LayerAbove | LayerBelow => {
+                let layers = &s.document.layers;
+                let offset = if command == LayerAbove { 1 } else { -1 };
+                if let Some(next) = layers
+                    .iter()
+                    .position(|l| l.id == s.active())
+                    .and_then(|i| i.checked_add_signed(offset))
+                    .and_then(|i| layers.get(i))
+                {
+                    s.select(next.id);
+                } else {
+                    self.notice = "Reached the end of the layer stack".into();
+                }
+            }
             Settings => {
                 self.flush_activity(false);
                 self.page = Page::Settings;
@@ -235,6 +267,7 @@ impl App {
             }),
             Save => {}
             Focus => self.focus_mode = !self.focus_mode,
+            QuickKeys if self.keys_loading => self.notice = "Loading shortcuts…".into(),
             QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
         }
     }
