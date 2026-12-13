@@ -1418,6 +1418,7 @@ name = "insomnia"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "masonry_imaging",
  "masonry_winit",
  "png",
  "understory_view2d",

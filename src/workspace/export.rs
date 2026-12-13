@@ -63,6 +63,9 @@ fn export_matches_picker_and_preserves_alpha() {
         reader.next_frame(&mut decoded).unwrap();
         let pixels = decoded.as_chunks::<4>().0;
         assert_eq!(pixels[0], if transparent { [0; 4] } else { [255; 4] });
+        for x in 125..=131 {
+            assert_eq!(pixels[8 * 137 + x], pixels[8 * 137 + 128]);
+        }
         assert_eq!(
             pixels[8 * 137 + 128],
             if transparent {

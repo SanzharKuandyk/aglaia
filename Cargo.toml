@@ -11,6 +11,10 @@ uuid = { version = "1.29.3", features = ["v4"] }
 xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
 masonry_winit = { git = "https://github.com/linebender/xilem", branch = "main" }
 
+# Already linked by masonry_winit. Exercise the same renderer without a window.
+[dev-dependencies]
+masonry_imaging = { git = "https://github.com/linebender/xilem", branch = "main" }
+
 # Keep the normal cargo run path usable with high-rate pointer devices.
 # Only optimize hot packages. Debug assertions stay on.
 [profile.dev.package.tree_arena]

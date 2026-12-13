@@ -1,15 +1,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use xilem::Color;
-use xilem::kurbo::Point;
 use xilem::{
-    kurbo::{Affine, Rect},
-    masonry::imaging::{Painter, record::Scene},
-    peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat, ImageQuality},
+    Color,
+    kurbo::{Affine, Point, Rect},
+    masonry::imaging::{ClipRef, Composite, GroupRef, Painter, record::Scene},
+    peniko::{
+        Blob, Compose, ImageAlphaType, ImageBrush, ImageData, ImageFormat, ImageQuality, Mix,
+    },
 };
 
 use crate::document::{Blend, Document, EDGE, Layer, LayerId, Tile, TileKey};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub struct Images {
@@ -46,30 +50,19 @@ impl Images {
                         && matches!(l.raster().get(key), Some(Tile::Pixels(_)))
                 })
         });
-        for layer in doc.layers.iter().filter(|l| l.visible) {
-            let grouped =
-                layer.blend != Blend::Normal || (layer.is_vector() && layer.opacity < 100);
-            if grouped {
-                use xilem::{
-                    masonry::imaging::{Composite, GroupRef},
-                    peniko::Mix,
-                };
-                let mix = match layer.blend {
-                    Blend::Multiply => Mix::Multiply,
-                    Blend::Screen => Mix::Screen,
-                    Blend::Normal => Mix::Normal,
-                };
-                let params = Composite::new(mix.into(), f32::from(layer.opacity) / 100.);
-                painter.push_group(GroupRef::new().with_composite(params));
-            }
+        for layer in doc.layers.iter().filter(|l| l.visible && l.opacity > 0) {
+            let composite = layer_composite(layer);
             if layer.is_vector() {
+                let grouped = layer.blend != Blend::Normal || layer.opacity < 100;
+                if grouped {
+                    painter.push_group(GroupRef::new().with_composite(composite));
+                }
                 draw_paths(painter, layer, transform, visible);
+                if grouped {
+                    painter.pop_group();
+                }
             } else {
-                let opacity = if grouped { 100 } else { layer.opacity };
-                self.draw_tiles(painter, layer, transform, visible, opacity);
-            }
-            if grouped {
-                painter.pop_group()
+                self.draw_tiles(painter, layer, transform, clip, visible, composite);
             }
         }
     }
@@ -79,38 +72,74 @@ impl Images {
         painter: &mut Painter<'_, Scene>,
         layer: &Layer,
         transform: Affine,
+        clip: Rect,
         visible: Rect,
-        opacity: u8,
+        composite: Composite,
     ) {
-        for (&key, tile) in layer.raster() {
-            let rect = key.rect();
-            if rect.intersect(visible).area() == 0. {
-                continue;
-            }
-            let Tile::Pixels(tile) = tile else {
-                let [r, g, b, alpha] = tile.pixel(0);
-                let alpha = ((u16::from(alpha) * u16::from(opacity) + 50) / 100) as u8;
-                painter
-                    .fill(rect, Color::from_rgba8(r, g, b, alpha))
-                    .transform(transform)
-                    .draw();
-                continue;
-            };
-            let brush = self
-                .visible
-                .entry((layer.id, key))
-                .or_insert_with(|| image(tile));
-            if brush.image.data.data().as_ptr() != tile.as_ptr() {
-                *brush = image(tile)
-            }
-
-            brush.sampler.alpha = f32::from(opacity) / 100.;
-            painter.draw_image(
-                &*brush,
-                transform * Affine::translate(rect.origin().to_vec2()),
-            );
+        let tile_bounds = Rect::new(0., 0., f64::from(EDGE), f64::from(EDGE));
+        let mut tiles = layer
+            .raster()
+            .iter()
+            .filter(|(key, _)| key.rect().intersect(visible).area() > 0.)
+            .peekable();
+        if tiles.peek().is_none() {
+            return;
         }
+
+        // Adjacent clips partition device-pixel coverage. Add their premultiplied
+        // contributions in isolation, then blend the layer at its opacity. Source-over
+        // between tiles would leave background even where their coverages sum to one.
+        painter.push_group(GroupRef::new().with_composite(composite));
+        let accumulate = Composite::new(Compose::Plus.into(), 1.);
+        for (&key, tile) in tiles {
+            let tile_transform = transform * Affine::translate(key.rect().origin().to_vec2());
+            let bounds = tile_transform
+                .transform_rect_bbox(tile_bounds)
+                .intersect(clip);
+            if bounds.area() == 0. {
+                continue;
+            }
+            painter.push_group(
+                GroupRef::new()
+                    .with_clip(ClipRef::fill(tile_bounds).with_transform(tile_transform))
+                    .with_composite(accumulate),
+            );
+
+            // Give the paint a full sample under the clip's antialiased boundary.
+            // Only the clip contributes coverage. Image sampling stays in tile space,
+            // with the default Pad extend mode providing the last texel at the edge.
+            let paint_bounds = bounds.inflate(1., 1.);
+            match tile {
+                Tile::Solid([r, g, b, a]) => {
+                    painter.fill_rect(paint_bounds, Color::from_rgba8(*r, *g, *b, *a));
+                }
+                Tile::Pixels(tile) => {
+                    let brush = self
+                        .visible
+                        .entry((layer.id, key))
+                        .or_insert_with(|| image(tile));
+                    if brush.image.data.data().as_ptr() != tile.as_ptr() {
+                        *brush = image(tile);
+                    }
+                    painter
+                        .fill(paint_bounds, &*brush)
+                        .brush_transform(Some(tile_transform))
+                        .draw();
+                }
+            }
+            painter.pop_group();
+        }
+        painter.pop_group();
     }
+}
+
+fn layer_composite(layer: &Layer) -> Composite {
+    let mix = match layer.blend {
+        Blend::Multiply => Mix::Multiply,
+        Blend::Screen => Mix::Screen,
+        Blend::Normal => Mix::Normal,
+    };
+    Composite::new(mix.into(), f32::from(layer.opacity) / 100.)
 }
 
 pub fn draw_paths(
