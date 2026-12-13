@@ -108,10 +108,21 @@ pub(super) fn icon(
     on: bool,
     click: impl Fn(&mut App) + Send + Sync + 'static,
 ) -> impl WidgetView<App> {
-    button(sized_box(symbol(glyph, name, on)).dims(17.px()), click)
+    icon_button(glyph, name, on, 27., click)
+}
+
+pub(super) fn icon_button(
+    glyph: Icon,
+    name: &'static str,
+    on: bool,
+    side: f64,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    const GLYPH: f64 = 17.;
+    button(sized_box(symbol(glyph, name, on)).dims(GLYPH.px()), click)
         .background_color(if on { ACTIVE } else { PANEL })
-        .dims(27.px())
-        .padding(5.px())
+        .dims(side.px())
+        .padding(((side - GLYPH) / 2.).px())
         .corner_radius(6.px())
         .border_width(0.px())
 }

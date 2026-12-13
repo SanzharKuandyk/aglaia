@@ -1,6 +1,9 @@
 # Copy to %LOCALAPPDATA%\InsomniaPainter\editor.txt on Windows.
 # Restart Insomnia to apply settings. Leave out any line to use the default.
 
+# Reversible color, brush and layer dock. Use 196 for the previous width.
+dock_width_px = 176        # 176 to 240 logical pixels
+
 # Shared by undo and redo. One large edit can exceed the memory budget.
 history_steps = 256         # 1 to 4096 edits
 history_mib = 128           # 1 to 1024 MiB per drawing session

@@ -30,6 +30,7 @@ use crate::{
         training::{LESSONS, Practice},
     },
     brush::Category,
+    config::EditorConfig,
 };
 
 use super::*;
@@ -232,23 +233,27 @@ fn exercise_ui(timed: bool) {
             controls.clear();
             inspect(root.get_subwindow_root(0), bounds, &mut controls);
             assert!(controls.iter().any(|(name, _)| name == "Ink nib"));
-            assert!(area.width() >= 1020. && area.height() >= 696.);
+            assert_eq!(area.width(), 1062.);
+            assert!(area.height() >= 696.);
             let wheel = controls
                 .iter()
                 .find(|(name, _)| name.starts_with("Hue ring"))
                 .unwrap()
                 .1;
-            assert_eq!(wheel.size(), Size::new(178., 162.));
-            let red = wheel.center() + (73., 0.);
+            assert_eq!(wheel.size(), Size::new(164., 140.));
+            let red = wheel.center() + (62., 0.);
             drag(&mut root, red, red);
             pump(&mut root, &mut app);
             let [r, g, b, _] = app.editor.session.brush.ink;
             assert!(r > g && g == b);
-            let gray = wheel.center() + (-42., 0.);
+            let gray = wheel.center() + (-35., 0.);
             drag(&mut root, gray, gray);
             pump(&mut root, &mut app);
             assert!(app.editor.session.brush.ink[0] > 110);
             assert!(!app.dirty());
+        }
+        if width == 1280 {
+            verify_dock(&mut root, &mut app, bounds, &mut pump);
         }
         let p = area.center();
         root.handle_text_event(TextEvent::key_down(Key::Character("r".into())));
@@ -389,4 +394,57 @@ fn exercise_ui(timed: bool) {
             }
         }
     }
+}
+
+fn verify_dock(
+    root: &mut RenderRoot,
+    app: &mut App,
+    bounds: Rect,
+    pump: &mut impl FnMut(&mut RenderRoot, &mut App) -> usize,
+) {
+    let original = app.editor.session.document.layers.len();
+    for _ in original..9 {
+        app.dispatch(NewLayer);
+    }
+    pump(root, app);
+    let mut controls = Vec::new();
+    inspect(root.get_subwindow_root(0), bounds, &mut controls);
+    let footer = controls
+        .iter()
+        .find(|(name, _)| name == "Move layer up")
+        .unwrap()
+        .1;
+    let layers = controls
+        .iter()
+        .filter(|(name, _)| name == "Hide layer")
+        .collect::<Vec<_>>();
+    assert_eq!(layers.len(), 9);
+    assert!(layers.iter().all(|(_, rect)| rect.y1 < footer.y0));
+    let side = controls
+        .iter()
+        .find(|(name, _)| name == "Switch panel side")
+        .unwrap()
+        .1;
+    assert!(side.x1 < bounds.x1);
+    drag(root, side.center(), side.center());
+    pump(root, app);
+    assert!(app.dock_left);
+    app.config = EditorConfig::parse("dock_width_px=196").unwrap();
+    pump(root, app);
+    controls.clear();
+    inspect(root.get_subwindow_root(0), bounds, &mut controls);
+    let wheel = controls
+        .iter()
+        .find(|(name, _)| name.starts_with("Hue ring"))
+        .unwrap()
+        .1;
+    assert_eq!(wheel.center().x, 98.);
+    assert_eq!(app.editor.canvas.viewport.view_rect().width(), 1042.);
+    app.config = EditorConfig::default();
+    app.dispatch(Dock);
+    for _ in original..9 {
+        app.dispatch(Undo);
+    }
+    pump(root, app);
+    assert!(!app.dirty());
 }

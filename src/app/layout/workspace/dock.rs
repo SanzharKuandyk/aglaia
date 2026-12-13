@@ -3,7 +3,7 @@ use std::sync::Arc;
 use xilem::{
     core::memoize,
     kurbo::{Affine, BezPath, Rect, Stroke},
-    masonry::imaging::Painter,
+    masonry::{imaging::Painter, properties::LineBreaking},
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
     view::canvas,
 };
@@ -116,8 +116,34 @@ fn lock_mark() -> impl WidgetView<App> {
     .dims(14.px())
 }
 
-const BRUSH_ROW_HEIGHT: f64 = 26.;
-const BRUSH_ROW_GAP: f64 = 3.;
+const INSET: f64 = 6.;
+const SECTION_GAP: f64 = 4.;
+const CONTROL: f64 = 24.;
+const ROW_GAP: f64 = 2.;
+const LAYER_ROW: f64 = 28.;
+
+fn dock_icon(
+    glyph: Icon,
+    name: &'static str,
+    on: bool,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    icons::icon_button(glyph, name, on, CONTROL, click)
+}
+
+fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl WidgetView<App> {
+    button(
+        label(text.into())
+            .text_size(12.)
+            .color(if active { MINT } else { FG }),
+        move |a: &mut App| a.dispatch(command),
+    )
+    .height(CONTROL.px())
+    .padding(Padding::from_vh(3.px(), 5.px()))
+    .corner_radius(5.px())
+    .background_color(if active { ACTIVE } else { PANEL })
+    .border_width(0.px())
+}
 
 fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
     let shelf = &app.shelf;
@@ -142,7 +168,7 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
                 }
             },
         )
-        .dims(24.px())
+        .dims(CONTROL.px())
         .padding(0.px())
         .background_color(RAISED)
         .border_width(0.px())
@@ -163,13 +189,13 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
             },
         )
         .disabled(pages == 1)
-        .dims((34.px(), 24.px()))
+        .dims((34.px(), CONTROL.px()))
         .padding(0.px())
         .background_color(PANEL)
         .border_width(0.px()),
-        icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
+        dock_icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
     ))
-    .gap(4.px());
+    .gap(ROW_GAP.px());
     let empty = indices.is_empty();
     let entries = indices
         .into_iter()
@@ -185,24 +211,25 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
             button(
                 flex_row((
                     sized_box(studio::named_preview(settings, recipe.name.clone()))
-                        .dims((50.px(), 20.px())),
+                        .dims((44.px(), 18.px())),
                     label(display_name(&recipe.name, 12))
                         .text_size(11.5)
                         .color(ink)
+                        .line_break_mode(LineBreaking::Clip)
                         .flex(1.),
                     label(settings.diameter.to_string())
                         .text_size(11.)
                         .color(if selected { MINT } else { MUTED }),
                 ))
-                .gap(5.px()),
+                .gap(4.px()),
                 move |a: &mut App| {
                     if !locked(a) {
                         a.select_brush(index)
                     }
                 },
             )
-            .height(BRUSH_ROW_HEIGHT.px())
-            .padding(Padding::from_vh(2.px(), 6.px()))
+            .height(CONTROL.px())
+            .padding(Padding::from_vh(2.px(), 5.px()))
             .corner_radius(6.px())
             .border(if selected { MINT } else { RAISED }, 1.px())
             .background_color(if selected { ACTIVE } else { RAISED })
@@ -211,14 +238,15 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
     flex_col((
         header,
         entries,
-        empty.then(|| tab("+ Create brush", false, Studio)),
+        empty.then(|| layer_action("+ Create brush", false, Studio)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(BRUSH_ROW_GAP.px())
-    .height((BRUSH_ROW_HEIGHT + rows as f64 * (BRUSH_ROW_HEIGHT + BRUSH_ROW_GAP)).px())
+    .gap(ROW_GAP.px())
+    .height((CONTROL + rows as f64 * (CONTROL + ROW_GAP)).px())
 }
 
-pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
+pub(super) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
+    let content_width = width - 2. * INSET;
     let s = &app.editor.session;
     let locked = locked(app);
     let rows = s
@@ -243,7 +271,7 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
                 Color::from_rgb8(31, 35, 41)
             };
             flex_row((
-                icon(glyph, name, false, move |a| {
+                dock_icon(glyph, name, false, move |a| {
                     if !locked {
                         a.editor.session.toggle(id)
                     }
@@ -263,6 +291,7 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
                             } else {
                                 MUTED
                             })
+                            .line_break_mode(LineBreaking::Clip)
                             .flex(1.),
                         layer.locked.then(lock_mark),
                     ))
@@ -271,13 +300,13 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
                 )
                 .disabled(locked)
                 .background_color(surface)
-                .height(32.px())
+                .height(LAYER_ROW.px())
                 .corner_radius(8.px())
                 .border_width(0.px())
-                .padding(5.px())
+                .padding(3.px())
                 .flex(1.),
             ))
-            .gap(3.px())
+            .gap(ROW_GAP.px())
             .background_color(surface)
             .corner_radius(6.px())
             .border(
@@ -292,19 +321,22 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
         .collect::<Vec<_>>();
 
     let tools = (!app.layers_only).then(|| {
-        flex_col((color::picker(app, locked), divider(), shortcuts(app)))
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .gap(6.px())
-            .padding(9.px())
-            .background_color(PANEL)
+        flex_col((
+            color::picker(app, locked, content_width),
+            divider(),
+            shortcuts(app),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(SECTION_GAP.px())
+        .padding(INSET.px())
+        .background_color(PANEL)
     });
     let header = flex_row((
-        label("Layers").text_size(12.5).color(FG),
-        label(format!(" {}", s.document.layers.len()))
-            .text_size(12.)
-            .color(MUTED),
+        label(format!("Layers  {}", s.document.layers.len()))
+            .text_size(12.5)
+            .color(FG),
         FlexSpacer::Flex(1.),
-        icon(
+        dock_icon(
             Icon::Layers,
             if app.layers_only {
                 "Show colors and brushes"
@@ -314,14 +346,14 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
             app.layers_only,
             |app| app.layers_only = !app.layers_only,
         ),
-        icon(Icon::Copy, "Duplicate layer", false, |a| {
+        dock_icon(Icon::Copy, "Duplicate layer", false, |a| {
             a.dispatch(Duplicate)
         }),
-        icon(Icon::Add, "New layer", false, |a| a.dispatch(LayerMenu)),
-        icon(Icon::Bin, "Delete layer", false, |a| a.dispatch(Delete)),
+        dock_icon(Icon::Add, "New layer", false, |a| a.dispatch(LayerMenu)),
+        dock_icon(Icon::Bin, "Delete layer", false, |a| a.dispatch(Delete)),
     ))
-    .gap(3.px())
-    .padding(Padding::from_vh(4.px(), 9.px()))
+    .gap(ROW_GAP.px())
+    .padding(Padding::from_vh(3.px(), INSET.px()))
     .background_color(Color::from_rgb8(42, 48, 55));
     let layer = s.current_layer();
     let layers = flex_col((
@@ -334,14 +366,14 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
             .text_size(12.)
             .color(MUTED),
             FlexSpacer::Flex(1.),
-            tab(
+            layer_action(
                 if layer.locked { "Unlock" } else { "Lock" },
                 layer.locked,
                 LockLayer,
             ),
-            tab(format!("{:?}  ›", layer.blend), false, CycleBlend),
+            layer_action(format!("{:?}  ›", layer.blend), false, CycleBlend),
         ))
-        .gap(4.px()),
+        .gap(ROW_GAP.px()),
         parameter(
             "Opacity",
             layer.opacity as u32,
@@ -353,17 +385,17 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
         portal(
             flex_col(rows)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .gap(4.px()),
+                .gap(ROW_GAP.px()),
         )
         .constrain_horizontal(true)
         .flex(1.),
         flex_row((
-            icon(Icon::Up, "Move layer up", false, |a| a.dispatch(Up)),
-            icon(Icon::Down, "Move layer down", false, |a| a.dispatch(Down)),
-            icon(Icon::Edit, "Rename layer", false, |a| a.dispatch(Rename)),
-            icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear)),
+            dock_icon(Icon::Up, "Move layer up", false, |a| a.dispatch(Up)),
+            dock_icon(Icon::Down, "Move layer down", false, |a| a.dispatch(Down)),
+            dock_icon(Icon::Edit, "Rename layer", false, |a| a.dispatch(Rename)),
+            dock_icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear)),
             (!layer.is_vector()).then(|| {
-                icon(
+                dock_icon(
                     Icon::Alpha,
                     "Lock transparent pixels",
                     layer.alpha_locked,
@@ -371,13 +403,13 @@ pub(super) fn inspector(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
             FlexSpacer::Flex(1.),
-            icon(Icon::Side, "Switch panel side", false, |a| a.dispatch(Dock)),
+            dock_icon(Icon::Side, "Switch panel side", false, |a| a.dispatch(Dock)),
         ))
-        .gap(3.px()),
+        .gap(ROW_GAP.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(6.px())
-    .padding(9.px())
+    .gap(SECTION_GAP.px())
+    .padding(INSET.px())
     .background_color(Color::from_rgb8(20, 23, 27));
     flex_col((tools, header, layers.flex(1.)))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)

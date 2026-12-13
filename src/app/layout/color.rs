@@ -1,6 +1,6 @@
 //! The picker's working hue survives black and gray, where RGB has no hue.
 use std::f32::consts::TAU as TAU_F32;
-use std::f64::consts::TAU;
+use std::f64::consts::{SQRT_2, TAU};
 
 use xilem::{
     kurbo::{Circle, Point, Rect, Stroke, Vec2},
@@ -63,17 +63,25 @@ struct Wheel {
     radius: f64,
     square: Rect,
 }
+
 impl Wheel {
-    fn new(height: f64) -> Self {
-        let center = Point::new(89., height / 2.);
-        let radius = height / 2. - 8.;
-        let side = ((radius - 10.) * 1.36).floor();
+    const BAND: f64 = 15.;
+    const HIT_RADIUS: f64 = 10.;
+    const CORNER_CLEARANCE: f64 = 2.;
+
+    fn new(width: f64, height: f64) -> Self {
+        let center = Point::new(width / 2., height / 2.);
+        let radius = height / 2. - (Self::BAND / 2.).ceil();
+        // Keep the square clear of the hue band, including its hit margin.
+        let inner_radius = radius - Self::HIT_RADIUS - Self::CORNER_CLEARANCE;
+        let side = (inner_radius * SQRT_2).floor();
         Self {
             center,
             radius,
             square: Rect::from_center_size(center, (side, side)),
         }
     }
+
     fn draw(self, value: Hsv) -> impl WidgetView<App> {
         xilem::core::memoize((self, value), |&(wheel, value)| {
             canvas(move |_: &mut App, _, scene, _| {
@@ -89,7 +97,11 @@ impl Wheel {
                 });
                 let rainbow = Gradient::new_sweep(center, 0., TAU_F32).with_stops(stops);
                 painter
-                    .stroke(Circle::new(center, radius), &Stroke::new(15.), &rainbow)
+                    .stroke(
+                        Circle::new(center, radius),
+                        &Stroke::new(Self::BAND),
+                        &rainbow,
+                    )
                     .draw();
                 let rect = square.to_rounded_rect(4.);
                 let saturation = Gradient::new_linear(square.origin(), (square.x1, square.y0))
@@ -124,7 +136,7 @@ impl Wheel {
         };
         let delta = point - self.center;
         if matches!(action, Pressed { .. }) {
-            a.color_drag = if (delta.hypot() - self.radius).abs() <= 10. {
+            a.color_drag = if (delta.hypot() - self.radius).abs() <= Self::HIT_RADIUS {
                 Some(ColorDrag::Hue)
             } else if self.square.inflate(3., 3.).contains(point) {
                 Some(ColorDrag::Tone)
@@ -151,18 +163,29 @@ impl Wheel {
         }
     }
 }
+
 fn locked(app: &App) -> bool {
     app.editor.busy()
         || !matches!(app.overlay, Overlay::None)
         || matches!(app.pending, Some(Open | Fill))
 }
 
-pub(super) fn picker(app: &App, locked: bool) -> impl WidgetView<App> + use<> {
+pub(super) fn picker(app: &App, locked: bool, width: f64) -> impl WidgetView<App> + use<> {
     let ink = app.editor.session.brush.ink;
     let [r, g, b, _] = ink;
     let value = Hsv::from_ink(ink, app.last_hue, app.last_saturation);
-    let height = if app.short { 110. } else { 162. };
-    let wheel = Wheel::new(height);
+    const SHORT_HEIGHT: f64 = 104.;
+    const MAX_HEIGHT: f64 = 162.;
+    const SIDE_SPACE: f64 = 12.;
+    const SWATCH: f64 = 20.;
+    let height = if app.short {
+        SHORT_HEIGHT
+    } else {
+        (width - 2. * SIDE_SPACE).min(MAX_HEIGHT)
+    };
+    let wheel = Wheel::new(width, height);
+    let count = app.palette.len() as f64;
+    let swatch_gap = (width - count * SWATCH) / (count - 1.);
     let input = PointerAreaView(
         move |a: &mut App, action| wheel.update(a, action),
         None,
@@ -178,10 +201,10 @@ pub(super) fn picker(app: &App, locked: bool) -> impl WidgetView<App> + use<> {
             })
             .disabled(locked)
             .background_color(Color::from_rgb8(r, g, b))
-            .dims(20.px())
+            .dims(SWATCH.px())
             .padding(0.px())
             .border(if selected { FG } else { RAISED }, 1.px())
-            .corner_radius(10.px())
+            .corner_radius((SWATCH / 2.).px())
         })
         .collect::<Vec<_>>();
     flex_col((
@@ -197,11 +220,11 @@ pub(super) fn picker(app: &App, locked: bool) -> impl WidgetView<App> + use<> {
             tab("Mixer", false, Colors),
         ))
         .gap(6.px()),
-        sized_box(zstack((wheel.draw(value), input))).dims((178.px(), height.px())),
-        flex_row(swatches).gap(6.px()),
+        sized_box(zstack((wheel.draw(value), input))).dims((width.px(), height.px())),
+        flex_row(swatches).gap(swatch_gap.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(6.px())
+    .gap(4.px())
 }
 
 #[test]

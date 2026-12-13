@@ -6,6 +6,7 @@ const MIB: usize = 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorConfig {
     pub(crate) history: HistoryPolicy,
+    pub(crate) dock_width_px: u16,
     pub(crate) ellipse_error_px: f64,
 }
 
@@ -26,6 +27,7 @@ pub(crate) struct Desktop;
 
 impl Profile for Desktop {
     const EDITOR: EditorConfig = EditorConfig {
+        dock_width_px: 176,
         history: HistoryPolicy {
             steps: 256,
             bytes: 128 * MIB,
@@ -61,7 +63,10 @@ impl EditorConfig {
     // Bounds keep allocations predictable, even on 32-bit builds. The
     // smallest accepted ellipse has a half-pixel radius.
     const fn valid(self) -> bool {
-        self.history.steps > 0
+        // Six 24 px layer actions, gaps and side insets must fit on one row.
+        self.dock_width_px >= 176
+            && self.dock_width_px <= 240
+            && self.history.steps > 0
             && self.history.steps <= 4096
             && self.history.bytes >= MIB
             && self.history.bytes <= 1024 * MIB
@@ -80,6 +85,7 @@ impl EditorConfig {
             let (key, value) = line.split_once('=')?;
             let value = value.trim();
             match key.trim() {
+                "dock_width_px" => config.dock_width_px = value.parse().ok()?,
                 "history_steps" => config.history.steps = value.parse().ok()?,
                 "history_mib" => {
                     config.history.bytes = value.parse::<usize>().ok()?.checked_mul(MIB)?
@@ -102,6 +108,8 @@ fn partial_settings_inherit_defaults_and_invalid_files_are_rejected() {
     assert_eq!(settings.history.steps, Desktop::EDITOR.history.steps);
     assert_eq!(settings.ellipse_error_px, 0.1);
     for invalid in [
+        "dock_width_px=175",
+        "dock_width_px=241",
         "history_steps=0",
         "history_mib=18446744073709551615",
         "ellipse_error_px=NaN",

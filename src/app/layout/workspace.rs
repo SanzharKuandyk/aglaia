@@ -5,6 +5,7 @@ use super::*;
 mod dock;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+    let dock_width = f64::from(app.config.dock_width_px);
     let visible = app.show_inspector && !app.focus_mode;
     let docked = visible && !app.compact;
     let reference = (app.reference.visible && !app.focus_mode && app.reference.image.is_some())
@@ -30,16 +31,16 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     .gap(0.px());
     let area = flex_row((
         (!app.focus_mode && !app.dock_left).then(|| tools(app)),
-        (docked && app.dock_left).then(|| FlexSpacer::Fixed(196.px())),
+        (docked && app.dock_left).then(|| FlexSpacer::Fixed(dock_width.px())),
         center.flex(1.),
-        (docked && !app.dock_left).then(|| FlexSpacer::Fixed(196.px())),
+        (docked && !app.dock_left).then(|| FlexSpacer::Fixed(dock_width.px())),
         (!app.focus_mode && app.dock_left).then(|| tools(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
     let dock = visible.then(|| {
-        sized_box(dock::inspector(app))
-            .width(196.px())
+        sized_box(dock::inspector(app, dock_width))
+            .width(dock_width.px())
             .alignment(if app.dock_left {
                 UnitPoint::TOP_LEFT
             } else {
