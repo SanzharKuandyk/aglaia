@@ -94,7 +94,10 @@ fn render_workspace_offscreen() {
                 "project" => {
                     app.edit_project(Some(app.collection.catalog.entries[0].location.clone()))
                 }
-                "timelapse" => app.show_replay(),
+                "timelapse" => {
+                    app.editor.session.start_recording();
+                    app.show_replay();
+                }
                 "settings" => app.dispatch(Settings),
                 "studio" => app.dispatch(Studio),
                 "mixer" => app.dispatch(Colors),

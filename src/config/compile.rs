@@ -11,6 +11,7 @@ pub fn desktop(text: &str) -> Result<String, String> {
         dock_width_px,
         history_steps,
         history_mib,
+        timelapse_mib,
         opacity_merge_ms,
         ellipse_error_px,
     } = settings.editor(None)?;
@@ -28,6 +29,7 @@ pub fn desktop(text: &str) -> Result<String, String> {
         dock_width_px: {dock_width_px},
         history_steps: {history_steps},
         history_mib: {history_mib},
+        timelapse_mib: {timelapse_mib},
         opacity_merge_ms: {opacity_merge_ms},
         ellipse_error_px: {ellipse_error_px:?},
     }};

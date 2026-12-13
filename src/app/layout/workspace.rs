@@ -1,5 +1,6 @@
 use crate::app::reference;
 use crate::config::TOOL_DIAMETER;
+use crate::editor::RecordingState;
 
 use super::*;
 
@@ -345,7 +346,12 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         FlexSpacer::Flex(1.),
         history_button(Icon::Undo, "Undo", Undo, s.past().next().is_some()),
         history_button(Icon::Redo, "Redo", Redo, s.future().next().is_some()),
-        icon(Icon::History, "History", false, |a| a.dispatch(History)),
+        icon(
+            Icon::History,
+            "History",
+            s.recording_state() == RecordingState::Recording,
+            |a| a.dispatch(History),
+        ),
     ))
     .gap(4.px())
     .padding(Padding::from_vh(3.px(), 8.px()))
@@ -370,6 +376,13 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
     };
     let layer = &s.document.layer(s.active()).unwrap().name;
     flex_row((
+        (s.recording_state() == RecordingState::Recording)
+            .then(|| label("REC").text_size(11.).color(accent())),
+        (s.recording_state() == RecordingState::Full).then(|| {
+            label("REC full")
+                .text_size(11.)
+                .color(Color::from_rgb8(231, 184, 132))
+        }),
         label(format!("{:?}", app.editor.tool()))
             .text_size(12.)
             .color(accent()),

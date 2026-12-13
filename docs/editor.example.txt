@@ -10,6 +10,7 @@ eraser_diameter_px = 32    # 1 to 128 document pixels
 # Shared by undo and redo. One large edit can exceed the memory budget.
 history_steps = 256         # 1 to 4096 edits
 history_mib = 128           # 1 to 1024 MiB per drawing session
+timelapse_mib = 512         # 1 to 2048 MiB of recorded changes, allocated as needed
 
 # Merge consecutive opacity adjustments on the same layer.
 # Zero gives each adjustment its own undo step.

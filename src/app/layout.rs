@@ -119,6 +119,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Tablet => Some(tablet::content(app).boxed()),
         Overlay::Colors => Some(mixer::content(app).boxed()),
         Overlay::Reference => Some(super::reference::dialog_view(app).boxed()),
+        Overlay::ClearRecording => Some(playback::clear_dialog().boxed()),
         Overlay::Timelapse(preview) => Some(playback::dialog_view(app, preview).boxed()),
         Overlay::Timeline => Some(dialogs::timeline(app).boxed()),
         Overlay::Rename => Some(dialogs::rename(app).boxed()),

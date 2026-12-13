@@ -17,6 +17,7 @@ pub struct EditorConfig {
 pub(crate) struct HistoryPolicy {
     pub steps: usize,
     pub bytes: usize,
+    pub timelapse_bytes: usize,
     pub opacity_merge: Duration,
 }
 
@@ -53,6 +54,7 @@ impl EditorConfig {
             history: HistoryPolicy {
                 steps: values.history_steps,
                 bytes: values.history_mib * MIB,
+                timelapse_bytes: values.timelapse_mib * MIB,
                 opacity_merge: Duration::from_millis(values.opacity_merge_ms),
             },
             ellipse_error_px: values.ellipse_error_px,
@@ -82,6 +84,8 @@ fn partial_settings_inherit_defaults_and_invalid_files_are_rejected() {
         "eraser_diameter_px=0",
         "eraser_diameter_px=513",
         "history_steps=0",
+        "timelapse_mib=0",
+        "timelapse_mib=2049",
         "history_mib=18446744073709551615",
         "ellipse_error_px=NaN",
         "opacity_merge_ms=5001",

@@ -11,6 +11,7 @@ pub struct EditorValues {
     pub dock_width_px: u16,
     pub history_steps: usize,
     pub history_mib: usize,
+    pub timelapse_mib: usize,
     pub opacity_merge_ms: u64,
     pub ellipse_error_px: f64,
 }
@@ -80,6 +81,11 @@ impl<'a> Settings<'a> {
                 defaults.map(|d| d.history_steps),
             )?,
             history_mib: self.number("history_mib", 1..=1024, defaults.map(|d| d.history_mib))?,
+            timelapse_mib: self.number(
+                "timelapse_mib",
+                1..=2048,
+                defaults.map(|d| d.timelapse_mib),
+            )?,
             opacity_merge_ms: self.number(
                 "opacity_merge_ms",
                 0..=5000,

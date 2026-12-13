@@ -101,6 +101,7 @@ enum Overlay {
     ReviewPractice,
     SavePractice,
     Timeline,
+    ClearRecording,
     Timelapse(Box<timelapse::Preview>),
     Colors,
     Rename,

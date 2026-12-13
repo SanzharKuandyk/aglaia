@@ -9,5 +9,6 @@ dock_width_px = 208
 eraser_diameter_px = 32    # Initial and reset size in document pixels
 history_steps = 256
 history_mib = 128
+timelapse_mib = 512        # Extra edit budget only while recording is enabled
 opacity_merge_ms = 400
 ellipse_error_px = 0.25

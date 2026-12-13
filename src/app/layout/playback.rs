@@ -7,10 +7,76 @@ use xilem::{
 };
 
 use crate::app::timelapse::Preview;
+use crate::editor::RecordingState;
 
 use super::*;
 
 const FRAME_TIME: Duration = Duration::from_millis(125);
+
+pub(super) fn recording_row(app: &App) -> impl WidgetView<App> + use<> {
+    let session = &app.editor.session;
+    let edits = session.recorded_edits();
+    let state = session.recording_state();
+    let status = match state {
+        RecordingState::Off => "Keep edits beyond Undo".to_owned(),
+        RecordingState::Recording => format!("Recording  ·  {edits} edits"),
+        RecordingState::Stopped => format!("Stopped  ·  {edits} edits"),
+        RecordingState::Full => format!("Limit reached  ·  {edits} edits"),
+    };
+    let action = match state {
+        RecordingState::Off => "Record",
+        RecordingState::Recording => "Stop",
+        _ => "Clear…",
+    };
+    flex_row((
+        flex_col((
+            label(status).text_size(14.).color(FG),
+            label("This canvas session only. Includes undo and redo.")
+                .text_size(12.)
+                .color(MUTED),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(4.px()),
+        FlexSpacer::Flex(1.),
+        control(action, state == RecordingState::Off, move |a| {
+            match state {
+                RecordingState::Off => a.editor.session.start_recording(),
+                RecordingState::Recording => a.editor.session.stop_recording(),
+                _ => {
+                    a.overlay = Overlay::ClearRecording;
+                    return;
+                }
+            }
+            if matches!(a.overlay, Overlay::Timelapse(_)) {
+                a.show_replay();
+            }
+        }),
+    ))
+    .padding(10.px())
+    .background_color(BASE)
+    .corner_radius(8.px())
+}
+
+pub(super) fn clear_dialog() -> impl WidgetView<App> {
+    dialog(
+        flex_col((
+            label("Clear this recording?").text_size(18.).color(FG),
+            label("The recording will be lost. Your artwork and undo steps stay intact.")
+                .text_size(12.)
+                .color(MUTED),
+            flex_row((
+                control("Cancel", false, |a| a.overlay = Overlay::Timeline),
+                FlexSpacer::Flex(1.),
+                control("Clear recording", false, |a| {
+                    a.editor.session.clear_recording();
+                    a.overlay = Overlay::Timeline;
+                }),
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(16.px()),
+    )
+}
 
 pub(super) fn dialog_view(app: &App, preview: &Preview) -> impl WidgetView<App> + use<> {
     let timeline = &preview.timeline;
@@ -92,9 +158,16 @@ pub(super) fn dialog_view(app: &App, preview: &Preview) -> impl WidgetView<App> 
             }),
         ))
         .gap(6.px()),
-        label("Retained undo steps only. Skips reset when you close this preview.")
-            .text_size(12.)
-            .color(MUTED),
+        recording_row(app),
+        label(
+            if app.editor.session.recording_state() == RecordingState::Off {
+                "Undo preview. Record starts a new timeline from the current canvas."
+            } else {
+                "Recording stays until you clear or close this canvas. Skips reset on close."
+            },
+        )
+        .text_size(12.)
+        .color(MUTED),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(12.px());

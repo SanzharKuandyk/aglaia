@@ -13,6 +13,11 @@ use crate::{
 
 use super::paths::PathEdit;
 
+mod recording;
+
+use recording::Recorder;
+pub use recording::RecordingState;
+
 pub(super) type Patch = BTreeMap<TileKey, Option<Tile>>;
 
 #[derive(Clone)]
@@ -145,6 +150,9 @@ impl Replay {
 
 impl super::Session {
     pub fn replay(&self) -> Replay {
+        if let Some(replay) = self.history.recorder.replay(&self.document, self.active) {
+            return replay;
+        }
         let edits = &self.history.undo;
         Replay {
             document: self.document.clone(),
@@ -168,6 +176,7 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct History {
     policy: HistoryPolicy,
+    recorder: Recorder,
     undo: VecDeque<Entry>,
     redo: VecDeque<Entry>,
     current: u64,
@@ -186,7 +195,7 @@ impl History {
         self.current
     }
 
-    pub fn record(&mut self, label: &'static str, change: Change) {
+    pub fn record(&mut self, label: &'static str, change: Change, doc: &Document) {
         self.redo.clear();
         self.next += 1;
         // Slider changes close in time share one inverse. A snapshot or history
@@ -205,6 +214,8 @@ impl History {
         } else {
             self.seal();
         }
+        self.recorder
+            .capture(label, &change, doc, self.policy.timelapse_bytes);
         self.undo.push_back(Entry {
             label,
             change,
@@ -253,6 +264,9 @@ impl History {
         self.seal();
         if let Some(mut entry) = self.undo.pop_back() {
             entry.change.exchange(doc, active);
+            // After exchange the patch points back to the pre-undo artwork.
+            self.recorder
+                .capture("Undo", &entry.change, doc, self.policy.timelapse_bytes);
             self.current = entry.before;
             self.redo.push_back(entry);
             self.trim();
@@ -263,6 +277,8 @@ impl History {
         self.seal();
         if let Some(mut entry) = self.redo.pop_back() {
             entry.change.exchange(doc, active);
+            self.recorder
+                .capture("Redo", &entry.change, doc, self.policy.timelapse_bytes);
             self.current = entry.after;
             self.undo.push_back(entry);
             self.trim();
@@ -276,12 +292,13 @@ fn history_respects_step_and_merge_preferences() {
 
     let mut history = History::default();
     let layer = LayerId(1);
+    let doc = Document::new("Merge".into(), 16, 16).unwrap();
     let policy = EditorConfig::parse("history_steps=2\nopacity_merge_ms=0")
         .unwrap()
         .history;
     history.configure(policy);
     for opacity in [100, 80, 60] {
-        history.record("Opacity", Change::Opacity(layer, opacity));
+        history.record("Opacity", Change::Opacity(layer, opacity), &doc);
     }
     assert_eq!(history.past().len(), 2);
     assert!(matches!(history.undo[0].change, Change::Opacity(_, 80)));

@@ -74,7 +74,7 @@ The shared modal frame uses 20 px insets, 12 px corners, a dimmed backdrop and 3
 | Add layer | Layer plus or comma then T | 310 | Raster, vector ink, shadows or lights. Insert above active. The two lighting presets start at Multiply 55% and Screen 65%. |
 | Rename layer | Comma then N | 210 | Trim, validate 1–96 UTF-8 bytes and record one undoable edit. |
 | History | Comma then H | 448 | Two columns, nearest edits first. Choosing a step travels through that step. A new edit clears the redo branch. |
-| Timelapse | History → Timelapse | Up to 920 wide | Play the retained edits at eight steps per second. Seek to an edit, choose Mark start, seek again and choose Skip range. Both endpoints are skipped. Reset skips restores all frames. Done discards preview settings. |
+| Timelapse | History → Timelapse | Up to 920 wide | Preview undo steps or choose Record to keep a separate chronological take for this canvas session. Stop freezes the take. Clear requires confirmation. Seek to an edit, choose Mark start, seek again and choose Skip range. Done discards preview settings and leaves a live recording running. |
 | Delete project | Home → Delete | 490 wide | Confirm permanent deletion of one project or quick draft. The open canvas remains unsaved if its file was deleted. |
 | Clear recent | Home → Clear recent | 490 wide | Confirm moving all listed projects to Hidden. Restore individual rows from Hidden. No project files are removed. |
 | End practice or save copy | Training footer | 254 | Review marks and return, save an independent private project or discard the sheet. A failed save retains the temporary drawing. |

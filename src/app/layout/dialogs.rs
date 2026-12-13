@@ -64,6 +64,7 @@ pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
                 FlexSpacer::Flex(1.),
                 control("Done", false, cancel),
             )),
+            playback::recording_row(app),
             label("Choose a step to undo or redo through it. Closest steps first.")
                 .text_size(13.)
                 .color(MUTED),

@@ -17,8 +17,8 @@ mod picking;
 mod region;
 mod stroke;
 
-pub use history::Replay;
 use history::{Change, History};
+pub use history::{RecordingState, Replay};
 pub use region::{FillJob, FillResult};
 use stroke::Stroke;
 
@@ -238,7 +238,8 @@ impl Session {
             }
         }
         if let Some(change) = stroke.finish(&mut self.document) {
-            self.history.record(tool.outline_label(), change);
+            self.history
+                .record(tool.outline_label(), change, &self.document);
         }
         Ok(())
     }
@@ -337,7 +338,7 @@ impl Session {
                 Tool::Eraser => "Erase",
                 _ => "Stroke",
             };
-            self.history.record(label, change);
+            self.history.record(label, change, &self.document);
         }
     }
 
@@ -393,7 +394,7 @@ impl Session {
         if active != self.active {
             self.selected_path = None
         }
-        self.history.record(label, change);
+        self.history.record(label, change, &self.document);
     }
 
     pub fn resize(&mut self, frame: Frame, width: u32, height: u32) -> Result<(), &'static str> {
