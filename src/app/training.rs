@@ -92,6 +92,10 @@ impl App {
             Brush => s.tool = Tool::Brush,
             Eraser => s.tool = Tool::Eraser,
             Hand => s.tool = Tool::Hand,
+            Stabilize => {
+                s.brush.cycle_stabilization();
+                self.notice = s.brush.stabilization_label();
+            }
             Smaller => s.brush.diameter = s.brush.diameter.saturating_sub(2).max(1),
             Larger => s.brush.diameter = (s.brush.diameter + 2).min(128),
             Fit => p.editor.canvas.fit(),

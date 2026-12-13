@@ -40,6 +40,18 @@ pub fn starters() -> Vec<Recipe> {
         ("Loose strands", Hair, Rake, [48, 66, 66, 48, 12, 40]),
         ("Flyaways", Hair, Nib, [3, 90, 80, 94, 6, 58]),
         ("Hair sheen", Hair, Flat, [33, 55, 46, 88, 5, 32]),
+        ("Lash flick", Ink, Flick, [9, 100, 100, 70, 0, 52]),
+        ("Silhouette ink", Ink, Flick, [17, 100, 94, 56, 3, 66]),
+        ("Velvet pencil", Sketch, Pencil, [14, 82, 82, 74, 87, 28]),
+        ("Broken pastel", Sketch, Pastel, [28, 89, 78, 43, 96, 12]),
+        ("Dry gouache", Paint, Pastel, [52, 98, 92, 28, 62, 19]),
+        ("Soft scumble", Paint, Pastel, [71, 51, 24, 51, 85, 22]),
+        ("Dust glaze", Tone, Pastel, [88, 32, 19, 46, 78, 9]),
+        ("Cut light", Tone, Flick, [14, 80, 92, 64, 18, 41]),
+        ("Hair lock", Hair, Lock, [42, 100, 91, 86, 4, 57]),
+        ("Silk threads", Hair, Silk, [27, 92, 96, 74, 3, 51]),
+        ("Broken shine", Hair, Shine, [50, 78, 72, 82, 24, 42]),
+        ("Frayed ends", Hair, Silk, [55, 80, 66, 92, 61, 39]),
     ];
     presets
         .into_iter()

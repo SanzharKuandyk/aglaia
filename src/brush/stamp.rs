@@ -1,9 +1,9 @@
 //! Coverage and spacing are independent of the document and undo system.
 use super::{Brush, Quality, Sample, Tip};
-use xilem::kurbo::{Rect, Vec2};
+use xilem::kurbo::Rect;
 
 /// Paper stays fixed under the tip. A fine tooth sits over a coarser fiber pattern.
-fn paper(x: i32, y: i32) -> f64 {
+pub(super) fn paper(x: i32, y: i32) -> f64 {
     fn noise(x: i32, y: i32) -> f64 {
         let seed = (x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663);
         let value = (seed ^ (seed >> 11)).wrapping_mul(2654435761);
@@ -16,7 +16,6 @@ struct Stamp {
     brush: Brush,
     radius: f64,
     pressure: f64,
-    normal: Vec2,
 }
 impl Stamp {
     fn coverage(&self, dx: f64, dy: f64, x: i32, y: i32) -> u8 {
@@ -38,24 +37,23 @@ impl Stamp {
                 let minor = (dy - dx).abs() * std::f64::consts::FRAC_1_SQRT_2;
                 ((r * 0.86 - major).min(r * 0.31 - minor) + 0.5) / (1. + r * 0.33 * softness)
             }
-            Tip::Rake => {
-                let cross = self.normal.x * dx + self.normal.y * dy;
-                let width = (r * 0.065).max(0.43);
-                let mut distance = f64::INFINITY;
-                for offset in [-0.84, -0.56, -0.36, -0.13, 0.17, 0.32, 0.65, 0.86] {
-                    distance = distance.min((cross - offset * r).abs())
-                }
-                let filament = (width + 0.5 - distance) / (1. + softness * width);
-                filament.min((r + 0.5 - d) / (1. + r * 0.3))
-            }
             _ => (r + 0.5 - d) / (1. + r * softness),
         }
         .clamp(0., 1.);
         if b.grain > 0 && k > 0. {
             let tooth = paper(x, y);
             let texture = if b.tip == Tip::Pencil {
-                let contact = (0.62 + 0.78 * self.pressure - tooth * 1.35).clamp(0., 1.);
-                contact * (0.32 + 0.68 * self.pressure)
+                let fibers = paper((2 * x + y).div_euclid(7), y - x.div_euclid(3));
+                let tooth = 0.74 * tooth + 0.26 * fibers;
+                let contact = (0.64 + 0.91 * self.pressure - tooth * 1.78).clamp(0., 1.);
+                contact * (0.29 + 0.71 * self.pressure)
+            } else if b.tip == Tip::Pastel {
+                // Scattered pigment on rough paper. Keep all noise in page coordinates.
+                let clusters = paper(x.div_euclid(4), y.div_euclid(3));
+                let drag = paper((x + y).div_euclid(8), (x - y).div_euclid(2));
+                let relief = 0.43 * tooth + 0.34 * clusters + 0.23 * drag;
+                let contact = (0.55 + self.pressure * 0.95 - relief * 1.97).clamp(0., 1.);
+                contact * contact * (3. - 2. * contact)
             } else {
                 1. - tooth
             };
@@ -114,11 +112,6 @@ impl Brush {
     ) {
         let delta = to.position - from.position;
         let distance = delta.hypot();
-        let normal = if distance > 0. {
-            Vec2::new(-delta.y, delta.x) / distance
-        } else {
-            Vec2::new(0., 1.)
-        };
         let spacing = match self.quality {
             Quality::Fast => 0.62,
             Quality::Balanced => 0.32,
@@ -137,7 +130,6 @@ impl Brush {
                 brush: self,
                 radius: self.radius(pressure),
                 pressure,
-                normal,
             };
             stamp.rows(from.position.lerp(to.position, t), bounds, &mut emit)
         }

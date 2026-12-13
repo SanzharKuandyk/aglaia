@@ -41,15 +41,25 @@ Dialogs are 490 px wide with 24 px padding, 16 px corners, a dimmed backdrop and
 | Projects & templates | Files or Ctrl+Shift+S | 446 | Select Project or Template, Private or Standard, then folder and name. Save As creates a new target. Use template loads an untitled copy. Save template leaves the active project unchanged. |
 | Export PNG | Ctrl+Shift+E | 290 | Enter an absolute .png path. White paper or transparent. Export the visible frame at native size. Existing names are protected. |
 | Canvas & export frame | Footer size or Ctrl+Shift+R | 380 | Page or Infinite, preset, swap dimensions and anchor at current frame center or view center. Apply reframes without resampling. Undo restores the old frame. |
-| Brush library | P or current brush | 504 | Nine live stroke samples per page. Filter All, Ink, Sketch, Paint, Tone, Hair or Mine. Selected size shows its base when changed. Choosing a brush keeps the current ink. |
-| Create brush | Ctrl+B or Create brush | 496 | Name, seven tip families, pressure preview, diameter, opacity, hardness, response, grain, smoothing and Fast, Balanced or Fine spacing. Save adds a personal recipe. Cancel leaves the original intact. |
+| Brush library | P or current brush | 504 | 36 built-ins. Nine live stroke samples per page. Filter All, Ink, Sketch, Paint, Tone, Hair or Mine. Selected size shows its base when changed. Choosing a brush keeps the current ink. |
+| Create brush | Ctrl+B or Create brush | 532 | Name, twelve tips, Sample or Draw with Replay, diameter, opacity, hardness, pressure, grain, stabilization and Fast, Balanced or Fine spacing. Save adds a personal recipe. Cancel leaves the original intact. |
 | Quick keys | Ctrl+K | 460 | Type to search. Ctrl+J/K or arrows move, Enter runs, F2 or the chord button captures. A collision retains both old assignments and offers another attempt. Esc cancels capture. Reset restores defaults. |
+| Pen & touch | Pen or comma then P | 478 | Navigate, Draw or Ignore. Rotation switch, Soft, Linear or Firm pressure, input meter and scratch area. Apply saves locally. Cancel discards changes. |
 | Color mixer | C or ink chip | 460 | Live RGB sliders and two hex readouts. Choose one of seven cool-to-warm variations. Store ink arms one replacement in the session palette. Swap exchanges the inks. Esc closes with live edits retained. |
 | Reference | Ctrl+I, Ref or Change | 210 | Take a local still PNG, up to 32 MiB input, 8192 px per side and 8 Mi pixels. On failure retain the previous image. The 216 × 244 pin supports Fit, wheel zoom, pan and click-to-sample. Comma then R hides or restores. Remove drops it. |
 | Add layer | Layer plus or comma then T | 310 | Raster, vector ink, shadows or lights. Insert above active. The two lighting presets start at Multiply 55% and Screen 65%. |
 | Rename layer | Comma then N | 210 | Trim, validate 1–96 UTF-8 bytes and record one undoable edit. |
 | History | Comma then H | 448 | Two columns, nearest edits first. Choosing a step travels through that step. A new edit clears the redo branch. |
 | End practice or save copy | Training footer | 254 | Review marks and return, save an independent private project or discard the sheet. A failed save retains the temporary drawing. |
+
+## Linework and pressure
+
+- Press P, choose Ink and try Contour at 6 px. Its stabilization starts at 65. For a lighter hand, open Pen on wide layouts or press comma then P anywhere on Canvas. Try Soft and check how quickly the test mark reaches full width. The input percentage is the pressure before remapping.
+- Click Stabilize in the brush strip or press Z to advance to 35, 65, 90 and off. Start at 35 for sketching and 65 for long curves. Try 90 for a very steady pull. This introduces more lag. Off follows raw positions. Release always reaches the actual endpoint. The key also works in a training sheet.
+- W returns to the previous brush. Switching keeps each brush’s working diameter and stabilization in memory. Use Ctrl+B and Save brush for a persistent variant. The three or six quick slots stay in place until a new brush replaces the least recently selected one.
+- In [Create brush](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=11-11621), Sample draws one pressure ramp. Draw accepts your strokes. Change a setting and select Replay to replace the pad with your last stroke using those settings. Replay accepts up to 512 input samples. Longer marks stay visible without a replay action. Clear removes the test marks. The project, undo buffer and activity totals remain unchanged.
+- [Pen & touch](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=11-10627) defaults to Navigate. One contact pans. Two contacts translate, zoom and optionally rotate around their midpoint. If a stylus pans, try Draw. In Draw, a second contact cancels the ongoing stroke. Ignore suppresses raw touch on the canvas. Device gestures and wheel zoom can arrive separately. A reported eraser end temporarily erases. A pen secondary click samples ink. Settings apply to all devices.
+- [Stroke trials](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=11-11583) show the same simulated pressure trace through seven real presets. For hair, shape the mass with Hair lock, follow the curves with Silk threads and place Broken shine on a light layer. Reserve isolated Lash flick marks for lashes or tips. Compare Velvet pencil and Broken pastel at 100% zoom to judge the grain.
 
 ## Character workflow
 
@@ -69,4 +79,4 @@ Training offers Line confidence, Hair rhythm and Light & shadow. Each lesson has
 
 ## Decisions for the next review
 
-The preferences and tablet boards in Figma are proposals. Trial three adjustable density levels, independent line stabilization and pressure curves per pen, and document-specific memory estimates. Require recorded pressure ramps, pen-up continuity, left-handed layouts and keyboard access at minimum window size before enabling defaults. Keep the published palette, layer model and brush definitions compatible when experimenting with these controls.
+The general Preferences board is a proposal. Pen & touch is implemented. Trial three density levels, separate settings per physical pen and document-specific memory estimates. Require recorded pressure ramps, pen-up continuity, left-handed layouts and keyboard access at minimum window size before enabling defaults. Keep the published palette, layer model and brush definitions compatible when experimenting with these controls.

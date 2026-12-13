@@ -2,6 +2,9 @@ use xilem::masonry::core::keyboard::{Key, KeyboardEvent, NamedKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    Tablet,
+    PreviousBrush,
+    Stabilize,
     Brushes,
     Reference,
     ToggleReference,
@@ -76,6 +79,9 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (ToggleReference, "Toggle reference", ", R"),
     (Resize, "Canvas size and infinite mode", "Ctrl+Shift+R"),
     (Lasso, "Lasso", "Q"),
+    (Tablet, "Pen and touch", ", P"),
+    (PreviousBrush, "Previous brush", "W"),
+    (Stabilize, "Cycle line stabilization", "Z"),
     (Brushes, "Brush library", "P"),
     (Rotate, "Rotate view", "Ctrl+R"),
     (HoldRotate, "Hold to rotate", "R"),
@@ -297,8 +303,9 @@ mod tests {
         assert!(keys.rebind(Brush, "E".into()).is_err());
         assert_eq!(keys.resolve("B"), Some(Brush));
         assert_eq!(keys.resolve("E"), Some(Eraser));
-        keys.rebind(Brush, "W".into()).unwrap();
-        assert_eq!(keys.resolve("W"), Some(Brush));
+        assert!(keys.rebind(Brush, "W".into()).is_err());
+        keys.rebind(Brush, "J".into()).unwrap();
+        assert_eq!(keys.resolve("J"), Some(Brush));
         assert_eq!(keys.resolve("B"), None);
     }
 

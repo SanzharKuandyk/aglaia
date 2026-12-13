@@ -1,3 +1,5 @@
+mod tablet;
+use tablet::TouchMode;
 mod activity;
 mod commands;
 mod components;
@@ -79,6 +81,7 @@ enum Overlay {
     New,
     Reference,
     Resize,
+    Tablet,
     Studio(Brush),
     Brushes,
     ReviewPractice,
@@ -130,6 +133,8 @@ pub struct App {
     leader: bool,
     shelf: Shelf,
     brush_name: String,
+    test_pad: layout::TestPad,
+    pen: tablet::PenInput,
     export_path: String,
     transparent: bool,
     layer_name: String,
@@ -195,6 +200,8 @@ impl App {
             leader: false,
             shelf: Shelf::default(),
             brush_name: String::new(),
+            test_pad: Default::default(),
+            pen: Default::default(),
             export_path: String::new(),
             transparent: false,
             layer_name: String::new(),
@@ -218,6 +225,9 @@ impl App {
                 |proxy, mut rx| async move {
                     if let Ok(Ok(data)) = spawn_blocking(crate::workspace::load_keys).await {
                         let _ = proxy.message(Reply::KeysLoaded(data));
+                    }
+                    if let Ok(Ok(text)) = spawn_blocking(crate::workspace::load_tablet).await {
+                        let _ = proxy.message(Reply::TabletLoaded(text));
                     }
                     let brushes = spawn_blocking(crate::workspace::load_brushes)
                         .await

@@ -211,6 +211,22 @@ The executable starts on Canvas. Home and Training are in-process pages. All vie
 | app/files.rs, workspace | App::submit, receive, Request::run, codec::encode and decode, export::png, reference::load | Failure keeps the old drawing. Create fails on conflicts. A private template produces a fresh untitled private canvas. |
 | app/activity.rs, training.rs | App::count_mark, flush_activity, Practice::new, next_task, save_practice | Training has its own EditorScreen. Practice saves never replace the project target or saved revision. Activity contains dates and counts only. |
 
+### Pen and brush implementation
+
+| Component | Interface | Contract |
+|---|---|---|
+| app/widgets/pointer_area/touch.rs | Touch::press, motion, end | Track at most two contacts by pointer identity. Emit one transform per sample. When either finger lifts, require a new down before drawing. |
+| app/tablet.rs | PenInput::load, apply and TabletSettings::adjust | Preserve the live dialog draft during asynchronous preference load. Map reported pressure with square root, identity or square. Keep raw touch routing independent of a pen contact. |
+| app/screens/editor_screen/canvas_view.rs | CanvasView::navigate(anchor, delta, factor, radians) | Invert the existing camera at the midpoint and restore its document position under the translated midpoint after scaling and rotating. Test under mirroring. |
+| brush/ribbon.rs | Ribbon::extend, disconnect, tail | Connect corresponding fibers with variable-width segments. Preserve all legs of a stroke across page exits. Recompute only a bounded mask at the release point. Cap live geometry at 65,536 links. |
+| app/layout/try_brush.rs | TestPad::clear, cancel, replay | The pad owns an 884 × 160 raster session. Keep a complete trace of at most 512 events and discard undo patches immediately. Replay replaces only the pad. |
+
+Keep direct pen input separate from navigation. The first raw touch in Draw is speculative. A second rolls back the pending gesture. Defer single-contact fill, pick and vector erase until lift. Native pinch and rotate signals are accepted while raw contacts are idle. The pinned window backend can report a stylus as touch or mouse. Use the pressure meter on each target device. Neither pen identity nor missing pressure, tilt or buttons can be reconstructed reliably from cursor positions.
+
+Use the same stabilization calculation for freehand raster and vector paths. Measure displacement at viewport scale, soften small reversals and reduce the smoothing on longer moves. The first contact and final release bypass the filter. Custom recipes serialize exact settings. Session overrides retain diameter and stabilization per brush. The brush library permits 256 personal names independently of the starter names.
+
+Stamp tips use page-anchored noise and pressure-dependent contact for graphite and dry pigment. Directional tips follow a smoothed stroke normal. Peak coverage is accumulated once per pixel per stroke. At pen-up, rerasterize intersecting segments into a small mask with the final taper. Restore reduced coverage from the pre-stroke pixel, respecting selection and alpha lock. Closed raster outlines substitute a round tip for directional brushes to keep the seam closed. Vector paths store uniform width and color. Use raster layers for textured pressure work.
+
 ### Capacity and draft contract
 
 The v03 draft starts with INSOMN03, dimensions, signed frame origin and infinite flag. Names use one byte of length followed by UTF-8. Layer flags encode visibility, content lock and alpha lock. Then come opacity, blend, content type and a counted payload. Raster keys use signed tile coordinates with Euclidean division. Tile tag zero stores 65,536 straight RGBA bytes. Tag one stores one RGBA quadruple. Vector layers store ordered path color, width and points. Read v01/v02 with defaults for newer fields. Drafts exclude history, active selection, camera, work-in-progress gestures and reference images. This is a development format. Keep backups of important work.
@@ -223,11 +239,11 @@ Windows debug build, single test thread. Run `cargo test --frozen timed_ -- --ig
 
 | Fixture | Median | p95 |
 |---|---:|---:|
-| Decode 2048², four layers, 128 raw tiles, 30 runs | 2.414 ms | 3.113 ms |
-| Round 16 px, 10,000 moves | 57.3 µs | 77.8 µs |
-| Round 96 px, 10,000 moves | 617 µs | 699.4 µs |
+| Decode 2048², four layers, 128 raw tiles, 30 runs | 2.489 ms | 3.234 ms |
+| Round 16 px, 10,000 moves | 56.9 µs | 78.5 µs |
+| Round 96 px, 10,000 moves | 603.4 µs | 656.7 µs |
 
-The native harness mounts Xilem into a Masonry RenderRoot at 1280 × 800, 850 × 560 and 520 × 560. It sends synthetic keys and pointer events, measures the drawing area, tests color selection and opens the major dialogs. Physical tablet pressure, GPU output, cold launch and end-to-end reopen still require measurement. Profile the first write to a tile retained by the renderer, and thumbnail recomputation across 32 layers. Both can still consume frame time.
+The native harness mounts Xilem into a Masonry RenderRoot at 1280 × 800, 1160 × 720, 850 × 560, 680 × 560 and 520 × 560. It sends synthetic keys and pointer events, measures the drawing area, tests color selection, sends a two-contact pinch through both drawing and navigation modes, and opens the major dialogs. Physical tablet pressure, GPU output, cold launch and end-to-end reopen still require measurement. Profile the first write to a tile retained by the renderer, and thumbnail recomputation across 32 layers. Both can still consume frame time.
 
 ### Next engineering decisions
 

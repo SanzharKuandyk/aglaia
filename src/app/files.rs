@@ -8,7 +8,10 @@ impl App {
         let command = match job {
             Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
-            Request::WriteActivity(_) | Request::WriteBrushes(_) | Request::WriteKeys(_) => {
+            Request::WriteTablet(_)
+            | Request::WriteActivity(_)
+            | Request::WriteBrushes(_)
+            | Request::WriteKeys(_) => {
                 unreachable!("preferences have an independent completion")
             }
             Request::Export { .. } => Command::Export,
@@ -61,7 +64,9 @@ impl App {
         let saving_sheet = self.pending == Some(Command::Training);
         if !matches!(
             reply,
-            Reply::ActivityLoaded(_)
+            Reply::TabletLoaded(_)
+                | Reply::TabletWritten(_)
+                | Reply::ActivityLoaded(_)
                 | Reply::ActivityWritten(_)
                 | Reply::BrushesLoaded(_)
                 | Reply::BrushesWritten(_)
@@ -71,6 +76,12 @@ impl App {
             self.pending = None
         }
         match reply {
+            Reply::TabletLoaded(text) => self.pen.load(&text),
+            Reply::TabletWritten(result) => {
+                if result.is_err() {
+                    self.notice = "Pen settings available this session only".into()
+                }
+            }
             Reply::ActivityLoaded(result) => self.activity_loaded(result),
             Reply::ActivityWritten(result) => self.activity_written(result),
             Reply::BrushesLoaded(result) => match result {

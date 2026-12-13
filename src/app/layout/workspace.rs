@@ -17,7 +17,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         });
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
-        zstack((CanvasView::content(&app.editor), reference)).flex(1.),
+        zstack((
+            CanvasView::content(&app.editor, app.pen.settings.touch),
+            reference,
+        ))
+        .flex(1.),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
@@ -184,7 +188,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     let menu = button(
         flex_row((
             app.roomy
-                .then(|| sized_box(studio::preview(current.brush)).dims((60.px(), 21.px()))),
+                .then(|| sized_box(studio::preview(brush)).dims((60.px(), 21.px()))),
             label(name).text_size(12.).color(FG),
             sized_box(icons::symbol(Icon::Down, "Open brushes", false)).dims(12.px()),
         ))
@@ -277,6 +281,8 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 ))
                 .width(width.px())
             }),
+            (tool == Tool::Brush && !app.narrow)
+                .then(|| tab(brush.stabilization_label(), brush.smoothing > 0, Stabilize)),
             (tool == Tool::Fill).then(|| {
                 tab(
                     if s.fill_visible {
@@ -317,7 +323,8 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         FlexSpacer::Flex(1.),
         history_button(Undo, "Undo", s.past().next(), app.roomy),
         history_button(Redo, "Redo", s.future().next(), app.roomy),
-        (!app.narrow || !shape).then(|| tab("History", false, History)),
+        (app.roomy || (tool != Tool::Brush && (!app.narrow || !shape)))
+            .then(|| tab("History", false, History)),
     ))
     .gap(4.px())
     .padding(Padding::from_vh(3.px(), 8.px()))

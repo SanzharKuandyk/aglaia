@@ -23,6 +23,7 @@ impl App {
         {
             return;
         }
+        self.pen.cancel_tap();
         self.picking_layer =
             command == PickLayer && !self.picking_layer && self.page != Page::Training;
         self.notice.clear();
@@ -60,7 +61,21 @@ impl App {
                 self.overlay = Overlay::Library;
             }
             Library => {}
+            PreviousBrush => {
+                if let Some(index) = self.shelf.previous_brush() {
+                    self.select_brush(index)
+                } else {
+                    self.notice = "Choose a second brush to switch back".into()
+                }
+            }
+            Tablet => {
+                self.test_pad.clear();
+                self.pen.draft = self.pen.settings;
+                self.overlay = Overlay::Tablet;
+            }
             Studio => {
+                self.test_pad.manual = false;
+                self.test_pad.clear();
                 self.brush_name.clear();
                 self.overlay = Overlay::Studio(s.brush)
             }
@@ -175,6 +190,10 @@ impl App {
             Eraser => s.tool = Tool::Eraser,
             Hand => s.tool = Tool::Hand,
             Picker => s.tool = Tool::Picker,
+            Stabilize => {
+                s.brush.cycle_stabilization();
+                self.notice = s.brush.stabilization_label();
+            }
             ResetSize => s.brush.diameter = self.shelf.active().brush.diameter,
             Smaller => s.brush.diameter = s.brush.diameter.saturating_sub(2).max(1),
             Larger => s.brush.diameter = (s.brush.diameter + 2).min(128),

@@ -116,10 +116,7 @@ fn lock_mark() -> impl WidgetView<App> {
 fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
     let shelf = &app.shelf;
     let rows = if app.short { 1 } else { 2 };
-    let mut indices = (0..shelf.entries().len().min(rows * 3)).collect::<Vec<_>>();
-    if !indices.contains(&shelf.active) {
-        *indices.last_mut().unwrap() = shelf.active;
-    }
+    let indices = shelf.quick_indices(rows * 3);
     let rows = indices
         .chunks(3)
         .map(|row| {
@@ -127,8 +124,14 @@ fn shortcuts(app: &App) -> impl WidgetView<App> + use<> {
                 .iter()
                 .map(|&i| {
                     let selected = i == shelf.active;
+                    let recipe = &shelf.entries()[i];
+                    let settings = if selected {
+                        app.editor.session.brush
+                    } else {
+                        shelf.saved_brush(i)
+                    };
                     button(
-                        sized_box(studio::preview(shelf.entries()[i].brush))
+                        sized_box(studio::named_preview(settings, recipe.name.clone()))
                             .dims((50.px(), 24.px())),
                         move |a: &mut App| {
                             if !locked(a) {

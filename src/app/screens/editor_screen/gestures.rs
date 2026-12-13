@@ -35,6 +35,21 @@ impl EditorScreen {
             }
             Moved { point, pressure } => self.drag(point, pressure, false)?,
             Released { point, pressure } => self.drag(point, pressure, true)?,
+            Navigate {
+                anchor,
+                delta,
+                factor,
+                radians,
+            } if !self.busy() => self.canvas.navigate(anchor, delta, factor, radians),
+            SampleInk { point } if !self.busy() => {
+                let at = self.canvas.document_point(point);
+                if self.session.document.paint_bounds().contains(at) {
+                    self.session.brush.ink = self
+                        .session
+                        .document
+                        .sample(at.x.floor() as i32, at.y.floor() as i32);
+                }
+            }
             Zoom { anchor, factor } if !self.busy() => self.canvas.zoom(anchor, factor),
             Cancelled => self.cancel(),
             _ => {}
@@ -83,7 +98,8 @@ impl EditorScreen {
             }
             Tool::Brush if layer.is_vector() => Ok(Gesture::Ink(vec![at])),
             Tool::Brush | Tool::Eraser => {
-                self.session.begin_pressure(at, pressure)?;
+                self.session
+                    .begin_at_scale(at, pressure, self.canvas.viewport.zoom())?;
                 Ok(Gesture::Idle)
             }
         }
@@ -163,6 +179,7 @@ impl EditorScreen {
                             pressure,
                         },
                         self.session.brush.smoothing,
+                        zoom,
                     )
                     .position
                 };

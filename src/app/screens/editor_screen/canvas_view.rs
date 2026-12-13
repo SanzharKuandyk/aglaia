@@ -30,7 +30,10 @@ impl CanvasView {
         }
     }
 
-    pub fn content(editor: &super::EditorScreen) -> impl WidgetView<App> + use<> {
+    pub fn content(
+        editor: &super::EditorScreen,
+        touch: crate::app::TouchMode,
+    ) -> impl WidgetView<App> + use<> {
         use crate::editor::Tool;
         let radius = matches!(
             editor.tool(),
@@ -75,7 +78,7 @@ impl CanvasView {
                     painter.pop_clip();
                 })
                 .alt_text("Drawing surface"),
-                PointerAreaView(App::pointer, radius),
+                PointerAreaView(App::pointer, radius, Some(touch)),
             )),
         )
     }
@@ -109,6 +112,17 @@ impl CanvasView {
         let inverse = self.orientation().inverse();
         self.viewport
             .pan_by_view(inverse * delta.to_point() - inverse * Point::ORIGIN);
+    }
+
+    pub fn navigate(&mut self, anchor: Point, delta: Vec2, factor: f64, radians: f64) {
+        if !anchor.is_finite() || !delta.is_finite() || !factor.is_finite() || !radians.is_finite()
+        {
+            return;
+        }
+        let fixed = self.document_point(anchor);
+        self.zoom(anchor, factor.clamp(0.25, 4.));
+        self.turn(radians);
+        self.pan(anchor + delta - self.transform() * fixed);
     }
 
     pub fn turn(&mut self, delta: f64) {
@@ -259,6 +273,11 @@ mod tests {
         assert!((c.transform() * world).distance(p) < 1e-6);
         c.pan(Vec2::new(-93., 17.));
         assert!((c.transform() * world).distance(p + (-93., 17.)) < 1e-6);
+        let pivot = Point::new(250., 196.);
+        let fixed = c.document_point(pivot);
+        let delta = Vec2::new(22., -17.);
+        c.navigate(pivot, delta, 1.24, -0.43);
+        assert!((c.transform() * fixed).distance(pivot + delta) < 1e-6);
         c.fit();
         let bounds = c.transform().transform_rect_bbox(c.page);
         assert!(bounds.x0 >= 19.999 && bounds.y0 >= 19.999);

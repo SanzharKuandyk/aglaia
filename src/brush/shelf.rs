@@ -34,10 +34,18 @@ impl Recipe {
     }
 }
 
+#[derive(Clone, Copy)]
+struct WorkingSettings {
+    diameter: u32,
+    smoothing: u8,
+}
 pub struct Shelf {
     entries: Vec<Recipe>,
-    // Per-tool sizes belong to the session and never modify a stored recipe.
-    sizes: std::collections::BTreeMap<usize, u32>,
+    // Size and stabilization belong to the session and never modify a stored recipe.
+    working: std::collections::BTreeMap<usize, WorkingSettings>,
+    // Keep the two dock configurations stable when the window is resized.
+    quick_slots: [Vec<usize>; 2],
+    recent: Vec<usize>,
     pub active: usize,
     pub page: usize,
     pub category: Option<Category>,
@@ -46,11 +54,14 @@ pub struct Shelf {
 
 impl Default for Shelf {
     fn default() -> Self {
+        let entries = catalog::starters();
         Self {
-            entries: catalog::starters(),
+            quick_slots: [3, 6].map(|count| (0..count.min(entries.len())).collect()),
+            entries,
+            recent: Vec::new(),
             category: None,
             active: 0,
-            sizes: Default::default(),
+            working: Default::default(),
             page: 0,
             loaded: false,
         }
@@ -88,35 +99,89 @@ impl Shelf {
     pub fn pages(&self) -> usize {
         self.filtered().count().div_ceil(Self::PAGE_SIZE).max(1)
     }
-    pub fn saved_size(&self, index: usize) -> u32 {
-        self.sizes
-            .get(&index)
+    pub fn saved_brush(&self, index: usize) -> Brush {
+        let mut brush = self.entries[index].brush;
+        if let Some(settings) = self.working.get(&index) {
+            brush.diameter = settings.diameter;
+            brush.smoothing = settings.smoothing;
+        }
+        brush
+    }
+
+    pub fn previous_brush(&self) -> Option<usize> {
+        self.recent
+            .iter()
+            .rev()
             .copied()
-            .unwrap_or(self.entries[index].brush.diameter)
+            .find(|&index| index != self.active)
+    }
+
+    pub fn quick_indices(&self, count: usize) -> Vec<usize> {
+        let count = count.min(self.entries.len());
+        let mut slots = self.quick_slots[usize::from(count > 3)].clone();
+        slots.truncate(count);
+        for index in 0..self.entries.len() {
+            if slots.len() == count {
+                break;
+            }
+            if !slots.contains(&index) {
+                slots.push(index);
+            }
+        }
+        Self::place_in_slots(&mut slots, self.active, &self.recent);
+        slots
+    }
+
+    fn place_in_slots(slots: &mut [usize], selected: usize, recent: &[usize]) {
+        if slots.contains(&selected) {
+            return;
+        }
+        if let Some((slot, _)) = slots
+            .iter()
+            .enumerate()
+            .rev()
+            .min_by_key(|(_, index)| recent.iter().position(|item| item == *index))
+        {
+            slots[slot] = selected;
+        }
     }
 
     pub fn choose(&mut self, index: usize, working: &mut Brush) {
-        if let Some(tool) = self.entries.get(index) {
-            self.sizes.insert(self.active, working.diameter);
+        if index < self.entries.len() {
+            self.working.insert(
+                self.active,
+                WorkingSettings {
+                    diameter: working.diameter,
+                    smoothing: working.smoothing,
+                },
+            );
+            if index != self.active {
+                self.recent
+                    .retain(|&item| item != self.active && item != index);
+                self.recent.extend([self.active, index]);
+            }
+            for slots in &mut self.quick_slots {
+                Self::place_in_slots(slots, index, &self.recent);
+            }
             self.active = index;
             *working = Brush {
-                diameter: self.saved_size(index),
                 ink: working.ink,
-                ..tool.brush
+                ..self.saved_brush(index)
             };
             self.open();
         }
     }
 
     pub fn add(&mut self, recipe: Recipe) -> Result<usize, &'static str> {
-        if self.entries.len() >= 256 {
-            return Err("Brush library is full.");
-        }
-        if self
+        // A new bundled name must never prevent loading an older user library.
+        let mut personal = self
             .entries
             .iter()
-            .any(|r| r.name.eq_ignore_ascii_case(&recipe.name))
-        {
+            .filter(|r| r.category == Category::Custom);
+        if personal.clone().count() >= 256 {
+            return Err("Brush library is full.");
+        }
+        if personal.any(|r| r.name.eq_ignore_ascii_case(&recipe.name)) {
             return Err("Choose a unique name for the new brush.");
         }
         self.entries.push(recipe);
@@ -128,6 +193,57 @@ impl Shelf {
 mod tests {
     use super::*;
     use crate::brush::Quality;
+
+    #[test]
+    fn previous_brush_toggles_and_restores_working_size() {
+        let mut shelf = Shelf::default();
+        let mut brush = shelf.active().brush;
+        assert_eq!(shelf.previous_brush(), None);
+        brush.diameter = 31;
+        shelf.choose(1, &mut brush);
+        brush.diameter = 17;
+        shelf.choose(1, &mut brush);
+        let previous = shelf.previous_brush().unwrap();
+        assert_eq!(previous, 0);
+        shelf.choose(previous, &mut brush);
+        assert_eq!(brush.diameter, 31);
+        let previous = shelf.previous_brush().unwrap();
+        assert_eq!(previous, 1);
+        shelf.choose(previous, &mut brush);
+        assert_eq!(brush.diameter, 17);
+    }
+
+    #[test]
+    fn quick_slots_stay_put_and_replace_the_least_recent_brush() {
+        let mut shelf = Shelf::default();
+        let mut brush = shelf.active().brush;
+        assert_eq!(shelf.quick_indices(3), [0, 1, 2]);
+        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 5]);
+        for index in [2, 1, 0, 2] {
+            shelf.choose(index, &mut brush);
+        }
+        assert_eq!(shelf.quick_indices(3), [0, 1, 2]);
+        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 5]);
+
+        shelf.choose(7, &mut brush);
+        assert_eq!(shelf.quick_indices(3), [0, 7, 2]);
+        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 7]);
+        shelf.choose(2, &mut brush);
+        assert_eq!(shelf.quick_indices(3), [0, 7, 2]);
+        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 7]);
+        assert!(shelf.quick_indices(0).is_empty());
+    }
+
+    #[test]
+    fn starter_names_do_not_block_older_personal_recipes() {
+        let mut shelf = Shelf::default();
+        let recipe = Recipe::new("Hair lock", Brush::default()).unwrap();
+        let index = shelf.add(recipe.clone()).unwrap();
+        let mut loaded = Shelf::decode(&shelf.encode()).unwrap();
+        assert_eq!(loaded.entries()[index], recipe);
+        assert!(loaded.add(recipe).is_err());
+    }
+
     #[test]
     fn custom_brush_round_trip_preserves_live_ink() {
         let mut shelf = Shelf::default();
@@ -154,7 +270,10 @@ mod tests {
                 ..brush
             }
         );
-        assert_eq!(copy.pages(), 3);
+        assert_eq!(
+            copy.pages(),
+            copy.entries().len().div_ceil(Shelf::PAGE_SIZE)
+        );
         assert!(Shelf::decode(&encoded.replace("Petal\tRound\t37", "Petal\tRound\t999")).is_none());
     }
 }

@@ -164,7 +164,7 @@ fn store_new_brush_and_reopen_library_with_current_color() {
     assert_eq!(b.shelf.active().name, "Linen");
     assert_eq!(b.editor.session.brush.diameter, 23);
     assert_eq!(b.editor.session.brush.ink, [36, 90, 150, 255]);
-    assert_eq!(b.shelf.page, 2);
+    assert_eq!(b.shelf.page, b.shelf.pages() - 1);
 }
 
 #[test]
@@ -331,4 +331,93 @@ fn timed_pen_replay() {
             times[4999], times[9499]
         );
     }
+}
+
+#[test]
+fn pinch_never_fills_or_deletes_a_path() {
+    use super::widgets::PointerAreaAction::*;
+    let mut a = App::new();
+    a.editor.canvas.resize(xilem::kurbo::Size::new(800., 600.));
+    let point = Point::new(400., 300.);
+    let down = TouchPressed {
+        point,
+        pressure: 1.,
+    };
+    a.dispatch(Command::Fill);
+    a.pointer(down);
+    assert!(a.pending.is_none());
+    a.pointer(Cancelled);
+    assert!(a.pending.is_none());
+    a.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert!(a.pending.is_none());
+    a.dispatch(Command::VectorLayer);
+    let at = a.editor.canvas.document_point(point);
+    a.editor
+        .session
+        .add_path(vec![at, at + (40., 10.)])
+        .unwrap();
+    a.dispatch(Command::Eraser);
+    let before = a.editor.session.revision();
+    a.pointer(down);
+    a.pointer(Cancelled);
+    assert_eq!(a.editor.session.revision(), before);
+    a.pointer(down);
+    a.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert_ne!(a.editor.session.revision(), before);
+}
+
+#[test]
+fn flipping_the_pen_erases_then_restores_brush() {
+    use super::widgets::PointerAreaAction::*;
+    let mut a = App::new();
+    a.editor.canvas.resize(xilem::kurbo::Size::new(800., 600.));
+    let point = Point::new(400., 300.);
+    let at = a.editor.canvas.document_point(point);
+    let pixel = |a: &App| a.editor.session.document.sample(at.x as i32, at.y as i32);
+    a.pointer(Pressed {
+        point,
+        pressure: 1.,
+    });
+    a.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert_ne!(pixel(&a), [255; 4]);
+    a.pointer(EraserPressed {
+        point,
+        pressure: 1.,
+    });
+    a.pointer(Cancelled);
+    assert_ne!(pixel(&a), [255; 4]);
+    assert_eq!(a.editor.tool(), crate::editor::Tool::Brush);
+    a.pointer(EraserPressed {
+        point,
+        pressure: 1.,
+    });
+    a.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert_eq!(pixel(&a), [255; 4]);
+    assert_eq!(a.editor.tool(), crate::editor::Tool::Brush);
+}
+
+#[test]
+fn line_stabilization_tracks_each_brush_without_changing_recipe_or_art() {
+    let mut a = App::new();
+    for value in [35, 65, 90, 0, 35] {
+        a.dispatch(Command::Stabilize);
+        assert_eq!(a.editor.session.brush.smoothing, value);
+    }
+    a.select_brush(2);
+    a.dispatch(Command::PreviousBrush);
+    assert_eq!(a.editor.session.brush.smoothing, 35);
+    assert_eq!(a.shelf.active().brush.smoothing, 0);
+    assert!(!a.dirty());
 }

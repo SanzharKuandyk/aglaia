@@ -82,6 +82,34 @@ fn drag(root: &mut RenderRoot, start: Point, end: Point) {
     }));
 }
 
+fn pinch(root: &mut RenderRoot, center: Point) {
+    let finger = |id| PointerInfo {
+        pointer_id: PointerId::new(id),
+        persistent_device_id: None,
+        pointer_type: PointerType::Touch,
+    };
+    let at = |x| PointerState {
+        position: xilem::dpi::PhysicalPosition::new(center.x + x, center.y),
+        pressure: 0.5,
+        ..Default::default()
+    };
+    let contact = |id, x| PointerButtonEvent {
+        pointer: finger(id),
+        button: None,
+        state: at(x),
+    };
+    root.handle_pointer_event(PointerEvent::Down(contact(2, -25.)));
+    root.handle_pointer_event(PointerEvent::Down(contact(3, 25.)));
+    root.handle_pointer_event(PointerEvent::Move(PointerUpdate {
+        pointer: finger(3),
+        current: at(75.),
+        coalesced: vec![],
+        predicted: vec![],
+    }));
+    root.handle_pointer_event(PointerEvent::Up(contact(3, 75.)));
+    root.handle_pointer_event(PointerEvent::Up(contact(2, -25.)));
+}
+
 #[test]
 fn native_layout_and_canvas_input() {
     let runtime = Arc::new(
@@ -89,7 +117,7 @@ fn native_layout_and_canvas_input() {
             .build()
             .unwrap(),
     );
-    for (width, height) in [(1280, 800), (850, 560), (520, 560)] {
+    for (width, height) in [(1280, 800), (1160, 720), (850, 560), (680, 560), (520, 560)] {
         let mut ctx = ViewCtx::new(Arc::new(Local), runtime.clone());
         let mut app = App::new();
         let mut view = AppRootView(content(&app), App::event);
@@ -206,16 +234,53 @@ fn native_layout_and_canvas_input() {
         assert_eq!(app.editor.session.past().len(), 1);
         app.dispatch(Undo);
         assert!(!app.dirty());
+        if width == 1280 {
+            app.dispatch(Brush);
+            for mode in [crate::app::TouchMode::Navigate, crate::app::TouchMode::Draw] {
+                app.pen.settings.touch = mode;
+                app.editor.canvas.fit();
+                pump(&mut root, &mut app);
+                let before = app.editor.canvas.viewport.zoom();
+                pinch(&mut root, p);
+                pump(&mut root, &mut app);
+                assert!((app.editor.canvas.viewport.zoom() - before * 2.).abs() < 1e-6);
+                assert!(!app.editor.busy());
+                assert!(!app.dirty());
+                assert_eq!(app.editor.session.document.tile_count(), 0);
+            }
+            app.pen.settings.touch = crate::app::TouchMode::Navigate;
+        }
         for command in [
             Line, Rectangle, Ellipse, Fill, Object, PickLayer, Select, Lasso, Brush, LayerMenu,
-            Reference, Resize, Brushes, Studio, History, QuickKeys, Colors, Rename, Library,
-            Export, New, Home, Training,
+            Reference, Tablet, Resize, Brushes, Studio, History, QuickKeys, Colors, Rename,
+            Library, Export, New, Home, Training,
         ] {
             app.overlay = Overlay::None;
             app.dispatch(command);
             pump(&mut root, &mut app);
             controls.clear();
             inspect(root.get_subwindow_root(0), bounds, &mut controls);
+            if command == Studio {
+                app.test_pad.manual = true;
+                pump(&mut root, &mut app);
+                controls.clear();
+                inspect(root.get_subwindow_root(0), bounds, &mut controls);
+                let pad = controls
+                    .iter()
+                    .find(|(name, _)| name.starts_with("Brush test area"))
+                    .unwrap()
+                    .1;
+                drag(
+                    &mut root,
+                    pad.center() - (xilem::kurbo::Vec2::new(90., 10.)),
+                    pad.center() + (90., 10.),
+                );
+                pump(&mut root, &mut app);
+                assert!(!app.dirty());
+                controls.clear();
+                inspect(root.get_subwindow_root(0), bounds, &mut controls);
+                assert!(controls.iter().any(|(name, _)| name == "Replay"));
+            }
             if command == Home {
                 app.home_preview = true;
                 pump(&mut root, &mut app);

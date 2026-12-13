@@ -12,6 +12,7 @@ use std::{
 };
 
 pub enum Request {
+    WriteTablet(String),
     WriteActivity(String),
     WriteKeys(String),
     WriteBrushes(String),
@@ -38,6 +39,8 @@ pub enum SaveMode {
 
 #[derive(Debug)]
 pub enum Reply {
+    TabletLoaded(String),
+    TabletWritten(io::Result<()>),
     ActivityLoaded(io::Result<String>),
     ActivityWritten(io::Result<()>),
     BrushesLoaded(io::Result<String>),
@@ -97,6 +100,7 @@ impl Request {
                 transparent,
             } => Ok(export_png(&doc, &path, transparent)),
             Self::Fill(job) => Ok(Reply::Filled(job.run())),
+            Self::WriteTablet(text) => Ok(Reply::TabletWritten(store_text("tablet.v1", &text))),
             Self::WriteActivity(text) => {
                 Ok(Reply::ActivityWritten(store_text("activity.v1", &text)))
             }
@@ -139,6 +143,9 @@ fn read_text(file: &str, limit: u64) -> io::Result<String> {
         return Err(io::Error::other("Settings file too large"));
     }
     Ok(text)
+}
+pub fn load_tablet() -> io::Result<String> {
+    read_text("tablet.v1", 128)
 }
 pub fn load_activity() -> io::Result<String> {
     read_text("activity.v1", 1_048_576)

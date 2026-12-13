@@ -159,7 +159,11 @@ pub(super) fn picker(app: &App, locked: bool) -> impl WidgetView<App> + use<> {
     let value = Hsv::from_ink(ink, app.last_hue, app.last_saturation);
     let height = if app.short { 110. } else { 162. };
     let wheel = Wheel::new(height);
-    let input = PointerAreaView(move |a: &mut App, action| wheel.update(a, action), None);
+    let input = PointerAreaView(
+        move |a: &mut App, action| wheel.update(a, action),
+        None,
+        None,
+    );
     let swatches = app
         .palette
         .into_iter()

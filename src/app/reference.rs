@@ -114,7 +114,8 @@ fn pointer(app: &mut App, event: PointerAreaAction) {
     }
     let reference = &mut app.reference;
     match event {
-        PointerAreaAction::Pressed { point, .. } => {
+        PointerAreaAction::Pressed { point, .. }
+        | PointerAreaAction::TouchPressed { point, .. } => {
             reference.drag = Some(Drag {
                 start: point,
                 last: point,
@@ -130,6 +131,16 @@ fn pointer(app: &mut App, event: PointerAreaAction) {
                 app.editor.session.brush.ink = ink;
             }
         }
+        PointerAreaAction::Navigate {
+            anchor,
+            factor,
+            delta,
+            ..
+        } => {
+            reference.zoom_at(anchor, factor);
+            reference.offset += delta
+        }
+        PointerAreaAction::SampleInk { .. } | PointerAreaAction::EraserPressed { .. } => {}
         PointerAreaAction::Cancelled => reference.drag = None,
         PointerAreaAction::Zoom { anchor, factor } => reference.zoom_at(anchor, factor),
     }
@@ -152,7 +163,7 @@ pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
                 }
             })
             .alt_text("Reference image. Click to sample a color, drag to pan, scroll to zoom."),
-            PointerAreaView(pointer, None),
+            PointerAreaView(pointer, None, None),
         )),
     );
 

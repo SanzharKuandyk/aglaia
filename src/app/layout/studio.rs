@@ -49,14 +49,17 @@ fn sample(brush: Brush) -> Document {
             s.extend_pressure(p, pressure).unwrap();
         }
     }
-    s.finish();
+    s.finish_sample();
     s.document
 }
 
-pub(super) fn preview(mut brush: Brush) -> impl WidgetView<App> {
+pub(super) fn preview(brush: Brush) -> impl WidgetView<App> {
+    named_preview(brush, "Pressure stroke".to_owned())
+}
+pub(super) fn named_preview(mut brush: Brush, name: String) -> impl WidgetView<App> {
     brush.ink = [232, 240, 242, 255];
-    xilem::core::memoize(brush, |&brush| {
-        let doc = sample(brush);
+    xilem::core::memoize((brush, name), |(brush, name)| {
+        let doc = sample(*brush);
         canvas(move |_: &mut App, _, scene, size| {
             use xilem::{kurbo::Affine, masonry::imaging::Painter};
             let scale = (size.width / 324.).min(size.height / 108.);
@@ -73,7 +76,7 @@ pub(super) fn preview(mut brush: Brush) -> impl WidgetView<App> {
                 size.to_rect(),
             );
         })
-        .alt_text("Pressure stroke")
+        .alt_text(name.clone())
     })
 }
 
@@ -112,11 +115,12 @@ pub(super) fn grid(app: &App) -> impl WidgetView<App> + use<> {
                 .map(|&(index, recipe)| {
                     let selected = shelf.active == index;
                     let ink = if selected { MINT } else { FG };
-                    let working = if selected {
-                        app.editor.session.brush.diameter
+                    let settings = if selected {
+                        app.editor.session.brush
                     } else {
-                        shelf.saved_size(index)
+                        shelf.saved_brush(index)
                     };
+                    let working = settings.diameter;
                     let size = if working == recipe.brush.diameter {
                         format!("{working} px")
                     } else {
@@ -125,7 +129,7 @@ pub(super) fn grid(app: &App) -> impl WidgetView<App> + use<> {
                     let name = recipe.name.chars().take(16).collect::<String>();
                     button(
                         flex_col((
-                            sized_box(preview(recipe.brush)).height(47.px()),
+                            sized_box(preview(settings)).height(47.px()),
                             label(name).text_size(13.).color(ink),
                             label(size).text_size(11.).color(MUTED),
                         ))
@@ -194,15 +198,27 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         (Tip::Wash, "Wash"),
         (Tip::Flat, "Flat"),
         (Tip::Air, "Air"),
-        (Tip::Rake, "Hair"),
+        (Tip::Pastel, "Pastel"),
+        (Tip::Rake, "Rake"),
+        (Tip::Lock, "Lock"),
+        (Tip::Silk, "Silk"),
+        (Tip::Shine, "Shine"),
+        (Tip::Flick, "Flick"),
     ];
     let tips = tips
-        .into_iter()
-        .map(|(tip, name)| {
-            control(name, brush.tip == tip, move |a| {
-                adjust(a, |b| *b = b.preset(tip))
-            })
-            .flex(1.)
+        .chunks(6)
+        .map(|row| {
+            flex_row(
+                row.iter()
+                    .map(|&(tip, name)| {
+                        control(name, brush.tip == tip, move |a| {
+                            adjust(a, |b| *b = b.preset(tip))
+                        })
+                        .flex(1.)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .gap(5.px())
         })
         .collect::<Vec<_>>();
     let qualities = [
@@ -220,20 +236,39 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         })
         .collect::<Vec<_>>();
     dialog(
-        496.,
+        532.,
         flex_col((
             flex_row((
                 label("Create brush").text_size(19.).color(FG),
                 FlexSpacer::Flex(1.),
-                label("Pressure preview").text_size(13.).color(MUTED),
+                (app.test_pad.manual && app.test_pad.can_replay()).then(|| {
+                    control("Replay", false, move |a| {
+                        if let Err(error) = a.test_pad.replay(brush) {
+                            a.notice = error.into();
+                        }
+                    })
+                }),
+                app.test_pad
+                    .manual
+                    .then(|| control("Clear", false, |a| a.test_pad.clear())),
+                control("Sample", !app.test_pad.manual, |a| {
+                    a.test_pad.manual = false;
+                    a.test_pad.cancel()
+                }),
+                control("Draw", app.test_pad.manual, |a| a.test_pad.manual = true),
             )),
             xilem::view::text_input(app.brush_name.clone(), |a: &mut App, v| a.brush_name = v)
                 .placeholder("New brush name"),
-            flex_row(tips).gap(6.px()),
-            sized_box(preview(brush))
-                .height(64.px())
-                .background_color(BASE)
-                .corner_radius(8.px()),
+            tips,
+            if app.test_pad.manual {
+                try_brush::pad(brush).boxed()
+            } else {
+                sized_box(preview(brush))
+                    .height(80.px())
+                    .background_color(BASE)
+                    .corner_radius(8.px())
+                    .boxed()
+            },
             parameter("Size · px", brush.diameter, 1., 128., |b, v| {
                 b.diameter = v
             }),
@@ -249,7 +284,7 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
             parameter("Grain", brush.grain as u32, 0., 100., |b, v| {
                 b.grain = v as u8
             }),
-            parameter("Smooth", brush.smoothing as u32, 0., 100., |b, v| {
+            parameter("Stabilize", brush.smoothing as u32, 0., 100., |b, v| {
                 b.smoothing = v as u8
             }),
             flex_row(quality).gap(6.px()),
@@ -263,34 +298,9 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
             .gap(6.px()),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(8.px()),
+        .gap(6.px()),
     )
 }
 
-#[test]
-fn distinct_library_samples() {
-    let mut samples = std::collections::HashSet::new();
-    for recipe in crate::brush::Shelf::default().entries() {
-        let doc = sample(recipe.brush);
-        let pixels: Vec<_> = (0..doc.height)
-            .flat_map(|y| (0..doc.width).map(move |x| (x, y)))
-            .map(|(x, y)| doc.layers[0].pixel(x as i32, y as i32).unwrap_or_default()[3])
-            .collect();
-
-        assert!(pixels.iter().any(|v| *v > 0));
-        assert!(samples.insert(pixels));
-    }
-}
-
-#[test]
-#[ignore = "regenerate the small Figma sample set explicitly"]
-fn export_stroke_swatches() {
-    for (id, recipe) in crate::brush::Shelf::default().entries().iter().enumerate() {
-        let brush = Brush {
-            ink: [232, 240, 242, 255],
-            ..recipe.brush
-        };
-        let file = std::fs::File::create(format!("target/insomnia-swatch-{id}.png")).unwrap();
-        crate::workspace::export::png(&sample(brush), true, file).unwrap();
-    }
-}
+#[cfg(test)]
+mod tests;

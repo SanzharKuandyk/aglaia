@@ -1,3 +1,6 @@
+mod tablet;
+mod try_brush;
+pub(super) use try_brush::TestPad;
 mod activity;
 mod color;
 mod frame;
@@ -79,6 +82,7 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
             .as_ref()
             .map(|p| training::save(app, p).boxed()),
         Overlay::Brushes => Some(studio::grid(app).boxed()),
+        Overlay::Tablet => Some(tablet::content(app).boxed()),
         Overlay::Colors => Some(mixer::content(app).boxed()),
         Overlay::Reference => Some(super::reference::dialog_view(app).boxed()),
         Overlay::Timeline => Some(dialogs::timeline(app).boxed()),
@@ -208,6 +212,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             })
         }),
         FlexSpacer::Flex(1.),
+        (drawing && app.roomy).then(|| tab("Pen", false, Tablet)),
         (drawing && !app.narrow).then(|| tab("Ref", app.reference.visible, ToggleReference)),
         tab(
             if app.compact { "Keys" } else { "Quick keys" },

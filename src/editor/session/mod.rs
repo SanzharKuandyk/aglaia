@@ -24,6 +24,7 @@ pub struct Session {
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
     filtered: Option<Sample>,
+    view_scale: f64,
     history: History,
     next_id: u32,
     pub selection: Option<Selection>,
@@ -42,6 +43,7 @@ impl Session {
             brush: Brush::default(),
             stroke: None,
             filtered: None,
+            view_scale: 1.,
             history: History::default(),
             next_id,
             selection: None,
@@ -62,9 +64,18 @@ impl Session {
         self.begin_pressure(at, 1.)
     }
     pub fn begin_pressure(&mut self, at: Point, pressure: f64) -> Result<(), &'static str> {
+        self.begin_at_scale(at, pressure, 1.)
+    }
+    pub fn begin_at_scale(
+        &mut self,
+        at: Point,
+        pressure: f64,
+        view_scale: f64,
+    ) -> Result<(), &'static str> {
         if self.drawing() || !self.contains(at) {
             return Ok(());
         }
+        self.view_scale = view_scale;
         let mut brush = self.brush;
         match self.tool {
             Tool::Picker => {
@@ -140,9 +151,14 @@ impl Session {
             }
             return self.add_path(points);
         }
+        let mut brush = self.brush;
+        if tool != Tool::Line && brush.tip.directional() {
+            // Closed contours need a seamless join, without a pen-up taper.
+            brush.tip = crate::brush::Tip::Round;
+        }
         let mut stroke = Stroke::new(
             self.active,
-            self.brush,
+            brush,
             self.document.tile_count(),
             self.selection.clone(),
         );
@@ -186,7 +202,10 @@ impl Session {
             && self.tool == Tool::Brush
             && let Some(last) = self.filtered
         {
-            sample = sample.stabilized(last, self.brush.smoothing);
+            sample = sample.stabilized(last, self.brush.smoothing, self.view_scale);
+        }
+        if released {
+            stroke.prepare_release(sample);
         }
         self.filtered = Some(sample);
         if let Err(e) = stroke.paint(&mut self.document, sample) {
@@ -194,6 +213,13 @@ impl Session {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Keep pixels on the disposable pressure pad without retaining undo tiles.
+    pub(crate) fn finish_sample(&mut self) {
+        if let Some(stroke) = self.stroke.take() {
+            stroke.finish(&mut self.document);
+        }
     }
 
     pub fn finish(&mut self) {

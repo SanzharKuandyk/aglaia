@@ -6,14 +6,7 @@ use crate::{
 use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
 
 impl App {
-    pub(super) fn pointer(&mut self, action: PointerAreaAction) {
-        let practice = self.page == Page::Training && self.practice.is_some();
-        if (!practice && self.page != Page::Canvas)
-            || !matches!(self.overlay, Overlay::None)
-            || matches!(self.pending, Some(Command::Open | Command::Fill))
-        {
-            return;
-        }
+    pub(super) fn canvas_pointer(&mut self, action: PointerAreaAction, practice: bool) {
         if let PointerAreaAction::Pressed { point, .. } = action {
             self.notice.clear();
             if !practice && self.held_key.is_none() && std::mem::take(&mut self.picking_layer) {
@@ -70,6 +63,8 @@ impl App {
                 self.picking_layer = false;
                 self.held_key = None;
                 self.home_preview = false;
+                self.test_pad.cancel();
+                self.restore_pen_tool();
                 self.color_drag = None;
                 self.drawing_editor().cancel()
             }
@@ -83,6 +78,7 @@ impl App {
     }
 
     fn key(&mut self, e: KeyboardEvent) {
+        self.pen.cancel_tap();
         if e.key == Key::Named(NamedKey::Escape) {
             if self.pending == Some(Command::Reference)
                 && matches!(self.overlay, Overlay::Reference)
@@ -106,6 +102,8 @@ impl App {
                     self.show_inspector = false
                 }
             }
+            self.test_pad.cancel();
+            self.restore_pen_tool();
             self.overlay = Overlay::None;
             self.drawing_editor().cancel();
             return;
