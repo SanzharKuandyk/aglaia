@@ -7,72 +7,24 @@ use xilem::{
     masonry::imaging::{Painter, record::Scene},
 };
 
+use crate::app::widgets::handles::{Drag, Handles};
 use crate::document::{
     PlacedImage, Placement,
     image::{MAX_SCALE, MIN_SCALE},
 };
 
-const HIT_RADIUS: f64 = 9.;
-const STEM: f64 = 26.;
-
-struct Handles {
-    corners: [Point; 4],
-    top: Point,
-    rotation: Point,
-}
-
-impl Handles {
-    fn new(image: &PlacedImage, zoom: f64) -> Self {
-        let rect = image.rect();
-        let transform = image.transform();
-        let corners = [
-            rect.origin(),
-            Point::new(rect.x1, 0.),
-            Point::new(rect.x1, rect.y1),
-            Point::new(0., rect.y1),
-        ]
-        .map(|p| transform * p);
-        let top = corners[0].midpoint(corners[1]);
-        let rotation = top + (top - image.placement.center).normalize() * (STEM / zoom);
-        Self {
-            corners,
-            top,
-            rotation,
-        }
-    }
-}
-
-enum Drag {
-    Move,
-    Scale { pivot: Point },
-    Rotate,
-}
-
 pub(super) struct ImageDrag {
     start: Point,
     original: Placement,
-    mode: Drag,
+    pub mode: Drag,
     pub preview: Placement,
 }
 
 impl ImageDrag {
     pub fn begin(image: &PlacedImage, at: Point, zoom: f64) -> Option<Self> {
         let handles = Handles::new(image, zoom);
-        let hit = |p: Point| p.distance(at) * zoom <= HIT_RADIUS;
         let original = image.placement;
-        let mode = if hit(handles.rotation) {
-            Drag::Rotate
-        } else if let Some(i) = handles.corners.iter().position(|&p| hit(p))
-            && at.distance(original.center) * zoom > HIT_RADIUS * 0.5
-        {
-            Drag::Scale {
-                pivot: handles.corners[(i + 2) % 4],
-            }
-        } else if image.rect().contains(image.transform().inverse() * at) || hit(original.center) {
-            Drag::Move
-        } else {
-            return None;
-        };
+        let mode = handles.hit(at, zoom)?;
         Some(Self {
             start: at,
             original,

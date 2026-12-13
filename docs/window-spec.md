@@ -34,6 +34,14 @@ Ctrl+S on a new drawing opens [Save project](https://www.figma.com/design/DZ9BaW
 
 During drawing, messages use the footer when visible. P opens the brush library. Escape restores the current tool and the mouse footprint at the current pointer position. A lifted stylus stays hidden until another pen event.
 
+## Pointer and dock behavior
+
+- [Home confirmation](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=25-36431) keeps the originating page mounted under the scrim. The user should still recognize the project list, current folder, and scroll position. Cancel returns to that view.
+- Hold the middle mouse button and drag to pan the canvas or the reference under the pointer. The cursor closes into a hand. Releasing the button returns to the drawing tool without making a mark or sampling a color.
+- [Image transform](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=22-34201) uses a move cursor inside the image, a directional resize cursor on each corner and a grab cursor on the rotation handle. The projected diagonal determines the cursor, including after a mirror or camera rotation. Scale stays proportional.
+- [Blend](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=25-35741) displays the active mode and opens a list with a checkmark. Normal uses the original colors. Multiply darkens underlying color and Screen lightens it. Select a mode directly or use the existing cycling shortcut. The padlock toggles layer protection independently.
+- [Layer drag](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=25-36086) keeps the source under the pointer. Adjacent rows shift one slot over 120 ms using a cubic ease-out. The model changes on release. The eye stays a separate action. Drag within a row by fewer than three logical pixels to select without reordering.
+
 ## Numeric controls
 
 [Control states in Figma](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=18-14568) cover normal, focused and numeric entry. The toolbar, Layers, brush constructor, pressure settings, mixer and layout editor use the same interaction.
@@ -114,7 +122,7 @@ Open Quick keys with Ctrl+K. Type to filter the active category by name or short
 
 1. Open a portrait or character template. Pin a reference and block proportions with Pencil. Flip the view regularly. Reduce sketch opacity before linework.
 2. Use Ink nib or Contour on raster for pressure-varying lines. Choose a vector layer with comma then V for paths you expect to reposition. Current vectors use a uniform width per path. Protect finished inks with comma then K.
-3. Create a raster layer below inks. Drag a layer name or thumbnail to the insertion line and release to record one reorder. Esc cancels the drag. Ctrl+[ and Ctrl+] move one position. V toggles visibility, Ctrl+J duplicates the active layer and Delete removes it. Fill closed regions using Visible layers. For open contours use a lasso. Comma then D locks transparent pixels for recoloring flats.
+3. Create a raster layer below inks. Drag a layer name, grip or thumbnail into position and release to record one reorder. Esc cancels the drag. Ctrl+[ and Ctrl+] move one position. V toggles visibility, Ctrl+J duplicates the active layer and Delete removes it. Fill closed regions using Visible layers. For open contours use a lasso. Comma then D locks transparent pixels for recoloring flats.
 4. Select the silhouette with comma then O. Add Shadows with comma then S. Use Cel shadow to separate light from dark, Contact shade for occlusion, Soft shadow for gradients. Add Lights with comma then I. Reserve Rim light for narrow accents and Light bloom for soft transitions. Comma then M cycles Normal, Multiply and Screen. The presets are starting values. No automatic subject detection runs.
 5. Save the editable .insomnia project. Export a PNG for delivery. Keep a layered master if you expect revisions. JPEG, PSD, CLIP and OpenRaster interchange remain future work.
 

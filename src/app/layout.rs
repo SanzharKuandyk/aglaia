@@ -5,7 +5,7 @@ use xilem::{
     core::lens,
     masonry::{
         layout::{AsUnit, Dim, UnitPoint},
-        properties::{Padding, types::CrossAxisAlignment},
+        properties::{BoxShadow, Padding, types::CrossAxisAlignment},
     },
     style::Style,
     view::{
@@ -15,6 +15,7 @@ use xilem::{
 };
 
 use crate::{
+    app::widgets::backdrop::Backdrop,
     config::Command::{self, *},
     editor::Tool,
     workspace::Location,
@@ -55,6 +56,13 @@ pub(super) use studio::PreviewCache;
 pub(super) use try_brush::TestPad;
 
 pub(super) const BASE: Color = Color::from_rgb8(20, 22, 25);
+const BUTTON_FACE: Color = Color::from_rgb8(48, 55, 65);
+const BUTTON_EDGE: Color = Color::from_rgb8(66, 76, 90);
+
+fn floating_shadow() -> BoxShadow {
+    BoxShadow::new(Color::from_rgba8(0, 0, 0, 92), (0., 4.)).blur(9.px())
+}
+
 pub(super) const RAISED: Color = Color::from_rgb8(39, 43, 49);
 pub(super) const FG: Color = Color::from_rgb8(241, 244, 246);
 pub(super) const MUTED: Color = Color::from_rgb8(175, 184, 195);
@@ -187,8 +195,6 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         settings::content(app).boxed()
     } else if app.page == Page::Training {
         training::content(app).boxed()
-    } else if modal && !matches!(app.overlay, Overlay::Project(_)) {
-        sized_box(label(" ")).background_color(BASE).boxed()
     } else {
         home::content(app).boxed()
     };
@@ -219,7 +225,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     });
     let dim = modal.then(|| {
         xilem::view::canvas(|_: &mut App, _, scene, size| {
-            Painter::new(scene).fill_rect(size.to_rect(), Color::from_rgba8(9, 11, 15, 174));
+            Painter::new(scene).fill_rect(size.to_rect(), Color::from_rgba8(9, 11, 15, 138));
         })
         .alt_text("Dialog backdrop")
     });
@@ -236,7 +242,15 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
             app.roomy = size.width >= 1160.;
             app.short = size.height < 680.;
         },
-        zstack((shell, toast, dim, overlay)),
+        zstack((
+            Backdrop {
+                page: shell,
+                covered: modal,
+            },
+            toast,
+            dim,
+            overlay,
+        )),
     )
 }
 
@@ -364,7 +378,8 @@ fn modal(width: f64, height: Dim, view: impl WidgetView<App>) -> impl WidgetView
         .padding(20.px())
         .background_color(panel_bg())
         .corner_radius(12.px())
-        .border(RAISED, 1.px())
+        .border(BUTTON_EDGE, 1.px())
+        .box_shadow(floating_shadow())
 }
 
 fn new_document(app: &App) -> impl WidgetView<App> + use<> {

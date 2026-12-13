@@ -74,6 +74,12 @@ impl EditorScreen {
                     }
                 }
             }
+            Gesture::Pan(previous) => {
+                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                    self.canvas.pan(*point - *previous);
+                    *previous = *point;
+                }
+            }
             Gesture::Image(drag) => {
                 if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
                     drag.update(self.canvas.document_point(*point));
@@ -92,6 +98,7 @@ impl EditorScreen {
     pub fn handle(&mut self, event: PointerAreaAction) -> Result<(), &'static str> {
         use PointerAreaAction::*;
         match event {
+            PanPressed { point } if !self.busy() => self.gesture = Gesture::Pan(point),
             Pressed { point, pressure } if !self.busy() => {
                 self.gesture = self.press(point, pressure)?
             }

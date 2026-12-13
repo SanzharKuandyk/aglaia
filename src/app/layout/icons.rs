@@ -35,6 +35,11 @@ pub(super) enum Icon {
     Down,
     ChevronLeft,
     ChevronRight,
+    ChevronDown,
+    Lock,
+    Unlock,
+    Grip,
+    Check,
     Add,
     Bin,
     MoveProject,
@@ -101,6 +106,11 @@ impl Icon {
             Self::Up => "M12 20 V4 M5 11 L12 4 L19 11",
             Self::Down => "M12 4 V20 M5 13 L12 20 L19 13",
             Self::ChevronLeft => "M15 5 L9 12 L15 19",
+            Self::ChevronDown => "M5 9 L12 16 L19 9",
+            Self::Lock => "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 V10 M12 15 V17",
+            Self::Unlock => "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 M12 15 V17",
+            Self::Grip => "M9 5 V6 M15 5 V6 M9 11 V12 M15 11 V12 M9 17 V18 M15 17 V18",
+            Self::Check => "M4 12 L9 17 L20 6",
             Self::ChevronRight => "M9 5 L15 12 L9 19",
             Self::Layers => "M2 8 L12 3 L22 8 L12 13 Z M2 12 L12 17 L22 12 M2 16 L12 21 L22 16",
             Self::MoveProject => {
@@ -223,6 +233,11 @@ mod tests {
             Keyboard,
             ChevronLeft,
             ChevronRight,
+            ChevronDown,
+            Lock,
+            Unlock,
+            Grip,
+            Check,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())
         }

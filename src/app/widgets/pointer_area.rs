@@ -42,6 +42,9 @@ pub enum PointerAreaAction {
         anchor: Point,
         factor: f64,
     },
+    PanPressed {
+        point: Point,
+    },
     TouchPressed {
         point: Point,
         pressure: f64,
@@ -181,6 +184,11 @@ impl PointerArea {
     }
 
     fn cursor_icon(&self) -> CursorIcon {
+        if let (Some(PointerCursor::Transform(handles)), Some(at)) =
+            (self.cursor, self.cursor_at.get())
+        {
+            return handles.cursor(at);
+        }
         self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
             cursor.icon(self.contact.is_some())
         })
@@ -239,7 +247,11 @@ impl PointerArea {
             _ => return,
         };
         // Keep the last position for tool changes without sending an App action for hover.
+        let old_icon = self.cursor_icon();
         if self.cursor_at.replace(at) != at {
+            if old_icon != self.cursor_icon() {
+                ctx.request_cursor_icon_change();
+            }
             if cursor.has_footprint() {
                 ctx.request_paint_only();
             }
@@ -433,6 +445,9 @@ impl Widget for PointerArea {
                 },
             ) if (self.contact.is_none() || !ctx.is_pointer_capture_target())
                 && (*button == Some(PointerButton::Primary)
+                    || (self.wheel_zoom
+                        && *button == Some(PointerButton::Auxiliary)
+                        && pointer.pointer_type == PointerType::Mouse)
                     || (self.touch_mode.is_some()
                         && *button == Some(PointerButton::PenEraser))
                     || (button.is_none()
@@ -460,7 +475,9 @@ impl Widget for PointerArea {
                 self.capture_interrupted = false;
                 self.pressure = pressure(*pointer, state.pressure);
                 let point = position(ctx, ctx.local_position(state.position));
-                let action = if *button == Some(PointerButton::PenEraser) {
+                let action = if *button == Some(PointerButton::Auxiliary) {
+                    PointerAreaAction::PanPressed { point }
+                } else if *button == Some(PointerButton::PenEraser) {
                     PointerAreaAction::EraserPressed {
                         point,
                         pressure: self.pressure,

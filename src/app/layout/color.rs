@@ -217,7 +217,19 @@ pub(super) fn picker(
                 .text_size(12.)
                 .color(FG),
             FlexSpacer::Flex(1.),
-            tab("Mixer", false, Colors),
+            button(
+                flex_row((
+                    sized_box(icons::symbol(Icon::Settings, "Color mixer", false)).dims(14.px()),
+                    label("Mixer").text_size(12.).color(FG),
+                ))
+                .gap(5.px()),
+                |a: &mut App| a.dispatch(Colors),
+            )
+            .height(24.px())
+            .padding(Padding::from_vh(3.px(), 6.px()))
+            .background_color(BUTTON_FACE)
+            .border(BUTTON_EDGE, 1.px())
+            .corner_radius(6.px()),
         ))
         .gap(6.px())
         .height(PICKER_HEADER.px()),

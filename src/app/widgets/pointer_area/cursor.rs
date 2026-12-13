@@ -3,6 +3,8 @@ use xilem::kurbo::{Circle, Point, Rect, Stroke};
 use xilem::masonry::core::CursorIcon;
 use xilem::masonry::imaging::Painter;
 
+use crate::app::widgets::handles::Handles;
+
 // Below this radius the outline would cover the hotspot. Keep the crosshair.
 const MIN_RING_RADIUS: f64 = 2.;
 const OUTLINE_WIDTH: f64 = 2.5;
@@ -12,6 +14,7 @@ pub enum PointerCursor {
     Brush(f64),
     Eraser(f64, Color),
     Icon(CursorIcon),
+    Transform(Handles),
 }
 
 impl PointerCursor {
@@ -19,6 +22,7 @@ impl PointerCursor {
         match self {
             Self::Icon(CursorIcon::Grab) if pressed => CursorIcon::Grabbing,
             Self::Icon(icon) => icon,
+            Self::Transform(_) => CursorIcon::Default,
             Self::Brush(_) | Self::Eraser(..) => CursorIcon::Crosshair,
         }
     }
@@ -36,7 +40,7 @@ impl PointerCursor {
         let (radius, accent, width) = match self {
             Self::Brush(radius) => (radius, Color::WHITE, 1.),
             Self::Eraser(radius, color) => (radius, color, 1.5),
-            Self::Icon(_) => return,
+            Self::Transform(_) | Self::Icon(_) => return,
         };
         let ring = Circle::new(center, radius);
         painter.push_fill_clip(bounds);

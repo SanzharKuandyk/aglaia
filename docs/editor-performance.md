@@ -40,12 +40,23 @@ A local Windows run of `timed_native_drags` used a 1280 × 800 logical window, a
 | Drag and scroll | A swap breaks intermediate layer order. Generic pointer widgets consumed wheel input even when they ignored zoom. | Preview insertion on movement. Commit one reversible insertion on release. Use swap only for layout panels. Only zoomable surfaces consume wheel events. |
 | Undo memory | Recounting every retained change on each edit could revisit large detached vector layers repeatedly. | Charge the incoming history entry, account for the changed inverse on undo and redo, and subtract discarded entries. The existing estimate counts payloads, including shared data, and differs from process memory. |
 
+## Dragging and motion
+
+The pinned Xilem checkout already provides the necessary primitives. Masonry delivers [animation frames](https://github.com/linebender/xilem/blob/f554cd3/masonry_core/src/core/widget.rs) and [widget transforms](https://github.com/linebender/xilem/blob/f554cd3/masonry_core/src/core/contexts.rs). [Understory event state](https://github.com/forest-rs/understory/tree/main/understory_event_state) also provides drag tracking. Its input is precomputed pointer and target information. Adding a second gesture manager would duplicate pointer capture here. No additional dependency is required.
+
+- `app/layout/layer_drag.rs` converts a window-space movement into a proposed insertion index. The captured row follows the pointer directly. A layer's document index increases upwards, while screen coordinates increase downwards.
+- `app/widgets/slide.rs` moves the neighboring rows by one slot. Retargeting starts from the current interpolated offset. A frame only changes the widget transform. No tick enters the App message queue. A drop resets offsets because the stack now owns the final positions. Escape leaves the stack alone.
+- `app/widgets/handles.rs` defines image handles once. The pointer widget uses projected geometry for hover. The gesture uses the same hit test in document space and keeps its chosen mode until release. Middle mouse starts a pan gesture directly without changing the selected tool.
+- `app/widgets/backdrop.rs` keeps the page mounted but disables interaction when a modal is open. The scrim is a separate visual layer. Replacing the page with a blank widget would discard scroll state and force another layout on close.
+
+Run `cargo test --frozen app::layout::tests::geometry` to check that animation ticks and transform hover cause zero application rebuilds. The drag test also checks a neighboring row at an intermediate position and counts artwork scene builds. These are work-count checks. Measuring displayed smoothness still requires frame pacing data on the target device.
+
 ## Remaining risks in priority order
 
 1. **Input dispatch and first paint.** In `app/widgets/pointer_area.rs`, benchmark high-rate packets with coalesced samples and long, textured strokes. Record event count, packet length, slowest frame and p95/p99. Keep all pressure samples and preserve release ordering. If first open still stalls, give preview misses a placeholder and a completion event keyed by the brush recipe. Track the first visible stroke separately from opening the library.
 2. **Worker ownership.** `app/mod.rs` loads startup settings and the Home catalog before draining one job queue. A slow catalog or a modal picker can delay unrelated writes. `app/files.rs` infers foreground completion by excluding a list of background replies. Replace this with explicit foreground job IDs and a document generation on document-changing replies. Separate picker and preference work from ordered document writes. Test a late completion after switching documents and a close while writes are pending.
 3. **Large sparse canvases.** `render/mod.rs` scans every raster tile to find visible ones and looks up a layer for each retained image. Benchmark the same viewport with increasing offscreen tile counts and layer counts. Compare bounded column ranges in the existing ordered tile map and a single layer lookup per group. Keep the offscreen edge and reduced-zoom hatching tests as acceptance gates.
-4. **Large layer stacks.** The inspector still builds all rows inside a scrolling portal. Measure list construction with hundreds of layers. If needed, mount the visible interval plus a small margin and keep the captured source alive while scrolling. Dragging currently has no automatic edge scroll. Use the move commands or scroll the stack between moves.
+4. **Large layer stacks.** The inspector builds every row inside a scrolling portal. Measure list construction at the current 32-layer limit before increasing it. If needed, mount the visible interval plus a small margin and keep the captured source alive while scrolling. Dragging currently has no automatic edge scroll. Use the move commands or scroll the stack between moves.
 
 ## Manual checks outside the harness
 

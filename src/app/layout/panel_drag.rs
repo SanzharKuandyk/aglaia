@@ -15,7 +15,10 @@ use xilem::{
 
 use crate::app::{
     layouts::Panel,
-    widgets::{PointerAreaAction, PointerAreaView},
+    widgets::{
+        PointerAreaAction, PointerAreaView,
+        slide::{Offset, Slide},
+    },
 };
 
 use super::{App, BASE, accent};
@@ -82,13 +85,14 @@ pub(super) fn preview(
             (accent(), accent().with_alpha(0.1))
         };
         let surface = button(
-            zstack((
+            zstack((Slide(
                 sized_box(label(panel.label()).text_size(11.).color(outline))
                     .background_color(BASE)
                     .padding(Padding::from_vh(2.px(), 5.px()))
-                    .corner_radius(4.px())
-                    .alignment(UnitPoint::BOTTOM_RIGHT),
-            ))
+                    .corner_radius(4.px()),
+                Offset::Ease(if drop_target == Some(panel) { -6. } else { 0. }),
+            )
+            .alignment(UnitPoint::BOTTOM_RIGHT),))
             .dims(Dim::Stretch),
             move |a: &mut App| a.select_panel(panel),
         )

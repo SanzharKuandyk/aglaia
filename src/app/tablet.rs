@@ -102,6 +102,17 @@ impl App {
     }
 
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
+        if self.blend_open
+            && matches!(
+                action,
+                PointerAreaAction::Pressed { .. }
+                    | PointerAreaAction::PanPressed { .. }
+                    | PointerAreaAction::TouchPressed { .. }
+            )
+        {
+            self.blend_open = false;
+            return;
+        }
         let practice = self.page == Page::Training && self.practice.is_some();
         let ended = matches!(
             action,

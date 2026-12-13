@@ -14,7 +14,7 @@ use xilem::{
 use crate::App;
 use crate::app::TouchMode;
 use crate::app::preferences::Preferences;
-use crate::app::widgets::{PointerAreaView, PointerCursor};
+use crate::app::widgets::{PointerAreaView, PointerCursor, handles::Handles};
 use crate::document::Document;
 use crate::editor::Tool;
 use crate::render::{Images, draw_ink};
@@ -55,6 +55,9 @@ impl CanvasView {
         let radius =
             f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
         let cursor = match editor.tool() {
+            _ if matches!(editor.gesture, Gesture::Pan(_)) => {
+                PointerCursor::Icon(CursorIcon::Grabbing)
+            }
             Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
                 if !prefs.show_ring =>
             {
@@ -70,7 +73,23 @@ impl CanvasView {
             Tool::Zoom => PointerCursor::Icon(CursorIcon::ZoomIn),
             Tool::Hand => PointerCursor::Icon(CursorIcon::Grab),
             Tool::Rotate => PointerCursor::Icon(CursorIcon::AllScroll),
-            Tool::Object => PointerCursor::Icon(CursorIcon::Move),
+            Tool::Object => {
+                let layer = editor.session.current_layer();
+                let camera = editor.canvas.transform();
+                if let Gesture::Image(drag) = &editor.gesture {
+                    PointerCursor::Icon(drag.mode.cursor(drag.preview.center, camera))
+                } else if let Some(image) = layer.image() {
+                    if layer.visible && !layer.locked {
+                        PointerCursor::Transform(
+                            Handles::new(image, editor.canvas.viewport.zoom()).projected(camera),
+                        )
+                    } else {
+                        PointerCursor::Icon(CursorIcon::NotAllowed)
+                    }
+                } else {
+                    PointerCursor::Icon(CursorIcon::Move)
+                }
+            }
             Tool::Picker => PointerCursor::Icon(CursorIcon::Cell),
             Tool::Fill | Tool::Select | Tool::Lasso => PointerCursor::Icon(CursorIcon::Crosshair),
         };

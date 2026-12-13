@@ -43,6 +43,7 @@ impl App {
         {
             return;
         }
+        self.blend_open = false;
         self.collection.starting = false;
         self.pen.cancel_tap();
         self.picking_layer =

@@ -6,22 +6,25 @@ use xilem::{
     kurbo::{Affine, BezPath, Point, Rect, Stroke},
     masonry::{
         imaging::Painter,
-        layout::{AsUnit, UnitPoint},
-        properties::{LineBreaking, Padding, types::CrossAxisAlignment},
+        layout::{AsUnit, Dim, UnitPoint},
+        properties::{BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment},
     },
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
     style::Style,
     view::{
         FlexExt, FlexSpacer, ZStackExt, button, canvas, flex_col, flex_row, label, portal,
-        sized_box, zstack,
+        sized_box, transformed, zstack,
     },
 };
 
 use crate::{
-    app::layouts::{LayoutSpec, Panel},
+    app::{
+        layouts::{LayoutSpec, Panel},
+        widgets::slide::Slide,
+    },
     config::Command::{
-        self, AlphaLock, Brushes, Clear, CycleBlend, Delete, Dock, Down, Duplicate, LayerMenu,
-        LockLayer, Rename, Studio, Up,
+        self, AlphaLock, Brushes, Clear, Delete, Dock, Down, Duplicate, LayerMenu, Rename, Studio,
+        Up,
     },
     document::Layer,
     editor::Tool,
@@ -30,8 +33,8 @@ use crate::{
 
 use super::super::{layer_drag, panel_drag};
 use super::{
-    App, BASE, FG, Icon, MUTED, Overlay, RAISED, SLIDER_HEIGHT, accent, color, icons, locked,
-    panel_bg, scrub, selected_bg, studio,
+    App, BASE, BUTTON_EDGE, BUTTON_FACE, FG, Icon, MUTED, Overlay, RAISED, SLIDER_HEIGHT, accent,
+    blend, color, floating_shadow, icons, locked, panel_bg, scrub, selected_bg, studio,
 };
 
 const INSET: f64 = 6.;
@@ -205,7 +208,26 @@ fn dock_icon(
     on: bool,
     click: impl Fn(&mut App) + Send + Sync + 'static,
 ) -> impl WidgetView<App> {
-    icons::icon_button(glyph, name, on, CONTROL, click)
+    let raised = matches!(
+        glyph,
+        Icon::Copy | Icon::Add | Icon::Bin | Icon::ChevronLeft | Icon::ChevronRight
+    );
+    let fill = if on {
+        selected_bg()
+    } else if raised {
+        BUTTON_FACE
+    } else {
+        panel_bg()
+    };
+    button(
+        sized_box(icons::symbol(glyph, name, on)).dims(16.px()),
+        click,
+    )
+    .background_color(fill)
+    .dims(CONTROL.px())
+    .padding(3.px())
+    .corner_radius(6.px())
+    .border(if raised { BUTTON_EDGE } else { fill }, 1.px())
 }
 
 fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl WidgetView<App> {
@@ -246,10 +268,21 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             (current + categories.len() - 1) % categories.len(),
         ),
         button(
-            label(caption)
-                .text_size(12.)
-                .color(FG)
-                .line_break_mode(LineBreaking::Clip),
+            flex_row((
+                FlexSpacer::Flex(1.),
+                label(caption)
+                    .text_size(12.)
+                    .color(FG)
+                    .line_break_mode(LineBreaking::Clip),
+                sized_box(icons::tinted(
+                    Icon::ChevronDown,
+                    "Open brush library",
+                    MUTED,
+                ))
+                .dims(13.px()),
+                FlexSpacer::Flex(1.),
+            ))
+            .gap(2.px()),
             move |a: &mut App| {
                 if !locked(a) {
                     a.dispatch(Brushes);
@@ -261,9 +294,9 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
         )
         .height(CONTROL.px())
         .padding(0.px())
-        .background_color(RAISED)
-        .border_width(0.px())
-        .corner_radius(5.px())
+        .background_color(BUTTON_FACE)
+        .border(BUTTON_EDGE, 1.px())
+        .corner_radius(6.px())
         .flex(1.),
         step(
             Icon::ChevronRight,
@@ -341,83 +374,72 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
     .corner_radius(6.px())
 }
 
+fn row_contents(app: &App, layer: &Layer, selected: bool) -> impl WidgetView<App> + use<> {
+    let vector = if layer.is_vector() { "◇ " } else { "" };
+    flex_row((
+        sized_box(thumbnail(app, layer))
+            .dims((30.px(), 20.px()))
+            .background_color(MUTED)
+            .corner_radius(4.px()),
+        label(format!("{vector}{}", layer.name))
+            .text_size(12.)
+            .color(if selected {
+                accent()
+            } else if layer.visible {
+                FG
+            } else {
+                MUTED
+            })
+            .line_break_mode(LineBreaking::Clip)
+            .flex(1.),
+        layer.locked.then(lock_mark),
+        sized_box(icons::tinted(Icon::Grip, "Drag layer", MUTED)).dims(13.px()),
+    ))
+    .gap(6.px())
+}
+
 fn layers(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
     let is_locked = locked(app);
-    let destination = layer_drag::destination(app);
+
     let rows = s
         .document
         .layers
         .iter()
+        .enumerate()
         .rev()
-        .map(|layer| {
+        .map(|(index, layer)| {
             let id = layer.id;
-            let selected = s.active() == id;
-            let insertion = destination
-                .filter(|(target, _)| *target == id)
-                .map(|(_, above)| above);
-            let vector = if layer.is_vector() { "◇ " } else { "" };
+            let (offset, lifted) = layer_drag::offset(app, index, LAYER_ROW + ROW_GAP);
+            let selected = s.active() == id || lifted;
             let (glyph, name) = if layer.visible {
                 (Icon::Visible, "Hide layer")
             } else {
                 (Icon::Hidden, "Show layer")
             };
-            let surface = if insertion.is_some() {
-                accent().with_alpha(0.22)
-            } else if selected {
+            let surface = if selected {
                 selected_bg()
             } else {
                 Color::from_rgb8(31, 35, 41)
             };
-            flex_row((
+            let row = flex_row((
                 dock_icon(glyph, name, false, move |a| {
                     if !locked(a) {
                         a.editor.session.toggle(id)
                     }
                 }),
                 zstack((
-                    button(
-                        flex_row((
-                            sized_box(thumbnail(app, layer))
-                                .dims((30.px(), 20.px()))
-                                .background_color(MUTED)
-                                .corner_radius(4.px()),
-                            label(format!("{vector}{}", layer.name))
-                                .text_size(12.)
-                                .color(if selected {
-                                    accent()
-                                } else if layer.visible {
-                                    FG
-                                } else {
-                                    MUTED
-                                })
-                                .line_break_mode(LineBreaking::Clip)
-                                .flex(1.),
-                            layer.locked.then(lock_mark),
-                        ))
-                        .gap(6.px()),
-                        move |a: &mut App| {
-                            if !locked(a) {
-                                a.editor.session.select(id);
-                            }
-                        },
-                    )
+                    button(row_contents(app, layer, selected), move |a: &mut App| {
+                        if !locked(a) {
+                            a.editor.session.select(id);
+                        }
+                    })
                     .disabled(is_locked)
                     .background_color(surface)
                     .height((LAYER_ROW - 2.).px())
                     .corner_radius(8.px())
                     .border_width(0.px())
                     .padding(Padding::from_vh(2.px(), 3.px())),
-                    insertion.map(|above| {
-                        sized_box(label(""))
-                            .height(2.px())
-                            .background_color(accent())
-                            .alignment(if above {
-                                UnitPoint::TOP
-                            } else {
-                                UnitPoint::BOTTOM
-                            })
-                    }),
                     layer_drag::handle(id, LAYER_ROW + ROW_GAP),
                 ))
                 .flex(1.),
@@ -427,15 +449,48 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             .background_color(surface)
             .corner_radius(6.px())
             .border(
-                if selected {
+                if lifted {
+                    accent()
+                } else if selected {
                     accent().with_alpha(0.55)
                 } else {
                     surface
                 },
                 1.px(),
             )
+            .box_shadow(if lifted {
+                floating_shadow()
+            } else {
+                BoxShadow::default()
+            });
+            Slide(row, offset)
         })
         .collect::<Vec<_>>();
+
+    let foreground = layer_drag::foreground(app, LAYER_ROW + ROW_GAP).map(|(index, y)| {
+        let layer = &s.document.layers[index];
+        let eye = if layer.visible {
+            Icon::Visible
+        } else {
+            Icon::Hidden
+        };
+        let card = flex_row((
+            sized_box(icons::symbol(eye, "Layer visibility", false)).dims(16.px()),
+            sized_box(row_contents(app, layer, true))
+                .padding(Padding::from_vh(0.px(), 3.px()))
+                .flex(1.),
+        ))
+        .gap(8.px())
+        .height(LAYER_ROW.px())
+        .padding(Padding::from_vh(1.px(), 4.px()))
+        .background_color(selected_bg())
+        .corner_radius(6.px())
+        .border(accent(), 1.px())
+        .box_shadow(floating_shadow());
+        transformed(card)
+            .translate((0., y))
+            .alignment(UnitPoint::TOP)
+    });
 
     let header = flex_row((
         dock_icon(
@@ -476,45 +531,39 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     .height(LAYER_HEADER.px())
     .padding(Padding::from_vh(2.px(), 4.px()))
     .corner_radius(6.px())
-    .background_color(Color::from_rgb8(44, 57, 62));
+    .background_color(Color::from_rgb8(41, 52, 66));
     let layer = s.current_layer();
     flex_col((
         header,
-        flex_row((
-            label(if layer.image().is_some() {
-                "Image"
-            } else if layer.is_vector() {
-                "Vector"
-            } else {
-                "Raster"
-            })
-            .text_size(12.)
-            .color(MUTED),
-            FlexSpacer::Flex(1.),
-            layer_action(
-                if layer.locked { "Unlock" } else { "Lock" },
-                layer.locked,
-                LockLayer,
-            ),
-            layer_action(format!("{:?}  ›", layer.blend), false, CycleBlend),
+        blend::controls(app),
+        zstack((
+            flex_col((
+                sized_box(
+                    scrub("Opacity", layer.opacity as u32, 0..=100, "%", |a, v| {
+                        if !locked(a) {
+                            a.editor.session.layer_opacity(v as u8);
+                        }
+                    })
+                    .disabled(is_locked)
+                    .height(OPACITY_ROW.px()),
+                ),
+                portal(zstack((
+                    flex_col(rows)
+                        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                        .gap(ROW_GAP.px()),
+                    foreground,
+                )))
+                .constrain_horizontal(true)
+                .flex(1.),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(LAYER_GAP.px()),
+            (app.blend_open && !is_locked).then(|| {
+                sized_box(blend::menu(app))
+                    .height(Dim::MaxContent)
+                    .alignment(UnitPoint::TOP)
+            }),
         ))
-        .height(CONTROL.px())
-        .gap(4.px()),
-        sized_box(
-            scrub("Opacity", layer.opacity as u32, 0..=100, "%", |a, v| {
-                if !locked(a) {
-                    a.editor.session.layer_opacity(v as u8);
-                }
-            })
-            .disabled(is_locked)
-            .height(OPACITY_ROW.px()),
-        ),
-        portal(
-            flex_col(rows)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .gap(ROW_GAP.px()),
-        )
-        .constrain_horizontal(true)
         .flex(1.),
         flex_row((
             dock_icon(Icon::Up, "Move layer up", false, |a| a.dispatch(Up)),

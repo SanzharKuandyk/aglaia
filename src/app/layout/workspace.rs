@@ -6,6 +6,7 @@ use crate::editor::RecordingState;
 
 use super::*;
 
+mod blend;
 pub(super) mod dock;
 
 const RAIL_WIDTH: f64 = 42.;
@@ -396,7 +397,15 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
             key(HoldPick)
         )
     };
-    let layer = &s.document.layer(s.active()).unwrap().name;
+    let current = s.current_layer();
+    let layer = &current.name;
+    let kind = if current.image().is_some() {
+        "Image"
+    } else if current.is_vector() {
+        "Vector"
+    } else {
+        "Raster"
+    };
     flex_row((
         (s.recording_state() == RecordingState::Recording)
             .then(|| label("REC").text_size(11.).color(accent())),
@@ -410,7 +419,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
             .color(accent()),
         (!app.narrow).then(|| {
             label(format!(
-                " /   {}",
+                " /   {kind}   /   {}",
                 layer.chars().take(15).collect::<String>()
             ))
             .text_size(12.)
@@ -419,6 +428,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
         s.selection
             .is_some()
             .then(|| tab("Deselect", true, Deselect)),
+        (!app.compact).then(|| FlexSpacer::Fixed(12.px())),
         label(hint)
             .text_size(12.)
             .color(if message { accent() } else { MUTED })

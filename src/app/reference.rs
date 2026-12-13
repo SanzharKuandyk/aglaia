@@ -136,6 +136,14 @@ fn pointer(app: &mut App, event: PointerAreaAction) {
     }
     let reference = &mut app.reference;
     match event {
+        PointerAreaAction::PanPressed { point } => {
+            // A middle click navigates without sampling a new drawing color.
+            reference.drag = Some(Drag {
+                start: point,
+                last: point,
+                moved: true,
+            });
+        }
         PointerAreaAction::Pressed { point, .. }
         | PointerAreaAction::TouchPressed { point, .. } => {
             reference.drag = Some(Drag {

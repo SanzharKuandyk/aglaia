@@ -1,29 +1,33 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use xilem::{
     dpi::PhysicalSize,
     kurbo::{Point, Rect},
     masonry::{
         core::{
-            PointerEvent, PointerScrollEvent, ScrollDelta, TextEvent, Widget, WidgetRef,
+            CursorIcon, PointerEvent, PointerScrollEvent, ScrollDelta, TextEvent, Widget,
+            WidgetRef, WindowEvent,
             keyboard::{Key, Modifiers, NamedKey},
         },
         widgets::{Button, SizedBox},
     },
     style::Background,
     tokio::runtime::Builder,
+    view::PointerButton,
 };
 
 use crate::{
     app::{layouts::Panel, preferences::Scheme, widgets::PointerArea},
     config::DOCK_WIDTH,
+    document::Blend,
     editor::Tool,
+    workspace::Location,
 };
 
 use super::super::scrub::Scrubber;
 use super::{
     App, Command, Eraser, Intent, Layouts, NewLayer, Overlay, drag, drag_with_modifiers, mount,
-    panel_bg, replay,
+    panel_bg, paste, replay,
 };
 
 pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
@@ -357,7 +361,7 @@ fn card<'w>(tree: WidgetRef<'w, dyn Widget>, title: &str) -> WidgetRef<'w, dyn W
     .unwrap_or_else(|| panic!("missing card {title}"))
 }
 
-fn action_bounds(card: WidgetRef<'_, dyn Widget>, caption: &str) -> Rect {
+pub(super) fn action_bounds(card: WidgetRef<'_, dyn Widget>, caption: &str) -> Rect {
     let button = find_widget(card, &|widget| {
         widget.downcast::<Button>().is_some() && find_named(widget, caption).is_some()
     })
@@ -518,4 +522,158 @@ fn layer_drag_handles_pass_wheel_events_to_the_list() {
     }));
     pump(&mut root, &mut app, true);
     assert!(action_bounds(root.get_subwindow_root(0), "Layer 16").y0 < top.y0);
+}
+
+#[test]
+fn home_stays_visible_and_inert_under_dialogs() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    app.dispatch(Command::Home);
+    app.collection.catalog.visit(&Location::Quick, None);
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    let hidden = action_bounds(tree, "Hidden").center();
+    let background = find_named(tree, "Recent work").unwrap().id();
+    for overlay in [Overlay::RemoveProject(None), Overlay::Library, Overlay::New] {
+        app.overlay = overlay;
+        pump(&mut root, &mut app, true);
+        assert!(root.has_widget(background));
+        assert!(
+            find_named(root.get_subwindow_root(0), "Hidden")
+                .unwrap()
+                .ctx()
+                .is_disabled()
+        );
+        drag(&mut root, hidden, hidden);
+        pump(&mut root, &mut app, true);
+        assert!(!app.collection.hidden);
+    }
+}
+
+#[test]
+fn middle_button_pans_without_ink_then_restores_eraser() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    app.dispatch(Eraser);
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), 1.5, runtime);
+    pump(&mut root, &mut app, true);
+    let center =
+        bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap()).center();
+    let before = app.editor.canvas.document_point(center);
+    let delta = (48., -16.);
+    for (at, edge) in [
+        (center, Some(true)),
+        (center + delta, None),
+        (center + delta, Some(false)),
+    ] {
+        let mut event = replay::event((at.to_vec2() * 1.5).to_point(), edge);
+        match &mut event {
+            PointerEvent::Down(e) | PointerEvent::Up(e) => {
+                e.button = Some(PointerButton::Auxiliary);
+                e.state.buttons.clear();
+                if edge == Some(true) {
+                    e.state.buttons.insert(PointerButton::Auxiliary);
+                }
+            }
+            PointerEvent::Move(e) => {
+                e.current.buttons.clear();
+                e.current.buttons.insert(PointerButton::Auxiliary);
+            }
+            _ => unreachable!(),
+        }
+        root.handle_pointer_event(event);
+        pump(&mut root, &mut app, true);
+        if edge == Some(true) {
+            assert_eq!(root.cursor_icon(), CursorIcon::Grabbing);
+        }
+    }
+    assert!(before.distance(app.editor.canvas.document_point(center + delta)) < 1e-6);
+    assert_eq!(app.editor.tool(), Tool::Eraser);
+    assert_eq!(root.cursor_icon(), CursorIcon::Crosshair);
+    assert!(!app.editor.busy() && !app.dirty());
+}
+
+#[test]
+fn image_handle_hover_tracks_camera_without_app_rebuild() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    app.editor.session.paste_image(paste::image()).unwrap();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), 1.5, runtime);
+    pump(&mut root, &mut app, true);
+    let area = bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+    for mirrored in [false, true] {
+        app.editor.canvas.mirrored = mirrored;
+        pump(&mut root, &mut app, true);
+        let center = area.center();
+        let zoom = app.editor.canvas.viewport.zoom();
+        // Mirroring exchanges the document corners. The visible top-left
+        // diagonal still runs northwest to southeast in screen space.
+        for (pos, icon) in [
+            (center, CursorIcon::Move),
+            (
+                center + (-200. * zoom, -150. * zoom),
+                CursorIcon::NwseResize,
+            ),
+            (center + (200. * zoom, -150. * zoom), CursorIcon::NeswResize),
+            (center + (0., -150. * zoom - 26.), CursorIcon::Grab),
+            (center + (250. * zoom, 0.), CursorIcon::Default),
+        ] {
+            replay::hover(&mut root, (pos.to_vec2() * 1.5).to_point());
+            assert_eq!(pump(&mut root, &mut app, false), 0);
+            assert_eq!(root.cursor_icon(), icon, "hover at {pos:?}");
+        }
+    }
+}
+
+#[test]
+fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    app.dispatch(NewLayer);
+    app.dispatch(NewLayer);
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let builds = app.editor.canvas.scene_builds;
+    let button = action_bounds(root.get_subwindow_root(0), "Blend").center();
+    drag(&mut root, button, button);
+    pump(&mut root, &mut app, true);
+    assert!(app.blend_open);
+    root.handle_window_event(WindowEvent::AnimFrame(Duration::from_millis(140)));
+    let _ = root.redraw();
+    assert_eq!(pump(&mut root, &mut app, false), 0);
+    assert_eq!(app.editor.canvas.scene_builds, builds);
+    let choice = action_bounds(root.get_subwindow_root(0), "Multiply").center();
+    drag(&mut root, choice, choice);
+    pump(&mut root, &mut app, true);
+    assert!(!app.blend_open);
+    assert_eq!(app.editor.session.current_layer().blend, Blend::Multiply);
+    app.dispatch(Command::Undo);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.current_layer().blend, Blend::Normal);
+    let builds = app.editor.canvas.scene_builds;
+    let start = action_bounds(root.get_subwindow_root(0), "Layer 1").center();
+    let top = action_bounds(root.get_subwindow_root(0), "Layer 3").center();
+    root.handle_pointer_event(replay::event(start, Some(true)));
+    pump(&mut root, &mut app, true);
+    root.handle_pointer_event(replay::event(top, None));
+    pump(&mut root, &mut app, true);
+    let moved = action_bounds(root.get_subwindow_root(0), "Layer 1").center();
+    assert!(moved.distance(top) < 1.);
+    for _ in 0..3 {
+        root.handle_window_event(WindowEvent::AnimFrame(Duration::from_millis(16)));
+        let _ = root.redraw();
+        assert_eq!(pump(&mut root, &mut app, false), 0);
+    }
+    let offset = action_bounds(root.get_subwindow_root(0), "Layer 3")
+        .center()
+        .y
+        - top.y;
+    assert!(offset > 0. && offset < 30., "intermediate shift {offset}");
+    assert_eq!(app.editor.canvas.scene_builds, builds);
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+    pump(&mut root, &mut app, true);
+    root.handle_pointer_event(replay::event(top, Some(false)));
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.document.layers[0].id.0, 1);
 }

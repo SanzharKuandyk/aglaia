@@ -148,9 +148,12 @@ impl TestPad {
                 self.session.finish_sample();
                 Ok(())
             }
-            Navigate { .. } | SampleInk { .. } | EraserPressed { .. } | Zoom { .. } | Cancelled => {
-                Ok(())
-            }
+            PanPressed { .. }
+            | Navigate { .. }
+            | SampleInk { .. }
+            | EraserPressed { .. }
+            | Zoom { .. }
+            | Cancelled => Ok(()),
         }
     }
 }

@@ -36,6 +36,8 @@ fn render_workspace_offscreen() {
         app.dispatch(NewLayer);
         for name in [
             "editor",
+            "blend",
+            "drag-layer",
             "close",
             "layout",
             "pad",
@@ -51,6 +53,7 @@ fn render_workspace_offscreen() {
             "settings",
             "timelapse",
             "home",
+            "clear-recent",
             "project",
             "paste",
             "save-project",
@@ -59,6 +62,7 @@ fn render_workspace_offscreen() {
             "quick-home",
         ] {
             app.overlay = Overlay::None;
+            app.blend_open = name == "blend";
             match name {
                 "save-project" => app.dispatch(super::Save),
                 "library" => app.dispatch(super::Library),
@@ -116,6 +120,7 @@ fn render_workspace_offscreen() {
                     }
                     app.dispatch(super::Home);
                 }
+                "clear-recent" => app.overlay = Overlay::RemoveProject(None),
                 "project" => {
                     app.edit_project(Some(app.collection.catalog.entries[0].location.clone()))
                 }
@@ -130,6 +135,15 @@ fn render_workspace_offscreen() {
                 _ => {}
             }
             pump(&mut root, &mut app, true);
+            if name == "drag-layer" && width >= 1280 {
+                let tree = root.get_subwindow_root(0);
+                let start = geometry::action_bounds(tree, "Layer 2").center();
+                let end = geometry::action_bounds(tree, "Layer 1").center();
+                let physical = |p: Point| (p.to_vec2() * scale).to_point();
+                root.handle_pointer_event(replay::event(physical(start), Some(true)));
+                root.handle_pointer_event(replay::event(physical(end), None));
+                pump(&mut root, &mut app, true);
+            }
             if name == "entry" {
                 let rect = geometry::first_slider(root.get_subwindow_root(0));
                 let number = Point::new(rect.x1 - 18., rect.center().y);
@@ -162,6 +176,10 @@ fn render_workspace_offscreen() {
                 assert_eq!(app.editor.session.document.tile_count(), 0);
             }
             let (layers, _) = root.redraw();
+            if name == "drag-layer" && width >= 1280 {
+                root.handle_pointer_event(replay::event(center, Some(false)));
+                pump(&mut root, &mut app, true);
+            }
             let VisualLayerKind::Scene(scene) = &layers.root_layer().unwrap().kind else {
                 unreachable!()
             };
