@@ -13,7 +13,7 @@ use xilem::{
 use crate::{
     brush::{Brush, Recipe, Shelf},
     config::{Command, EditorConfig, Keymap},
-    document::Document,
+    document::{Blend, Document},
     editor::Tool,
     workspace::{self, Catalog, Location, Reply, Request, SaveMode},
 };
@@ -124,6 +124,20 @@ enum ColorDrag {
     Tone,
 }
 
+#[derive(Default)]
+pub(super) struct LayerUi {
+    pub blend_open: bool,
+    pub blend_preview: Option<Blend>,
+    pub value_check: bool,
+}
+
+impl LayerUi {
+    pub fn close_blend(&mut self) {
+        self.blend_open = false;
+        self.blend_preview = None;
+    }
+}
+
 pub struct App {
     display: DisplaySettings,
     activity: Activity,
@@ -154,7 +168,7 @@ pub struct App {
     private_origin: bool,
     picking_layer: bool,
     layer_drag: Option<layout::LayerDrag>,
-    blend_open: bool,
+    layer_ui: LayerUi,
     panel_heights: [f64; 3],
     layers_only: bool,
     layouts: Layouts,
@@ -246,7 +260,7 @@ impl App {
             private_origin: false,
             picking_layer: false,
             layer_drag: None,
-            blend_open: false,
+            layer_ui: LayerUi::default(),
             panel_heights: [0.; 3],
             layers_only: false,
             layouts: Layouts::default(),

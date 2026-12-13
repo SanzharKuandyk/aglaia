@@ -80,6 +80,15 @@ impl Handles {
         self.corners[0].midpoint(self.corners[2])
     }
 
+    pub fn contains(&self, at: Point, zoom: f64) -> bool {
+        let center = self.center();
+        let inside = [1, 3].into_iter().all(|i| {
+            let edge = self.corners[i] - self.corners[0];
+            (at - center).dot(edge).abs() <= edge.hypot2() * 0.5
+        });
+        inside || center.distance(at) * zoom <= HIT_RADIUS
+    }
+
     pub fn hit(&self, at: Point, zoom: f64) -> Option<Drag> {
         let hit = |p: Point| p.distance(at) * zoom <= HIT_RADIUS;
         if hit(self.rotation) {
@@ -93,12 +102,7 @@ impl Handles {
                 pivot: self.corners[(i + 2) % 4],
             });
         }
-        // Both projections must lie within the half-edges of the rotated rectangle.
-        let inside = [1, 3].into_iter().all(|i| {
-            let edge = self.corners[i] - self.corners[0];
-            (at - center).dot(edge).abs() <= edge.hypot2() * 0.5
-        });
-        (inside || hit(center)).then_some(Drag::Move)
+        self.contains(at, zoom).then_some(Drag::Move)
     }
 
     pub fn cursor(&self, at: Point) -> CursorIcon {

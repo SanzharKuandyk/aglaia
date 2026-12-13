@@ -159,3 +159,61 @@ fn reduced_tile_reuses_pans_but_invalidates_edits_undo_and_zoom() {
     assert_eq!(undone.data.data()[3], 255);
     assert_eq!(draw(&original, 1., 0.).width, EDGE);
 }
+
+#[test]
+fn clipping_group_masks_children_in_sample_scanline_and_scene() {
+    use crate::document::{Blend, Layer, LayerId, Scanline};
+
+    let mut doc = Document::new("Clip".into(), EDGE, EDGE).unwrap();
+    // Base paints only tile (0,0) with opaque warm mid-tone; (1,0) stays empty.
+    doc.layers[0]
+        .raster_mut()
+        .insert(TileKey { x: 0, y: 0 }, Tile::Solid([200, 120, 80, 255]));
+    let mut shadow = Layer::new(LayerId(2));
+    shadow.clipped = true;
+    shadow.blend = Blend::Multiply;
+    shadow
+        .raster_mut()
+        .insert(TileKey { x: 0, y: 0 }, Tile::Solid([128, 128, 128, 255]));
+    shadow
+        .raster_mut()
+        .insert(TileKey { x: 1, y: 0 }, Tile::Solid([128, 128, 128, 255]));
+    doc.layers.push(shadow);
+
+    let mut glow = Layer::new(LayerId(3));
+    glow.clipped = true;
+    glow.blend = Blend::Add;
+    glow.opacity = 50;
+    glow.raster_mut()
+        .insert(TileKey { x: 0, y: 0 }, Tile::Solid([40, 20, 10, 255]));
+    glow.raster_mut()
+        .insert(TileKey { x: 1, y: 0 }, Tile::Solid([255, 255, 255, 255]));
+    doc.layers.push(glow);
+
+    // Outside the base silhouette (x = 128), clipped shadow & Add glow must not leak onto white paper.
+    assert_eq!(doc.sample(130, 10), [255, 255, 255, 255]);
+    let inside = doc.sample(10, 10);
+    assert!(inside[0] < 200 && inside[0] > 90);
+
+    // Scanline renderer (used by PNG export & Fill) must agree with Document::sample.
+    let mut scan = Scanline::new(140);
+    let row = scan.render(&doc.layers, 0, 10, [255; 4]);
+    assert_eq!(row[10], inside);
+    assert_eq!(row[130], [255, 255, 255, 255]);
+
+    // Hiding the base layer hides the entire clipping group.
+    doc.layers[0].visible = false;
+    assert_eq!(doc.sample(10, 10), [255, 255, 255, 255]);
+    assert_eq!(scan.render(&doc.layers, 0, 10, [255; 4])[10], [255; 4]);
+
+    // GPU scene records SrcAtop for W3C clipped children and DestIn mask for clipped Add.
+    doc.layers[0].visible = true;
+    let recorded = scene(&doc, 0., 1.);
+    let has_src_atop = recorded.commands().iter().any(|cmd| {
+        matches!(cmd, Command::PushGroup(id) if recorded.group(*id).composite.blend.compose == Compose::SrcAtop)
+    });
+    let has_dest_in = recorded.commands().iter().any(|cmd| {
+        matches!(cmd, Command::PushGroup(id) if recorded.group(*id).composite.blend.compose == Compose::DestIn)
+    });
+    assert!(has_src_atop && has_dest_in);
+}

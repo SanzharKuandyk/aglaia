@@ -63,7 +63,8 @@ fn render_workspace_offscreen() {
             "quick-home",
         ] {
             app.overlay = Overlay::None;
-            app.blend_open = name == "blend";
+            app.layer_ui.blend_open = name == "blend";
+            app.layer_ui.blend_preview = None;
             match name {
                 "save-project" => app.dispatch(super::Save),
                 "library" => app.dispatch(super::Library),

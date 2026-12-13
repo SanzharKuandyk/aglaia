@@ -12,7 +12,7 @@ pub mod image;
 mod layer;
 mod vector;
 
-pub use blend::Blend;
+pub use blend::{Blend, BlendGroup};
 pub(crate) use composite::Scanline;
 pub use image::{PlacedImage, Placement};
 pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
@@ -93,15 +93,42 @@ impl Document {
             .expect("session targets a live layer")
     }
 
-    /// Composite visible layers over the same white paper as the canvas.
+    /// Whether the layer at `index` currently has an unclipped base below it.
+    pub fn is_clipped(&self, index: usize) -> bool {
+        index > 0 && self.layers.get(index).is_some_and(|l| l.clipped)
+    }
+
+    /// Composite visible layers over the same white paper as the canvas,
+    /// including clipping groups and blend modes.
     pub fn sample(&self, x: i32, y: i32) -> [u8; 4] {
-        self.layers
-            .iter()
-            .filter(|l| l.visible)
-            .fold([255; 4], |color, layer| {
-                layer
-                    .pixel(x, y)
-                    .map_or(color, |pixel| layer.composite(pixel, color))
-            })
+        let mut color = [255; 4];
+        let mut index = 0;
+        while index < self.layers.len() {
+            let base = &self.layers[index];
+            let mut end = index + 1;
+            while end < self.layers.len() && self.layers[end].clipped {
+                end += 1;
+            }
+            let children = &self.layers[index + 1..end];
+            index = end;
+            if !base.visible || base.opacity == 0 {
+                continue;
+            }
+            let Some(mut group) = base.pixel(x, y) else {
+                continue;
+            };
+            if group[3] == 0 {
+                continue;
+            }
+            for child in children.iter().filter(|c| c.visible && c.opacity > 0) {
+                if let Some(pixel) = child.pixel(x, y)
+                    && pixel[3] != 0
+                {
+                    group = child.composite_clipped(pixel, group);
+                }
+            }
+            color = base.composite(group, color);
+        }
+        color
     }
 }

@@ -58,7 +58,7 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
         }
         match event {
             PointerAreaAction::Pressed { point, .. } => {
-                app.blend_open = false;
+                app.layer_ui.close_blend();
                 let Some(from) = app
                     .editor
                     .session

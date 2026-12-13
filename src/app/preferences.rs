@@ -16,7 +16,12 @@ pub(super) enum Scheme {
 
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
+    pub recessed: Color,
+    pub base: Color,
     pub panel: Color,
+    pub bar: Color,
+    pub raised: Color,
+    pub hairline: Color,
     pub accent: Color,
     pub selected: Color,
 }
@@ -34,14 +39,55 @@ impl Scheme {
     }
 
     pub const fn palette(self) -> Palette {
-        let (panel, accent, selected) = match self {
-            Self::Slate => ([28, 31, 37], [157, 189, 229], [44, 59, 79]),
-            Self::Graphite => ([30, 30, 31], [205, 205, 207], [58, 58, 60]),
-            Self::Iris => ([32, 29, 39], [191, 172, 228], [65, 52, 84]),
-            Self::Sage => ([26, 33, 32], [155, 200, 177], [43, 65, 56]),
+        let (recessed, base, panel, bar, raised, hairline, accent, selected) = match self {
+            Self::Slate => (
+                [15, 17, 21],
+                [20, 22, 26],
+                [28, 31, 37],
+                [33, 37, 44],
+                [42, 47, 55],
+                [56, 63, 75],
+                [157, 189, 229],
+                [44, 59, 79],
+            ),
+            Self::Graphite => (
+                [17, 17, 18],
+                [22, 22, 23],
+                [30, 30, 32],
+                [35, 35, 37],
+                [45, 45, 48],
+                [60, 60, 65],
+                [205, 205, 207],
+                [58, 58, 61],
+            ),
+            Self::Iris => (
+                [18, 16, 23],
+                [23, 21, 29],
+                [32, 29, 39],
+                [38, 34, 46],
+                [48, 43, 58],
+                [66, 59, 79],
+                [191, 172, 228],
+                [65, 52, 84],
+            ),
+            Self::Sage => (
+                [15, 20, 19],
+                [20, 26, 25],
+                [26, 33, 32],
+                [31, 39, 38],
+                [41, 51, 49],
+                [55, 69, 66],
+                [155, 200, 177],
+                [43, 65, 56],
+            ),
         };
         Palette {
+            recessed: Color::from_rgb8(recessed[0], recessed[1], recessed[2]),
+            base: Color::from_rgb8(base[0], base[1], base[2]),
             panel: Color::from_rgb8(panel[0], panel[1], panel[2]),
+            bar: Color::from_rgb8(bar[0], bar[1], bar[2]),
+            raised: Color::from_rgb8(raised[0], raised[1], raised[2]),
+            hairline: Color::from_rgb8(hairline[0], hairline[1], hairline[2]),
             accent: Color::from_rgb8(accent[0], accent[1], accent[2]),
             selected: Color::from_rgb8(selected[0], selected[1], selected[2]),
         }

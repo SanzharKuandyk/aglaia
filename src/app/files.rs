@@ -30,6 +30,10 @@ impl App {
             Request::Open(_) => Command::Open,
             Request::Save { .. } => Command::Save,
         };
+        if self.pending.is_some() {
+            self.notice = "Wait for the pending operation".into();
+            return;
+        }
         if self.jobs.as_ref().is_some_and(|tx| tx.send(job).is_ok()) {
             self.pending = Some(command);
         } else {
@@ -61,6 +65,7 @@ impl App {
         // Replacing a page doesn't resize the window or re-fire the layout observer.
         let size = self.editor.canvas.viewport.view_rect().size();
         self.reference = Default::default();
+        self.layer_ui.close_blend();
         self.document_generation += 1;
         self.editor = EditorScreen::new(doc);
         self.editor.session.configure(self.config);
@@ -195,6 +200,7 @@ impl App {
                 }
             }
             Reply::Pasted(result) => {
+                self.editor.clear_image_focus();
                 self.notice = match result
                     .and_then(|image| self.editor.session.paste_image(image).map_err(String::from))
                 {
@@ -203,6 +209,7 @@ impl App {
                 };
             }
             Reply::Rasterized(result) => {
+                self.editor.clear_image_focus();
                 if let Err(error) =
                     result.and_then(|tiles| self.editor.session.install_raster(tiles))
                 {

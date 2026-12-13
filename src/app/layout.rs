@@ -50,13 +50,14 @@ mod workspace;
 pub(super) use frame::FrameForm;
 use icons::{Icon, icon};
 pub(super) use layer_drag::LayerDrag;
-pub(super) use palette::{accent, panel_bg, selected_bg};
+pub(super) use palette::{
+    accent, bar_bg, base_bg, hairline, panel_bg, raised_bg, recessed_bg, selected_bg,
+};
 use scrub::scrub;
 pub(super) use studio::PreviewCache;
 pub(super) use try_brush::TestPad;
 
 pub(super) const BASE: Color = Color::from_rgb8(20, 22, 25);
-const BUTTON_EDGE: Color = Color::from_rgb8(66, 76, 90);
 
 fn floating_shadow() -> BoxShadow {
     BoxShadow::new(Color::from_rgba8(0, 0, 0, 92), (0., 4.)).blur(9.px())
@@ -82,7 +83,7 @@ pub(super) fn control(
 ) -> impl WidgetView<App> {
     action(
         text,
-        if selected { accent() } else { RAISED },
+        if selected { accent() } else { raised_bg() },
         selected,
         false,
         click,
@@ -199,13 +200,23 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     };
     let shell = flex_col((
         (!editing).then(|| header(app)),
+        (!editing).then(|| {
+            sized_box(label(""))
+                .height(1.px())
+                .background_color(hairline())
+        }),
         primary.flex(1.),
+        (drawing && !editing && !app.focus_mode && app.display.current.show_footer).then(|| {
+            sized_box(label(""))
+                .height(1.px())
+                .background_color(hairline())
+        }),
         (drawing && !editing && !app.focus_mode && app.display.current.show_footer)
             .then(|| workspace::footer(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
-    .background_color(BASE);
+    .background_color(base_bg());
 
     let in_footer = drawing && !editing && !app.focus_mode && app.display.current.show_footer;
     let notice = if modal || in_footer {
@@ -288,10 +299,36 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     } else {
         doc.name.chars().take(20).collect::<String>()
     };
+    let nav_tab = |text: &'static str, selected: bool, command: Command| {
+        button(
+            label(text)
+                .text_size(12.)
+                .color(if selected { accent() } else { FG }),
+            move |s: &mut App| s.dispatch(command),
+        )
+        .background_color(if selected {
+            selected_bg()
+        } else {
+            Color::TRANSPARENT
+        })
+        .corner_radius(5.px())
+        .height(23.px())
+        .padding(Padding::from_vh(3.px(), 8.px()))
+        .border_width(0.px())
+    };
+    let pages = flex_row((
+        nav_tab("Home", app.page == Page::Home, Home),
+        nav_tab("Canvas", drawing, Canvas),
+        (!drawing || !app.narrow)
+            .then(|| nav_tab("Training", app.page == Page::Training, Training)),
+    ))
+    .gap(2.px())
+    .padding(2.px())
+    .background_color(recessed_bg())
+    .border(hairline(), 1.px())
+    .corner_radius(7.px());
     flex_row((
-        tab("Home", app.page == Page::Home, Home),
-        tab("Canvas", drawing, Canvas),
-        (!drawing || !app.narrow).then(|| tab("Training", app.page == Page::Training, Training)),
+        pages,
         (app.page != Page::Training).then(|| tab("Files", false, Library)),
         drawing.then(|| icon(Icon::Save, "Save", false, |a| a.dispatch(Save))),
         FlexSpacer::Flex(1.),
@@ -302,16 +339,16 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                         a.edit_project(a.target.clone())
                     })
                     .height(27.px())
-                    .padding(Padding::from_vh(4.px(), 6.px()))
-                    .background_color(RAISED)
+                    .padding(Padding::from_vh(4.px(), 8.px()))
+                    .background_color(raised_bg())
                     .corner_radius(6.px())
-                    .border_width(0.px())
+                    .border(hairline(), 1.px())
                 }),
                 icon(Icon::Edit, "Name or move project", false, |a| {
                     a.edit_project(a.target.clone())
                 }),
             ))
-            .gap(2.px())
+            .gap(3.px())
         }),
         drawing.then(|| {
             label(save_state(app)).text_size(12.).color(if app.dirty() {
@@ -328,6 +365,14 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             } else {
                 tab("Layout", false, Layouts).boxed()
             }
+        }),
+        (drawing && !app.narrow).then(|| {
+            icon(
+                Icon::Value,
+                "Grayscale value check",
+                app.layer_ui.value_check,
+                |a| a.dispatch(ValueCheck),
+            )
         }),
         (drawing && !app.narrow).then(|| {
             icon(Icon::Reference, "Reference", app.reference.visible, |a| {
@@ -377,7 +422,7 @@ fn modal(width: f64, height: Dim, view: impl WidgetView<App>) -> impl WidgetView
         .padding(20.px())
         .background_color(panel_bg())
         .corner_radius(12.px())
-        .border(BUTTON_EDGE, 1.px())
+        .border(hairline(), 1.px())
         .box_shadow(floating_shadow())
 }
 

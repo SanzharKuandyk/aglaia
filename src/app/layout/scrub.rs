@@ -10,7 +10,7 @@ use xilem::{
 
 use crate::config::TOOL_DIAMETER;
 
-use super::{App, accent};
+use super::{App, accent, hairline, recessed_bg};
 
 mod geometry;
 mod widget;
@@ -20,6 +20,8 @@ pub(super) use widget::Scrubber;
 #[derive(Clone, Copy, PartialEq)]
 struct Scale {
     accent: Color,
+    recessed: Color,
+    hairline: Color,
     name: &'static str,
     unit: &'static str,
     min: u32,
@@ -77,6 +79,8 @@ pub(super) fn scrub<F: Fn(&mut App, u32) + Send + Sync + 'static>(
     ScrubView {
         scale: Scale {
             accent: accent(),
+            recessed: recessed_bg(),
+            hairline: hairline(),
             name,
             unit,
             min,

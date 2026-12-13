@@ -40,7 +40,7 @@ impl Session {
                 layer.name = "Lights".into();
                 layer.opacity = 65;
             }
-            Blend::Normal => {}
+            _ => {}
         }
         self.apply(
             "New layer",
@@ -88,6 +88,20 @@ impl Session {
             "Mark fill reference"
         };
         self.apply(label, Change::FillReference(self.active));
+    }
+
+    pub fn toggle_clip(&mut self) -> Result<(), &'static str> {
+        let layer = self.current_layer();
+        if !layer.clipped && self.index() == 0 {
+            return Err("Place a base layer underneath to clip to");
+        }
+        let label = if layer.clipped {
+            "Release clipping"
+        } else {
+            "Clip to layer below"
+        };
+        self.apply(label, Change::Clip(self.active));
+        Ok(())
     }
 
     pub fn delete_layer(&mut self) -> Result<(), &'static str> {

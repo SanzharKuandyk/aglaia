@@ -20,4 +20,4 @@ Insomnia is one Rust desktop application. The important boundary separates edita
 - **Workers.** Snapshot only the inputs needed. Validate the destination before installing a result. Preserve the open document on failure and acknowledge only the revision actually saved.
 - **Performance.** Keep decoding, filesystem work and whole-document scans out of pointer handlers. Measure dispatch, scene construction and presentation separately. Check cold starts and slow frames alongside averages.
 
-Use [the coding guide](../IMPLEMENTATION_APPROACH/CODE_TASTE.md) for implementation conventions and checks.
+Use [the coding guide](CODE_TASTE.md) for implementation conventions and checks.

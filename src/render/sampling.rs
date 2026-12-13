@@ -1,4 +1,4 @@
-//! One visible preview per source tile. Artwork and exports keep the original RGBA.
+//! One visible preview per source tile or placed image. Artwork and exports keep the original RGBA.
 use std::sync::Arc;
 
 use xilem::kurbo::Affine;
@@ -8,26 +8,31 @@ use crate::document::EDGE;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Sampling {
-    block: u32,
-    quality: ImageQuality,
+    pub(super) block: u32,
+    pub(super) quality: ImageQuality,
 }
 
 impl Sampling {
     pub fn for_camera(camera: Affine, device_scale: f64) -> Self {
+        let coeffs = camera.as_coeffs();
         // Camera axes have equal scale even after mirroring and rotation.
         let zoom = camera.determinant().abs().sqrt() * device_scale;
+        let rotated = coeffs[1].abs() > 1e-5 || coeffs[2].abs() > 1e-5;
         // Reduce by powers of two until a display pixel covers fewer than
         // two preview texels on each axis. Pan never changes this choice.
         let mut block = 1;
         while block < EDGE && zoom * f64::from(block) <= 0.5 {
             block *= 2;
         }
+        // Keep nearest-neighbor only for unrotated exact 1:1 or pixel-inspection zoom.
+        // Rotated views and fractional zooms filter smoothly to avoid stair-stepping.
+        let crisp_pixels = !rotated && (zoom >= 3. || (zoom - 1.).abs() < 1e-3);
         Self {
             block,
-            quality: if zoom < 1. {
-                ImageQuality::Medium
-            } else {
+            quality: if crisp_pixels {
                 ImageQuality::Low
+            } else {
+                ImageQuality::Medium
             },
         }
     }
@@ -69,6 +74,85 @@ impl TileImage {
 
     pub fn matches(&self, source: &Arc<Vec<u8>>, sampling: Sampling) -> bool {
         self.sampling == sampling && Arc::ptr_eq(&self.source, source)
+    }
+}
+
+/// Cached premultiplied downsampled preview for a placed image layer.
+pub(super) struct PlacedMip {
+    source_id: u64,
+    block: u32,
+    pub image: ImageData,
+}
+
+impl PlacedMip {
+    pub fn new(source: &ImageData, sampling: Sampling) -> Self {
+        let max_block = source.width.min(source.height).max(1);
+        let mut block = sampling.block.min(max_block);
+        if block > 1 && !block.is_power_of_two() {
+            block = block.next_power_of_two() / 2;
+        }
+        let image = if block <= 1 {
+            source.clone()
+        } else {
+            reduce_image(source, block)
+        };
+        Self {
+            source_id: source.data.id(),
+            block: sampling.block,
+            image,
+        }
+    }
+
+    pub fn matches(&self, source: &ImageData, sampling: Sampling) -> bool {
+        self.source_id == source.data.id() && self.block == sampling.block
+    }
+}
+
+fn reduce_image(source: &ImageData, block: u32) -> ImageData {
+    let block = block as usize;
+    let sw = source.width as usize;
+    let sh = source.height as usize;
+    let dw = sw.div_ceil(block);
+    let dh = sh.div_ceil(block);
+    let bytes = source.data.as_ref();
+    let mut output = Vec::with_capacity(dw * dh * 4);
+    for ty in 0..dh {
+        let y0 = ty * block;
+        let y1 = (y0 + block).min(sh);
+        for tx in 0..dw {
+            let x0 = tx * block;
+            let x1 = (x0 + block).min(sw);
+            let area = ((x1 - x0) * (y1 - y0)) as u32;
+            let mut sum = [0u32; 4];
+            for y in y0..y1 {
+                let row = y * sw * 4;
+                for x in x0..x1 {
+                    let i = row + x * 4;
+                    let a = u32::from(bytes[i + 3]);
+                    sum[0] += u32::from(bytes[i]) * a;
+                    sum[1] += u32::from(bytes[i + 1]) * a;
+                    sum[2] += u32::from(bytes[i + 2]) * a;
+                    sum[3] += a;
+                }
+            }
+            let weight = sum[3];
+            let alpha = (weight + area / 2) / area;
+            if alpha == 0 {
+                output.extend_from_slice(&[0; 4]);
+            } else {
+                for value in &sum[..3] {
+                    output.push(((value + weight / 2) / weight) as u8);
+                }
+                output.push(alpha as u8);
+            }
+        }
+    }
+    ImageData {
+        data: Blob::new(Arc::new(output)),
+        width: dw as u32,
+        height: dh as u32,
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
     }
 }
 
@@ -124,6 +208,14 @@ mod tests {
         let camera = Affine::rotate(0.4) * Affine::scale_non_uniform(-0.24, 0.24);
         assert_eq!(Sampling::for_camera(camera, 1.).block, 4);
         assert_eq!(Sampling::for_camera(camera, 2.).block, 2);
+        assert_eq!(
+            Sampling::for_camera(Affine::rotate(0.3) * Affine::scale(2.), 1.).quality,
+            ImageQuality::Medium
+        );
+        assert_eq!(
+            Sampling::for_camera(Affine::scale(4.), 1.).quality,
+            ImageQuality::Low
+        );
         let src = [30, 90, 210, 255, 255, 0, 0, 0].repeat(TILE_BYTES / 8);
         for block in [2, 4, 8, EDGE as usize] {
             let dst = reduce(&src, block);

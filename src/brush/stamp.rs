@@ -113,7 +113,17 @@ impl Stamp {
         if matches!(b.tip, Tip::Air | Tip::Wash) {
             k *= 0.3 + 0.7 * self.pressure
         }
-        (k * b.opacity as f64 * 2.55).round() as u8
+        let raw = k * b.opacity as f64 * 2.55;
+        // Break up 8-bit banding on soft brush falloffs without altering solid cores.
+        if (b.hardness < 80 || matches!(b.tip, Tip::Air | Tip::Wash)) && raw > 0. && raw < 254.5 {
+            const BAYER: [f64; 16] = [
+                0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.,
+            ];
+            let dither = BAYER[((y & 3) * 4 + (x & 3)) as usize] / 16. - 0.5;
+            (raw + dither * 0.75).round().clamp(0., 255.) as u8
+        } else {
+            raw.round() as u8
+        }
     }
 
     fn rows(

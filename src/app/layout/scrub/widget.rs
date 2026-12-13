@@ -17,7 +17,7 @@ use xilem::{
     },
 };
 
-use crate::app::layout::{BASE, FG, MUTED};
+use crate::app::layout::{FG, MUTED};
 
 use super::Scale;
 use super::geometry::{Drag, Geometry};
@@ -322,8 +322,18 @@ impl Widget for Scrubber {
         let track = self.geometry.track;
         let accent = self.scale.accent;
         let thumb = self.geometry.thumb(self.scale.fraction(self.value));
+        let highlighted = ctx.is_active() || ctx.is_hovered() || ctx.is_focus_target();
+        if highlighted || self.entry.is_some() {
+            let capsule = Rect::new(0., 0., self.geometry.field.x1, self.geometry.field.y1);
+            painter
+                .fill(
+                    capsule.to_rounded_rect(6.),
+                    self.scale.recessed.with_alpha(0.55),
+                )
+                .draw();
+        }
         painter
-            .fill(track.to_rounded_rect(1.5), Color::from_rgb8(77, 84, 95))
+            .fill(track.to_rounded_rect(1.5), self.scale.hairline)
             .draw();
         if !self.scale.automatic {
             let filled = Rect {
@@ -331,7 +341,7 @@ impl Widget for Scrubber {
                 ..track
             };
             painter.fill(filled.to_rounded_rect(1.5), accent).draw();
-            if ctx.is_active() || ctx.is_hovered() || ctx.is_focus_target() {
+            if highlighted {
                 painter
                     .fill(Circle::new(thumb, 8.), accent.with_alpha(0.18))
                     .draw();
@@ -347,12 +357,14 @@ impl Widget for Scrubber {
         let field = self.geometry.field;
         let border = if self.entry.is_some() {
             accent
+        } else if highlighted {
+            self.scale.hairline.with_alpha(0.95)
         } else {
-            Color::from_rgb8(59, 65, 75)
+            self.scale.hairline.with_alpha(0.65)
         };
         painter.fill(field.to_rounded_rect(5.), border).draw();
         painter
-            .fill(field.inset(-1.).to_rounded_rect(4.), BASE)
+            .fill(field.inset(-1.).to_rounded_rect(4.), self.scale.recessed)
             .draw();
     }
 

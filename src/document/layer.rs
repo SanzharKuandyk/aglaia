@@ -114,6 +114,8 @@ pub struct Layer {
     pub alpha_locked: bool,
     /// Contributes boundaries when Fill samples reference layers. Does not affect rendering.
     pub fill_reference: bool,
+    /// Masks this layer to the alpha of the nearest unclipped layer below it.
+    pub clipped: bool,
     pub opacity: u8,
     /// Changes only when the raw layer image changes. UI caches can ignore
     /// opacity, ordering and edits to other layers. Never serialized.
@@ -131,6 +133,7 @@ impl Layer {
             locked: false,
             alpha_locked: false,
             fill_reference: false,
+            clipped: false,
             opacity: 100,
             content_epoch: 0,
             content: LayerContent::Raster(BTreeMap::new()),
@@ -190,6 +193,11 @@ impl Layer {
     pub fn composite(&self, mut pixel: [u8; 4], backdrop: [u8; 4]) -> [u8; 4] {
         pixel[3] = ((pixel[3] as u16 * self.opacity as u16 + 50) / 100) as u8;
         self.blend.apply(pixel, backdrop)
+    }
+
+    pub fn composite_clipped(&self, mut pixel: [u8; 4], backdrop: [u8; 4]) -> [u8; 4] {
+        pixel[3] = ((pixel[3] as u16 * self.opacity as u16 + 50) / 100) as u8;
+        self.blend.apply_clipped(pixel, backdrop)
     }
 
     pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {

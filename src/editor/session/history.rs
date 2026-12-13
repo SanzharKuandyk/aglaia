@@ -31,6 +31,7 @@ pub(super) enum Change {
     Lock(LayerId),
     AlphaLock(LayerId),
     FillReference(LayerId),
+    Clip(LayerId),
     Blend(LayerId, Blend),
     Path(LayerId, PathEdit),
     Frame(Frame, u32, u32),
@@ -99,6 +100,10 @@ impl Change {
             Self::FillReference(id) => {
                 let layer = doc.layer_mut(*id);
                 layer.fill_reference = !layer.fill_reference;
+            }
+            Self::Clip(id) => {
+                let layer = doc.layer_mut(*id);
+                layer.clipped = !layer.clipped;
             }
             Self::Visibility(id) => {
                 let l = doc.layer_mut(*id);

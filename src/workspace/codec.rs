@@ -18,10 +18,12 @@ use crate::document::{
 
 const TILED: &[u8; 8] = b"INSOMN03";
 const WITH_REFERENCES: &[u8; 8] = b"INSOMN04";
+const EXTENDED: &[u8; 8] = b"INSOMN05";
 const VISIBLE: u8 = 1;
 const LOCKED: u8 = 1 << 1;
 const ALPHA_LOCKED: u8 = 1 << 2;
 const FILL_REFERENCE: u8 = 1 << 3;
+const CLIPPED: u8 = 1 << 4;
 const TILED_FLAGS: u8 = VISIBLE | LOCKED | ALPHA_LOCKED;
 
 pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
@@ -30,9 +32,15 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
         w.write_all(s.as_bytes())
     }
 
-    // Older builds reject unknown flag bits. Keep ordinary projects readable there.
+    // Older builds reject unknown flag bits and blend modes. Keep ordinary projects readable there.
+    let has_extended = doc
+        .layers
+        .iter()
+        .any(|layer| layer.clipped || !layer.blend.is_legacy());
     let has_references = doc.layers.iter().any(|layer| layer.fill_reference);
-    w.write_all(if has_references {
+    w.write_all(if has_extended {
+        EXTENDED
+    } else if has_references {
         WITH_REFERENCES
     } else {
         TILED
@@ -55,6 +63,7 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             (layer.locked, LOCKED),
             (layer.alpha_locked, ALPHA_LOCKED),
             (layer.fill_reference, FILL_REFERENCE),
+            (layer.clipped, CLIPPED),
         ] {
             if enabled {
                 flags |= bit;
@@ -134,12 +143,14 @@ fn name(r: &mut impl Read) -> io::Result<String> {
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let version = bytes::<8>(&mut r)?;
     let allowed_flags = match &version {
+        EXTENDED => TILED_FLAGS | FILL_REFERENCE | CLIPPED,
         WITH_REFERENCES => TILED_FLAGS | FILL_REFERENCE,
         TILED => TILED_FLAGS,
         b"INSOMN02" | b"INSOMN01" => VISIBLE,
         _ => return Err(invalid()),
     };
-    let tiled = matches!(&version, TILED | WITH_REFERENCES);
+    let tiled = matches!(&version, TILED | WITH_REFERENCES | EXTENDED);
+    let extended = &version == EXTENDED;
     let width = number(&mut r)?;
     let height = number(&mut r)?;
     let frame = if tiled {
@@ -180,6 +191,7 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         layer.locked = flags & LOCKED != 0;
         layer.alpha_locked = flags & ALPHA_LOCKED != 0;
         layer.fill_reference = flags & FILL_REFERENCE != 0;
+        layer.clipped = flags & CLIPPED != 0;
         if &version != b"INSOMN01" {
             layer.opacity = byte(&mut r)?;
             if layer.opacity > 100 {
@@ -187,12 +199,11 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
             }
         }
         if tiled {
-            layer.blend = match byte(&mut r)? {
-                0 => Blend::Normal,
-                1 => Blend::Multiply,
-                2 => Blend::Screen,
-                _ => return Err(invalid()),
-            };
+            let blend = Blend::from_byte(byte(&mut r)?).ok_or_else(invalid)?;
+            if !extended && !blend.is_legacy() {
+                return Err(invalid());
+            }
+            layer.blend = blend;
             match byte(&mut r)? {
                 0 => {}
                 2 if !layer.alpha_locked => {
@@ -527,6 +538,41 @@ mod tests {
         data.remove(opacity_offset - 9);
         data[..8].copy_from_slice(b"INSOMN01");
         assert_eq!(decode(&data[..]).unwrap().layers[0].opacity, 100);
+    }
+
+    #[test]
+    fn extended_blends_and_clipping_use_insomn05_while_plain_drafts_stay_insomn03() {
+        let mut doc = Document::new("Render".into(), 64, 64).unwrap();
+        let mut plain = vec![];
+        encode(&doc, &mut plain).unwrap();
+        assert_eq!(&plain[..8], TILED);
+
+        let mut clipped = Layer::new(LayerId(2));
+        clipped.clipped = true;
+        clipped.blend = Blend::SoftLight;
+        clipped.opacity = 72;
+        doc.layers.push(clipped);
+
+        let mut glow = Layer::new(LayerId(3));
+        glow.clipped = true;
+        glow.blend = Blend::Add;
+        doc.layers.push(glow);
+
+        let mut extended = vec![];
+        encode(&doc, &mut extended).unwrap();
+        assert_eq!(&extended[..8], EXTENDED);
+
+        let decoded = decode(&extended[..]).unwrap();
+        assert!(!decoded.layers[0].clipped);
+        assert!(decoded.layers[1].clipped);
+        assert_eq!(decoded.layers[1].blend, Blend::SoftLight);
+        assert_eq!(decoded.layers[1].opacity, 72);
+        assert!(decoded.layers[2].clipped);
+        assert_eq!(decoded.layers[2].blend, Blend::Add);
+
+        // Older headers must still reject extended flags/blends.
+        extended[..8].copy_from_slice(WITH_REFERENCES);
+        assert!(decode(&extended[..]).is_err());
     }
 
     #[test]

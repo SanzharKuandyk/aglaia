@@ -102,7 +102,7 @@ impl App {
     }
 
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
-        if self.blend_open
+        if self.layer_ui.blend_open
             && matches!(
                 action,
                 PointerAreaAction::Pressed { .. }
@@ -110,7 +110,7 @@ impl App {
                     | PointerAreaAction::TouchPressed { .. }
             )
         {
-            self.blend_open = false;
+            self.layer_ui.close_blend();
             return;
         }
         let practice = self.page == Page::Training && self.practice.is_some();

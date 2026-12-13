@@ -45,11 +45,11 @@ impl Command {
             | Opacity(_) | Smoothing(_) | Stabilize => Group::Brushes,
             PasteLayer | Rasterize | NewLayer | VectorLayer | ShadowLayer | LightLayer | Up
             | Down | LayerAbove | LayerBelow | LayerMenu | Visibility | Rename | Duplicate
-            | Delete | LockLayer | AlphaLock | CycleBlend | PickLayer | SelectOpaque
-            | LayersOnly | MarkReference => Group::Layers,
+            | Delete | LockLayer | AlphaLock | ClipLayer | CycleBlend | PickLayer
+            | SelectOpaque | LayersOnly | MarkReference => Group::Layers,
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference
-            | ToggleReference => Group::View,
+            | ToggleReference | ValueCheck => Group::View,
             Brush | Eraser | Fill | Picker | HoldPick | Lasso | Select | Object | Line
             | Rectangle | Ellipse | StylePath | Deselect | Clear | FillSource | Colors | Swap
             | Swatch(_) => Group::Tools,
@@ -88,6 +88,8 @@ impl Command {
                 | VectorLayer
                 | Duplicate
                 | CycleBlend
+                | ClipLayer
+                | ValueCheck
                 | Visibility
                 | LockLayer
                 | MarkReference

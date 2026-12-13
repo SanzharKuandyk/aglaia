@@ -27,12 +27,19 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         });
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
+        (!app.focus_mode).then(|| {
+            sized_box(label(""))
+                .height(1.px())
+                .background_color(hairline())
+        }),
         zstack((
             CanvasView::content(
                 &app.editor,
                 app.pen.settings.touch,
                 app.display.current,
                 Some(app.document_generation),
+                app.layer_ui.blend_preview,
+                app.layer_ui.value_check,
             ),
             reference,
         ))
@@ -40,11 +47,18 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
+    let rail_edge = || {
+        sized_box(label(""))
+            .width(1.px())
+            .background_color(hairline())
+    };
     let area = flex_row((
         (!app.focus_mode && !layout.left).then(|| tools(app)),
+        (!app.focus_mode && !layout.left).then(rail_edge),
         (docked && layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
         center.flex(1.),
         (docked && !layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
+        (!app.focus_mode && layout.left).then(rail_edge),
         (!app.focus_mode && layout.left).then(|| tools(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -62,7 +76,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn divider() -> impl WidgetView<App> {
-    sized_box(label("")).height(1.px()).background_color(RAISED)
+    sized_box(label(""))
+        .height(1.px())
+        .background_color(hairline())
 }
 
 fn tools(app: &App) -> impl WidgetView<App> + use<> {
@@ -121,8 +137,8 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(if app.short { 1.px() } else { 4.px() })
-    .padding(5.px())
-    .width(RAIL_WIDTH.px())
+    .padding(Padding::from_vh(5.px(), 4.5.px()))
+    .width((RAIL_WIDTH - 1.).px())
     .background_color(panel_bg())
 }
 
@@ -195,8 +211,8 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     )
     .height(26.px())
     .padding(Padding::from_vh(2.px(), 7.px()))
-    .background_color(if erasing { selected_bg() } else { RAISED })
-    .border_width(0.px())
+    .background_color(if erasing { selected_bg() } else { raised_bg() })
+    .border(hairline(), 1.px())
     .corner_radius(6.px());
     let tool = app.editor.tool();
     let shape = matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse);
@@ -210,31 +226,46 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
             tab("Cancel", false, PickLayer),
         ))
         .boxed()
-    } else if s.current_layer().image().is_some()
+    } else if let Some(image) = s.current_layer().image()
         && !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate | Tool::Picker)
     {
+        let p = image.placement;
+        let angle = p.angle.to_degrees().round() as i32;
+        let transformed = (p.scale - 1.).abs() > 1e-3 || p.angle.abs() > 1e-3;
         flex_row((
-            tab("Transform", tool == Tool::Object, Object),
-            (available >= 610.).then(|| {
-                label("Drag to move  ·  Corners resize  ·  Top handle rotates")
+            tab("Transform", app.editor.image_focused(), Object),
+            (available >= 560.).then(|| {
+                label(format!("{:.0}%   {angle}°", p.scale * 100.))
                     .text_size(12.)
                     .color(MUTED)
             }),
+            transformed.then(|| {
+                button(label("Reset").text_size(12.).color(FG), |a: &mut App| {
+                    if !locked(a)
+                        && let Some(image) = a.editor.session.current_layer().image()
+                    {
+                        let mut next = image.placement;
+                        next.scale = 1.;
+                        next.angle = 0.;
+                        if let Err(error) = a.editor.session.transform_image(next) {
+                            a.notice = error.into();
+                        }
+                    }
+                })
+                .background_color(panel_bg())
+                .corner_radius(6.px())
+                .height(27.px())
+                .padding(Padding::from_vh(4.px(), 8.px()))
+                .border_width(0.px())
+            }),
             tab("Rasterize", false, Rasterize),
         ))
-        .gap(8.px())
+        .gap(10.px())
         .boxed()
     } else if tool == Tool::Object {
         flex_row((
             (!app.narrow || s.selected_path().is_none())
                 .then(|| tab("Pick layer", false, PickLayer)),
-            label(if s.selected_path().is_some() {
-                "Drag to move"
-            } else {
-                "Pick an image layer or vector path"
-            })
-            .text_size(12.)
-            .color(MUTED),
             s.selected_path()
                 .is_some()
                 .then(|| tab("Apply ink", true, StylePath)),
@@ -242,7 +273,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 .is_some()
                 .then(|| tab("Remove", false, Clear)),
         ))
-        .gap(6.px())
+        .gap(8.px())
         .boxed()
     } else if size || tool == Tool::Fill {
         // Leave room for the tool selector, reset and three history buttons.
@@ -337,16 +368,16 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         .gap(if labels { 9.px() } else { 5.px() })
         .boxed()
     } else {
-        let hint = match tool {
-            Tool::Zoom => "Drag right to zoom in · left to zoom out",
-            Tool::Hand => "Drag to pan",
-            Tool::Rotate => "Drag around the center",
-            Tool::Select => "Drag a rectangle",
-            Tool::Lasso => "Outline a region",
-            _ => "Sample visible color",
+        let title = match tool {
+            Tool::Zoom => "Zoom",
+            Tool::Hand => "Hand",
+            Tool::Rotate => "Rotate",
+            Tool::Select => "Marquee",
+            Tool::Lasso => "Lasso",
+            _ => "Picker",
         };
         flex_row((
-            label(hint).text_size(12.).color(FG),
+            label(title).text_size(12.).color(MUTED),
             (matches!(tool, Tool::Lasso | Tool::Select) && s.selection.is_none())
                 .then(|| tab("Select ink in frame", false, SelectOpaque)),
             (tool == Tool::Rotate).then(|| tab("Reset", false, Straighten)),
@@ -373,7 +404,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     .gap(4.px())
     .padding(Padding::from_vh(3.px(), 8.px()))
     .height(34.px())
-    .background_color(Color::from_rgb8(32, 35, 40))
+    .background_color(bar_bg())
 }
 
 pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {

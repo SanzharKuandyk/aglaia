@@ -43,7 +43,7 @@ impl App {
         {
             return;
         }
-        self.blend_open = false;
+        self.layer_ui.close_blend();
         self.collection.starting = false;
         self.pen.cancel_tap();
         self.picking_layer =
@@ -162,7 +162,20 @@ impl App {
                 Ok(job) => self.submit(Request::Rasterize(job)),
                 Err(message) => self.notice = message.into(),
             },
-            Object => s.tool = Tool::Object,
+            Object => {
+                if self.editor.session.current_layer().image().is_some() {
+                    if self.editor.session.tool == Tool::Object {
+                        let focused = !self.editor.image_focused();
+                        self.editor.focus_image(focused);
+                    } else {
+                        self.editor.session.tool = Tool::Object;
+                        self.editor.focus_image(true);
+                    }
+                } else {
+                    self.editor.clear_image_focus();
+                    self.editor.session.tool = Tool::Object;
+                }
+            }
             StylePath => {
                 if let Err(error) = s.adjust_path(None) {
                     self.notice = error.into()
@@ -171,11 +184,7 @@ impl App {
             VectorLayer => self.add_layer(true, Blend::Normal),
             ShadowLayer => self.add_layer(false, Blend::Multiply),
             LightLayer => self.add_layer(false, Blend::Screen),
-            CycleBlend => s.set_blend(match s.current_layer().blend {
-                Blend::Normal => Blend::Multiply,
-                Blend::Multiply => Blend::Screen,
-                Blend::Screen => Blend::Normal,
-            }),
+            CycleBlend => s.set_blend(s.current_layer().blend.next_in_cycle()),
             Lasso => s.tool = Tool::Lasso,
             History => self.overlay = Overlay::Timeline,
             Colors => {
@@ -280,6 +289,20 @@ impl App {
             NewLayer => self.add_layer(false, Blend::Normal),
             FillSource => s.cycle_fill_source(),
             MarkReference => s.toggle_fill_reference(),
+            ClipLayer => {
+                if let Err(error) = s.toggle_clip() {
+                    self.notice = error.into();
+                }
+            }
+            ValueCheck => {
+                self.layer_ui.value_check = !self.layer_ui.value_check;
+                self.notice = if self.layer_ui.value_check {
+                    "Grayscale value check on"
+                } else {
+                    "Grayscale value check off"
+                }
+                .into();
+            }
             LockLayer => s.toggle_lock(),
             Visibility => s.toggle(s.active()),
             Up => s.move_layer(1),

@@ -106,7 +106,15 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     };
     flex_col((
         bar.padding(9.px()).background_color(RAISED),
-        CanvasView::content(&p.editor, app.pen.settings.touch, app.display.current, None).flex(1.),
+        CanvasView::content(
+            &p.editor,
+            app.pen.settings.touch,
+            app.display.current,
+            None,
+            None,
+            false,
+        )
+        .flex(1.),
         flex_row((
             (!app.compact).then(|| label("Temporary sheet").text_size(13.).color(accent())),
             label(format!("{} marks", p.marks))

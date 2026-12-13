@@ -21,10 +21,14 @@ pub(super) struct ImageDrag {
 }
 
 impl ImageDrag {
-    pub fn begin(image: &PlacedImage, at: Point, zoom: f64) -> Option<Self> {
+    pub fn begin(image: &PlacedImage, at: Point, zoom: f64, focused: bool) -> Option<Self> {
         let handles = Handles::new(image, zoom);
         let original = image.placement;
-        let mode = handles.hit(at, zoom)?;
+        let mode = if focused {
+            handles.hit(at, zoom)?
+        } else {
+            handles.contains(at, zoom).then_some(Drag::Move)?
+        };
         Some(Self {
             start: at,
             original,
@@ -57,27 +61,38 @@ pub(super) fn draw_handles(
     camera: Affine,
     zoom: f64,
     accent: Color,
+    dragging: bool,
 ) {
     let handles = Handles::new(image, zoom);
     let corners = handles.corners.map(|point| camera * point);
     let rotation = camera * handles.rotation;
-    let edge = Color::from_rgba8(15, 21, 30, 210);
-    for (width, color) in [(2.5, edge), (1., accent)] {
+    let edge = Color::from_rgba8(15, 21, 30, if dragging { 120 } else { 190 });
+    let guide = if dragging {
+        accent.with_alpha(0.65)
+    } else {
+        accent
+    };
+    for (width, color) in [(2.0, edge), (1.0, guide)] {
         let stroke = Stroke::new(width);
         for i in 0..4 {
             painter
                 .stroke(Line::new(corners[i], corners[(i + 1) % 4]), &stroke, color)
                 .draw();
         }
-        painter
-            .stroke(Line::new(camera * handles.top, rotation), &stroke, color)
-            .draw();
+        if !dragging {
+            painter
+                .stroke(Line::new(camera * handles.top, rotation), &stroke, color)
+                .draw();
+        }
+    }
+    if dragging {
+        return;
     }
     for center in corners.into_iter().chain([rotation]) {
-        painter.fill(Circle::new(center, 5.), edge).draw();
+        painter.fill(Circle::new(center, 4.25), edge).draw();
         painter
             .fill(
-                Circle::new(center, 3.5),
+                Circle::new(center, 3.0),
                 if center == rotation {
                     accent
                 } else {
@@ -137,7 +152,14 @@ mod tests {
             point: camera * at,
             pressure: 1.,
         };
+        assert!(!editor.image_focused());
+        // Clicking the hidden rotation handle while unfocused must not grab it.
+        let initial_handles = Handles::new(editor.session.current_layer().image().unwrap(), zoom);
+        editor.handle(press(initial_handles.rotation)).unwrap();
+        assert!(!editor.image_focused());
+        assert!(!editor.busy());
         editor.handle(press(original.center)).unwrap();
+        assert!(editor.image_focused());
         let center = original.center + (30., -20.);
         editor
             .handle(Moved {
@@ -147,8 +169,10 @@ mod tests {
             .unwrap();
         assert_eq!(placement(&editor), original);
         editor.cancel();
+        assert!(!editor.image_focused());
         assert_eq!(editor.session.revision(), revision);
         editor.handle(press(original.center)).unwrap();
+        assert!(editor.image_focused());
         editor.handle(release(center)).unwrap();
         assert!(placement(&editor).center.distance(center) < 1e-6);
         let handles = Handles::new(editor.session.current_layer().image().unwrap(), zoom);
@@ -164,6 +188,9 @@ mod tests {
             .handle(release(placement(&editor).center + (100., 0.)))
             .unwrap();
         assert!((placement(&editor).angle - FRAC_PI_2).abs() < 1e-6);
+        // Clicking outside the focused image clears focus.
+        editor.handle(press(Point::new(-500., -500.))).unwrap();
+        assert!(!editor.image_focused());
         for _ in 0..3 {
             editor.session.undo();
         }

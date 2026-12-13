@@ -7,7 +7,8 @@ use xilem::{
     Color, WidgetView,
     core::memoize,
     kurbo::{Affine, Point, Rect, Size, Stroke, Vec2},
-    masonry::imaging::{Painter, record::Scene},
+    masonry::imaging::{Composite, GroupRef, Painter, record::Scene},
+    peniko::Mix,
     view::{canvas, resize_observer, zstack},
 };
 
@@ -15,7 +16,7 @@ use crate::App;
 use crate::app::TouchMode;
 use crate::app::preferences::Preferences;
 use crate::app::widgets::{PointerAreaView, PointerCursor, handles::Handles};
-use crate::document::Document;
+use crate::document::{Blend, Document};
 use crate::editor::Tool;
 use crate::render::{Images, draw_ink};
 
@@ -51,6 +52,8 @@ impl CanvasView {
         touch: TouchMode,
         prefs: Preferences,
         document_generation: Option<u64>,
+        blend_preview: Option<Blend>,
+        value_check: bool,
     ) -> impl WidgetView<App> + use<> {
         let radius =
             f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
@@ -80,9 +83,14 @@ impl CanvasView {
                     PointerCursor::Icon(drag.mode.cursor(drag.preview.center, camera))
                 } else if let Some(image) = layer.image() {
                     if layer.visible && !layer.locked {
-                        PointerCursor::Transform(
-                            Handles::new(image, editor.canvas.viewport.zoom()).projected(camera),
-                        )
+                        if editor.image_focused() {
+                            PointerCursor::Transform(
+                                Handles::new(image, editor.canvas.viewport.zoom())
+                                    .projected(camera),
+                            )
+                        } else {
+                            PointerCursor::Icon(CursorIcon::Default)
+                        }
                     } else {
                         PointerCursor::Icon(CursorIcon::NotAllowed)
                     }
@@ -102,6 +110,7 @@ impl CanvasView {
         let object = (editor.tool() == Tool::Object).then(|| {
             (
                 editor.session.active(),
+                editor.image_focused(),
                 editor.session.selected_path().map(|path| path.bounds),
             )
         });
@@ -112,6 +121,8 @@ impl CanvasView {
             editor.canvas.viewport.view_rect(),
             prefs,
             object,
+            blend_preview,
+            value_check,
             live.then_some(editor.canvas.scene_builds),
         );
         resize_observer(
@@ -120,11 +131,18 @@ impl CanvasView {
                 memoize(key, |_| {
                     canvas(|app: &mut App, ctx, scene, size| {
                         let prefs = app.display.current;
+                        let blend_preview = app.layer_ui.blend_preview;
+                        let value_check =
+                            app.layer_ui.value_check && app.page == crate::app::Page::Canvas;
                         let editor = app.drawing_editor();
                         editor.canvas.scene_builds += 1;
                         if let Gesture::Image(drag) = &editor.gesture {
                             editor.canvas.images.placement_preview =
                                 Some((editor.session.active(), drag.preview));
+                        }
+                        if let Some(blend) = blend_preview {
+                            editor.canvas.images.blend_preview =
+                                Some((editor.session.active(), blend));
                         }
                         editor.canvas.render(
                             scene,
@@ -132,6 +150,7 @@ impl CanvasView {
                             &editor.session.document,
                             ctx.scale_factor(),
                             prefs.surround.color(),
+                            value_check,
                         );
                         let mut painter = Painter::new(scene);
                         let transform = editor.canvas.transform();
@@ -150,12 +169,11 @@ impl CanvasView {
                                 .draw();
                         }
                         let layer = editor.session.current_layer();
-                        if editor.tool() == Tool::Object
-                            && layer.visible
-                            && !layer.locked
+                        if editor.image_focused()
                             && let Some(image) = layer.image()
                         {
                             let mut image = image.clone();
+                            let dragging = matches!(editor.gesture, Gesture::Image(_));
                             if let Gesture::Image(drag) = &editor.gesture {
                                 image.placement = drag.preview;
                             }
@@ -165,6 +183,7 @@ impl CanvasView {
                                 transform,
                                 scale,
                                 prefs.scheme.palette().accent,
+                                dragging,
                             );
                         }
                         editor.draw_path_preview(&mut painter, transform, scale);
@@ -269,14 +288,26 @@ impl CanvasView {
         document: &Document,
         device_scale: f64,
         surround: Color,
+        value_check: bool,
     ) {
         let transform = self.transform();
+        let zoom = self.viewport.zoom();
         let mut painter = Painter::new(scene);
         painter.fill_rect(size.to_rect(), surround);
         painter.push_fill_clip(size.to_rect());
         if document.frame.infinite {
             painter.fill_rect(size.to_rect(), Color::WHITE);
         } else {
+            // Soft layered paper shadow lifts the canvas off the surround without visual noise.
+            let spread = 1. / zoom;
+            for (pad, dy, alpha) in [(10., 4., 0.08), (4., 2., 0.16)] {
+                let shadow =
+                    self.page.inflate(pad * spread, pad * spread) + Vec2::new(0., dy * spread);
+                painter
+                    .fill(shadow, Color::BLACK.with_alpha(alpha))
+                    .transform(transform)
+                    .draw();
+            }
             painter.push_fill_clip_transformed(self.page, transform);
             painter
                 .fill(self.page, Color::WHITE)
@@ -290,11 +321,19 @@ impl CanvasView {
             size.to_rect(),
             device_scale,
         );
+        if value_check {
+            // Desaturate the composited preview using W3C luminance without changing document colors.
+            painter.push_group(
+                GroupRef::new().with_composite(Composite::new(Mix::Saturation.into(), 1.)),
+            );
+            painter.fill_rect(size.to_rect(), Color::from_rgb8(128, 128, 128));
+            painter.pop_group();
+        }
         if document.frame.infinite {
             painter
                 .stroke(
                     self.page,
-                    &Stroke::new(1. / self.viewport.zoom()),
+                    &Stroke::new(1. / zoom),
                     Color::from_rgba8(38, 80, 72, 155),
                 )
                 .transform(transform)

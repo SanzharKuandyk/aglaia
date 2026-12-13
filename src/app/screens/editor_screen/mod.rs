@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use xilem::kurbo::{BezPath, Point, Rect, Shape};
 
 use crate::{
-    document::Document,
+    document::{Document, LayerId},
     editor::{Session, Tool},
 };
 
@@ -19,6 +19,7 @@ pub struct EditorScreen {
     pub canvas: CanvasView,
     gesture: Gesture,
     held: Option<Tool>,
+    focused_image: Option<LayerId>,
 }
 
 impl EditorScreen {
@@ -28,7 +29,27 @@ impl EditorScreen {
             session: Session::new(doc),
             gesture: Gesture::Idle,
             held: None,
+            focused_image: None,
         }
+    }
+
+    pub fn image_focused(&self) -> bool {
+        let layer = self.session.current_layer();
+        self.tool() == Tool::Object
+            && self.focused_image == Some(layer.id)
+            && layer.visible
+            && !layer.locked
+            && layer.image().is_some()
+    }
+
+    pub fn focus_image(&mut self, focused: bool) {
+        self.focused_image = focused
+            .then_some(self.session.active())
+            .filter(|_| self.session.current_layer().image().is_some());
+    }
+
+    pub fn clear_image_focus(&mut self) {
+        self.focused_image = None;
     }
 
     pub fn travel(&mut self, redo: bool, steps: usize) {
@@ -70,6 +91,7 @@ impl EditorScreen {
     pub fn cancel(&mut self) {
         self.held = None;
         self.gesture = Gesture::Idle;
+        self.focused_image = None;
         self.session.cancel();
     }
 

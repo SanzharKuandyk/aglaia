@@ -63,7 +63,7 @@ impl App {
         match event {
             AppEvents::FocusChanged(false) => {
                 self.layer_drag = None;
-                self.blend_open = false;
+                self.layer_ui.close_blend();
                 self.prefix.clear();
                 self.picking_layer = false;
                 self.held_key = None;
@@ -90,8 +90,8 @@ impl App {
             return false;
         }
         self.pen.cancel_tap();
-        if self.blend_open && e.key == Key::Named(NamedKey::Escape) {
-            self.blend_open = false;
+        if self.layer_ui.blend_open && e.key == Key::Named(NamedKey::Escape) {
+            self.layer_ui.close_blend();
             return true;
         }
         if self.layer_drag.is_some() {

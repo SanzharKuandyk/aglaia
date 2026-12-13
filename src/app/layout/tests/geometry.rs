@@ -602,6 +602,11 @@ fn image_handle_hover_tracks_camera_without_app_rebuild() {
     let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), 1.5, runtime);
     pump(&mut root, &mut app, true);
     let area = bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+    // A newly pasted image stays unfocused until the artist selects or focuses it.
+    replay::hover(&mut root, (area.center().to_vec2() * 1.5).to_point());
+    assert_eq!(pump(&mut root, &mut app, false), 0);
+    assert_eq!(root.cursor_icon(), CursorIcon::Default);
+    app.editor.focus_image(true);
     for mirrored in [false, true] {
         app.editor.canvas.mirrored = mirrored;
         pump(&mut root, &mut app, true);
@@ -638,7 +643,7 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     let button = action_bounds(root.get_subwindow_root(0), "Blend").center();
     drag(&mut root, button, button);
     pump(&mut root, &mut app, true);
-    assert!(app.blend_open);
+    assert!(app.layer_ui.blend_open);
     root.handle_window_event(WindowEvent::AnimFrame(Duration::from_millis(140)));
     let _ = root.redraw();
     assert_eq!(pump(&mut root, &mut app, false), 0);
@@ -646,7 +651,7 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     let choice = action_bounds(root.get_subwindow_root(0), "Multiply").center();
     drag(&mut root, choice, choice);
     pump(&mut root, &mut app, true);
-    assert!(!app.blend_open);
+    assert!(!app.layer_ui.blend_open);
     assert_eq!(app.editor.session.current_layer().blend, Blend::Multiply);
     app.dispatch(Command::Undo);
     pump(&mut root, &mut app, true);

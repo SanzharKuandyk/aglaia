@@ -23,12 +23,32 @@ pub(super) fn build<T>(scheme: Scheme, view: impl FnOnce() -> T) -> T {
     view()
 }
 
+pub(in crate::app) fn recessed_bg() -> Color {
+    CURRENT.get().recessed
+}
+
+pub(in crate::app) fn base_bg() -> Color {
+    CURRENT.get().base
+}
+
 pub(in crate::app) fn accent() -> Color {
     CURRENT.get().accent
 }
 
 pub(in crate::app) fn panel_bg() -> Color {
     CURRENT.get().panel
+}
+
+pub(in crate::app) fn bar_bg() -> Color {
+    CURRENT.get().bar
+}
+
+pub(in crate::app) fn raised_bg() -> Color {
+    CURRENT.get().raised
+}
+
+pub(in crate::app) fn hairline() -> Color {
+    CURRENT.get().hairline
 }
 
 pub(in crate::app) fn selected_bg() -> Color {

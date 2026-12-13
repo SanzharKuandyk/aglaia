@@ -144,8 +144,16 @@ impl EditorScreen {
                 if layer.locked || !layer.visible {
                     return Err("Show and unlock the image first");
                 }
-                Ok(ImageDrag::begin(image, at, self.canvas.viewport.zoom())
-                    .map_or(Gesture::Idle, Gesture::Image))
+                let focused = self.image_focused();
+                if let Some(drag) =
+                    ImageDrag::begin(image, at, self.canvas.viewport.zoom(), focused)
+                {
+                    self.focus_image(true);
+                    Ok(Gesture::Image(drag))
+                } else {
+                    self.clear_image_focus();
+                    Ok(Gesture::Idle)
+                }
             }
             _ if !inside => Ok(Gesture::Idle),
             Tool::Picker => {

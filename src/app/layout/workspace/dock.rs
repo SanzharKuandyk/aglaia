@@ -6,7 +6,7 @@ use xilem::{
     kurbo::{Affine, BezPath, Point, Rect, Stroke},
     masonry::{
         imaging::Painter,
-        layout::{AsUnit, Dim, UnitPoint},
+        layout::{AsUnit, UnitPoint},
         properties::{BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment},
     },
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
@@ -26,15 +26,15 @@ use crate::{
         self, AlphaLock, Brushes, Clear, Delete, Dock, Down, Duplicate, LayerMenu, Rename, Studio,
         Up,
     },
-    document::Layer,
+    document::{Blend, Layer},
     editor::Tool,
     render::draw_paths,
 };
 
 use super::super::{layer_drag, panel_drag};
 use super::{
-    App, BASE, FG, Icon, MUTED, Overlay, SLIDER_HEIGHT, accent, blend, color, floating_shadow,
-    icons, locked, panel_bg, scrub, selected_bg, studio,
+    App, FG, Icon, MUTED, Overlay, SLIDER_HEIGHT, accent, bar_bg, base_bg, blend, color,
+    floating_shadow, hairline, icons, locked, panel_bg, scrub, selected_bg, studio,
 };
 
 const INSET: f64 = 6.;
@@ -56,8 +56,8 @@ struct DockDimensions {
 
 impl DockDimensions {
     fn fit(spec: LayoutSpec, window_height: f64, content_width: f64) -> Self {
-        // The shell reserves space for the navigation and workspace footer.
-        const SHELL_CHROME: f64 = 67.;
+        // The shell reserves space for the navigation, hairlines and workspace footer.
+        const SHELL_CHROME: f64 = 73.;
         const MIN_WINDOW_HEIGHT: f64 = 560.;
         const AUTO_WHEEL_MARGIN: f64 = 24.;
         const AUTO_WHEEL_MAX: f64 = 162.;
@@ -122,20 +122,44 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
     memoize(key, |(_, _, id, name)| {
         let id = *id;
         canvas(move |a: &mut App, _, scene, size| {
+            let mut painter = Painter::new(scene);
+            painter.push_fill_clip(size.to_rect());
+            // Subtle checkerboard backdrop distinguishes white paint from transparency.
+            let cell = 4.;
+            let light = Color::from_rgb8(216, 220, 226);
+            let dark = Color::from_rgb8(184, 190, 199);
+            painter.fill_rect(size.to_rect(), light);
+            let cols = (size.width / cell).ceil() as usize;
+            let rows = (size.height / cell).ceil() as usize;
+            for r in 0..rows {
+                for c in 0..cols {
+                    if (r + c) % 2 == 1 {
+                        painter.fill_rect(
+                            Rect::from_origin_size(
+                                (c as f64 * cell, r as f64 * cell),
+                                (cell, cell),
+                            ),
+                            dark,
+                        );
+                    }
+                }
+            }
             let doc = &a.editor.session.document;
-            let Some(layer) = doc.layer(id) else { return };
+            let Some(layer) = doc.layer(id) else {
+                painter.pop_clip();
+                return;
+            };
             if layer.is_vector() {
                 let scale = (size.width / doc.width as f64).min(size.height / doc.height as f64);
                 let transform = Affine::translate(size.to_rect().center().to_vec2())
                     * Affine::scale(scale)
                     * Affine::translate(-doc.frame_rect().center().to_vec2());
-                let mut painter = Painter::new(scene);
-                painter.push_fill_clip(size.to_rect());
                 draw_paths(&mut painter, layer, transform, doc.frame_rect());
                 painter.pop_clip();
                 return;
             }
             if layer.tile_count() == 0 {
+                painter.pop_clip();
                 return;
             }
             let (w, h) = (72, 48);
@@ -144,22 +168,39 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
                 .image()
                 .map(|image| (image, image.transform().inverse()));
             let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+            // 2x2 premultiplied supersampling keeps fine lineart legible in tiny thumbnails.
+            const OFFSETS: [(f64, f64); 4] =
+                [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
             for y in 0..h {
                 for x in 0..w {
-                    let u = (x as f64 + 0.5 - w as f64 / 2.) * scale + doc.width as f64 / 2.;
-                    let v = (y as f64 + 0.5 - h as f64 / 2.) * scale + doc.height as f64 / 2.;
-                    let color =
+                    let mut sum = [0u32; 4];
+                    for (ox, oy) in OFFSETS {
+                        let u = (x as f64 + ox - w as f64 / 2.) * scale + doc.width as f64 / 2.;
+                        let v = (y as f64 + oy - h as f64 / 2.) * scale + doc.height as f64 / 2.;
                         if u >= 0. && v >= 0. && u < doc.width as f64 && v < doc.height as f64 {
-                            let (x, y) = (doc.frame.x + u as i32, doc.frame.y + v as i32);
-                            if let Some((image, inverse)) = placed {
-                                image.sample(inverse * Point::new(x as f64 + 0.5, y as f64 + 0.5))
+                            let (dx, dy) = (doc.frame.x + u as i32, doc.frame.y + v as i32);
+                            let sample = if let Some((image, inverse)) = placed {
+                                image.sample(inverse * Point::new(dx as f64 + 0.5, dy as f64 + 0.5))
                             } else {
-                                layer.pixel(x, y).unwrap_or_default()
+                                layer.pixel(dx, dy).unwrap_or_default()
+                            };
+                            let alpha = u32::from(sample[3]);
+                            for c in 0..3 {
+                                sum[c] += u32::from(sample[c]) * alpha;
                             }
-                        } else {
-                            [0; 4]
-                        };
-                    pixels.extend_from_slice(&color)
+                            sum[3] += alpha;
+                        }
+                    }
+                    let weight = sum[3];
+                    let alpha = (weight + 2) / 4;
+                    if alpha == 0 {
+                        pixels.extend_from_slice(&[0; 4]);
+                    } else {
+                        for value in &sum[..3] {
+                            pixels.push(((value + weight / 2) / weight) as u8);
+                        }
+                        pixels.push(alpha as u8);
+                    }
                 }
             }
             let img = ImageBrush::new(ImageData {
@@ -169,10 +210,11 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
                 format: ImageFormat::Rgba8,
                 alpha_type: ImageAlphaType::Alpha,
             });
-            Painter::new(scene).draw_image(
+            painter.draw_image(
                 &img,
                 Affine::scale_non_uniform(size.width / w as f64, size.height / h as f64),
             );
+            painter.pop_clip();
         })
         .alt_text(name.clone())
     })
@@ -373,15 +415,40 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
     .height((BRUSH_CHROME + rows as f64 * BRUSH_STRIDE).px())
     .padding(INSET.px())
     .background_color(panel_bg())
-    .corner_radius(6.px())
+    .border(hairline(), 1.px())
+    .corner_radius(8.px())
 }
 
-fn row_contents(app: &App, layer: &Layer, selected: bool) -> impl WidgetView<App> + use<> {
+fn layer_badge(layer: &Layer) -> Option<String> {
+    let blend = layer.blend.short_label();
+    match (!blend.is_empty(), layer.opacity < 100) {
+        (true, true) => Some(format!("{blend} {}", layer.opacity)),
+        (true, false) => Some(blend.into()),
+        (false, true) => Some(format!("{}%", layer.opacity)),
+        (false, false) => None,
+    }
+}
+
+fn row_contents(
+    app: &App,
+    layer: &Layer,
+    selected: bool,
+    clipped: bool,
+) -> impl WidgetView<App> + use<> {
     let vector = if layer.is_vector() { "◇ " } else { "" };
+    let badge = layer_badge(layer);
     flex_row((
+        clipped.then(|| {
+            sized_box(icons::tinted(
+                Icon::Clip,
+                "Clipped to layer below",
+                if selected { accent() } else { MUTED },
+            ))
+            .dims(12.px())
+        }),
         sized_box(thumbnail(app, layer))
             .dims((30.px(), 20.px()))
-            .background_color(MUTED)
+            .border(hairline(), 1.px())
             .corner_radius(4.px()),
         label(format!("{vector}{}", layer.name))
             .text_size(12.)
@@ -394,13 +461,22 @@ fn row_contents(app: &App, layer: &Layer, selected: bool) -> impl WidgetView<App
             })
             .line_break_mode(LineBreaking::Clip)
             .flex(1.),
+        badge.map(|text| {
+            label(text)
+                .text_size(10.5)
+                .color(if layer.blend != Blend::Normal {
+                    accent().with_alpha(0.85)
+                } else {
+                    MUTED
+                })
+        }),
         layer
             .fill_reference
             .then(|| sized_box(icons::symbol(Icon::Flag, "Fill reference", true)).dims(14.px())),
         layer.locked.then(lock_mark),
         sized_box(icons::tinted(Icon::Grip, "Drag layer", MUTED)).dims(13.px()),
     ))
-    .gap(6.px())
+    .gap(5.px())
 }
 
 fn layers(app: &App) -> impl WidgetView<App> + use<> {
@@ -434,11 +510,14 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                     }
                 }),
                 zstack((
-                    button(row_contents(app, layer, selected), move |a: &mut App| {
-                        if !locked(a) {
-                            a.editor.session.select(id);
-                        }
-                    })
+                    button(
+                        row_contents(app, layer, selected, s.document.is_clipped(index)),
+                        move |a: &mut App| {
+                            if !locked(a) {
+                                a.editor.session.select(id);
+                            }
+                        },
+                    )
                     .disabled(is_locked)
                     .height((LAYER_ROW - 2.).px())
                     .corner_radius(8.px())
@@ -471,7 +550,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         };
         let card = flex_row((
             sized_box(icons::symbol(eye, "Layer visibility", false)).dims(16.px()),
-            sized_box(row_contents(app, layer, true))
+            sized_box(row_contents(app, layer, true, s.document.is_clipped(index)))
                 .padding(Padding::from_vh(0.px(), 3.px()))
                 .flex(1.),
         ))
@@ -521,7 +600,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     .height(LAYER_HEADER.px())
     .padding(Padding::from_vh(2.px(), 4.px()))
     .corner_radius(6.px())
-    .background_color(Color::from_rgb8(41, 52, 66));
+    .background_color(bar_bg());
     let layer = s.current_layer();
     flex_col((
         header,
@@ -548,11 +627,8 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             ))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(LAYER_GAP.px()),
-            (app.blend_open && !is_locked).then(|| {
-                sized_box(blend::menu(app))
-                    .height(Dim::MaxContent)
-                    .alignment(UnitPoint::TOP)
-            }),
+            (app.layer_ui.blend_open && !is_locked)
+                .then(|| sized_box(blend::menu(app)).alignment(UnitPoint::TOP)),
         ))
         .flex(1.),
         flex_row((
@@ -580,8 +656,8 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(LAYER_GAP.px())
     .padding(INSET.px())
-    .background_color(Color::from_rgb8(23, 27, 32))
-    .border(Color::from_rgb8(61, 78, 83), 1.px())
+    .background_color(panel_bg())
+    .border(hairline(), 1.px())
     .corner_radius(8.px())
 }
 
@@ -603,9 +679,10 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
                     dimensions.wheel_height,
                 ))
                 .height((dimensions.wheel_height + color::PICKER_CHROME + 2. * INSET).px())
-                .padding(INSET.px())
+                .padding((INSET - 1.).px())
                 .background_color(panel_bg())
-                .corner_radius(6.px())
+                .border(hairline(), 1.px())
+                .corner_radius(8.px())
                 .boxed()
             }
             Panel::Brushes => {
@@ -631,5 +708,5 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
     flex_col(sections)
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(PANEL_GAP.px())
-        .background_color(BASE)
+        .background_color(base_bg())
 }
