@@ -1,34 +1,27 @@
+//! Record the visible layer stack for the GPU. Vector layers replay paths
+//! at the camera scale. Raster layers reuse visible tile images and average
+//! fine detail when zoomed out. The export path uses the document directly.
+
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use xilem::{
     Color,
     kurbo::{Affine, Point, Rect},
     masonry::imaging::{ClipRef, Composite, GroupRef, Painter, record::Scene},
-    peniko::{
-        Blob, Compose, ImageAlphaType, ImageBrush, ImageData, ImageFormat, ImageQuality, Mix,
-    },
+    peniko::{Compose, Mix},
 };
 
 use crate::document::{Blend, Document, EDGE, Layer, LayerId, Tile, TileKey};
 
+mod sampling;
 #[cfg(test)]
 mod tests;
 
+use sampling::{Sampling, TileImage};
+
 #[derive(Default)]
 pub struct Images {
-    visible: BTreeMap<(LayerId, TileKey), ImageBrush>,
-}
-
-fn image(tile: &Arc<Vec<u8>>) -> ImageBrush {
-    ImageBrush::new(ImageData {
-        data: Blob::new(tile.clone()),
-        width: EDGE,
-        height: EDGE,
-        format: ImageFormat::Rgba8,
-        alpha_type: ImageAlphaType::Alpha,
-    })
-    .with_quality(ImageQuality::Low)
+    visible: BTreeMap<(LayerId, TileKey), TileImage>,
 }
 
 impl Images {
@@ -38,21 +31,22 @@ impl Images {
         doc: &Document,
         transform: Affine,
         clip: Rect,
+        device_scale: f64,
     ) {
+        let sampling = Sampling::for_camera(transform, device_scale);
         let visible = transform.inverse().transform_rect_bbox(clip);
-        // An image holds its Arc alive. Pointer equality is therefore a valid identity
-        // check even after history exchanges and copy-on-write mutations.
         self.visible.retain(|(id, key), _| {
             key.rect().intersect(visible).area() > 0.
                 && doc.layer(*id).is_some_and(|l| {
                     l.visible
+                        && l.opacity > 0
                         && !l.is_vector()
                         && matches!(l.raster().get(key), Some(Tile::Pixels(_)))
                 })
         });
         for layer in doc.layers.iter().filter(|l| l.visible && l.opacity > 0) {
-            let composite = layer_composite(layer);
             if layer.is_vector() {
+                let composite = layer_composite(layer);
                 let grouped = layer.blend != Blend::Normal || layer.opacity < 100;
                 if grouped {
                     painter.push_group(GroupRef::new().with_composite(composite));
@@ -62,7 +56,7 @@ impl Images {
                     painter.pop_group();
                 }
             } else {
-                self.draw_tiles(painter, layer, transform, clip, visible, composite);
+                self.draw_tiles(painter, layer, transform, clip, visible, sampling);
             }
         }
     }
@@ -74,7 +68,7 @@ impl Images {
         transform: Affine,
         clip: Rect,
         visible: Rect,
-        composite: Composite,
+        sampling: Sampling,
     ) {
         let tile_bounds = Rect::new(0., 0., f64::from(EDGE), f64::from(EDGE));
         let mut tiles = layer
@@ -89,7 +83,7 @@ impl Images {
         // Adjacent clips partition device-pixel coverage. Add their premultiplied
         // contributions in isolation, then blend the layer at its opacity. Source-over
         // between tiles would leave background even where their coverages sum to one.
-        painter.push_group(GroupRef::new().with_composite(composite));
+        painter.push_group(GroupRef::new().with_composite(layer_composite(layer)));
         let accumulate = Composite::new(Compose::Plus.into(), 1.);
         for (&key, tile) in tiles {
             let tile_transform = transform * Affine::translate(key.rect().origin().to_vec2());
@@ -114,16 +108,16 @@ impl Images {
                     painter.fill_rect(paint_bounds, Color::from_rgba8(*r, *g, *b, *a));
                 }
                 Tile::Pixels(tile) => {
-                    let brush = self
+                    let image = self
                         .visible
                         .entry((layer.id, key))
-                        .or_insert_with(|| image(tile));
-                    if brush.image.data.data().as_ptr() != tile.as_ptr() {
-                        *brush = image(tile);
+                        .or_insert_with(|| TileImage::new(tile, sampling));
+                    if !image.matches(tile, sampling) {
+                        *image = TileImage::new(tile, sampling);
                     }
                     painter
-                        .fill(paint_bounds, &*brush)
-                        .brush_transform(Some(tile_transform))
+                        .fill(paint_bounds, &image.brush)
+                        .brush_transform(Some(sampling.transform(tile_transform)))
                         .draw();
                 }
             }

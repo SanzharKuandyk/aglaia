@@ -18,9 +18,11 @@ pub(super) fn mode(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use
     let spec = draft.spec;
     let dock =
         || sized_box(dock::inspector(app, f64::from(spec.width))).width(f64::from(spec.width).px());
-    let backdrop = canvas(|a: &mut App, _, scene, size| {
+    let backdrop = canvas(|a: &mut App, ctx, scene, size| {
         let editor = &mut a.editor;
-        editor.canvas.preview(scene, size, &editor.session.document);
+        editor
+            .canvas
+            .preview(scene, size, &editor.session.document, ctx.scale_factor());
         Painter::new(scene).fill_rect(size.to_rect(), Color::from_rgba8(12, 56, 48, 148));
     })
     .alt_text("Artwork preview");

@@ -45,7 +45,7 @@ fn scene(doc: &Document, angle: f64, mirror: f64) -> Scene {
     let mut painter = Painter::new(&mut scene);
     painter.fill_rect(CLIP, Color::WHITE);
     painter.push_fill_clip(CLIP);
-    Images::default().draw(&mut painter, doc, camera, CLIP);
+    Images::default().draw(&mut painter, doc, camera, CLIP, 1.25);
     painter.pop_clip();
     scene
 }
@@ -97,4 +97,65 @@ fn offscreen_tile_edges_match_document_across_transforms() {
             }
         }
     }
+}
+
+/// One-pixel hatching should keep the same tone as the camera moves.
+/// Compare against equal coverage of black and white in our byte-space blend.
+#[test]
+#[ignore = "requires a GPU adapter, reports minification error by sample phase"]
+fn offscreen_hatching_at_reduced_zoom() {
+    let mut renderer = new_headless_renderer().unwrap();
+    let mut doc = Document::new("Hatching".into(), EDGE, EDGE).unwrap();
+    let stripes = [0, 0, 0, 255, 255, 255, 255, 255].repeat(TILE_BYTES / 8);
+    doc.layers[0]
+        .raster_mut()
+        .insert(TileKey { x: 0, y: 0 }, Tile::Pixels(Arc::new(stripes)));
+    let mut images = Images::default();
+    for zoom in [0.5, 0.25, 0.5] {
+        let mut means = Vec::new();
+        for phase in [0., 0.5, 1., 1.5] {
+            let camera = Affine::scale(zoom) * Affine::translate((phase, 0.));
+            let mut scene = Scene::default();
+            let mut painter = Painter::new(&mut scene);
+            painter.fill_rect(CLIP, Color::WHITE);
+            images.draw(&mut painter, &doc, camera, CLIP, 1.);
+            let mut frame = PreparedFrame::new(128, 128, 1., Color::WHITE, &scene, &[]);
+            let image = renderer.render_source(&mut frame, 128, 128).unwrap();
+            // Stay well inside the same tile for every pan and zoom.
+            let row = &image.data[(16 * 128 + 8) * 4..(16 * 128 + 24) * 4];
+            let pixels = row.as_chunks::<4>().0;
+            assert!(pixels.iter().all(|p| (126..=129).contains(&p[0])));
+            let sum = pixels.iter().map(|p| u32::from(p[0])).sum::<u32>();
+            means.push(sum / 16);
+        }
+        println!("Hatching at {zoom}x, target 127–128, measured {means:?}");
+        assert!(means.iter().all(|v| (126..=129).contains(v)));
+    }
+    assert_eq!(doc.layers[0].pixel(0, 0), Some([0, 0, 0, 255]));
+    assert_eq!(doc.layers[0].pixel(1, 0), Some([255; 4]));
+}
+
+#[test]
+fn reduced_tile_reuses_pans_but_invalidates_edits_undo_and_zoom() {
+    let mut doc = mixed_tiles(255, 100);
+    let key = TileKey { x: 0, y: -1 };
+    let layer = doc.layers[0].id;
+    let mut images = Images::default();
+    let mut draw = |doc: &Document, zoom, pan| {
+        let mut scene = Scene::default();
+        let camera = Affine::translate((pan, 64.)) * Affine::scale(zoom);
+        images.draw(&mut Painter::new(&mut scene), doc, camera, CLIP, 1.);
+        images.visible[&(layer, key)].brush.image.clone()
+    };
+    let before = draw(&doc, 0.5, 0.);
+    let panned = draw(&doc, 0.5, 0.25);
+    assert_eq!(before.data.id(), panned.data.id());
+    let original = doc.clone();
+    let tile = doc.layers[0].raster_mut().get_mut(&key).unwrap();
+    tile.edit()[..4].copy_from_slice(&[0; 4]);
+    let edited = draw(&doc, 0.5, 0.);
+    assert_eq!(edited.data.data()[3], 191);
+    let undone = draw(&original, 0.5, 0.);
+    assert_eq!(undone.data.data()[3], 255);
+    assert_eq!(draw(&original, 1., 0.).width, EDGE);
 }

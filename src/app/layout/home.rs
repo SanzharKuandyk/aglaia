@@ -51,9 +51,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let doc = &app.editor.session.document;
     let compact = app.compact || app.short;
     let reveal = app.home_preview && !app.is_private();
-    let preview = canvas(|app: &mut App, _, scene, size| {
+    let preview = canvas(|app: &mut App, ctx, scene, size| {
         let editor = &mut app.editor;
-        editor.canvas.preview(scene, size, &editor.session.document);
+        editor
+            .canvas
+            .preview(scene, size, &editor.session.document, ctx.scale_factor());
     })
     .alt_text("Current drawing");
     let layers = doc.layers.len();

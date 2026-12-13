@@ -101,11 +101,12 @@ fn preview_brush(brush: Brush) -> Brush {
 pub(super) fn preview(brush: Brush) -> impl WidgetView<App> {
     named_preview(brush, "Pressure stroke".to_owned())
 }
+
 pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> {
     let brush = preview_brush(brush);
     memoize((brush, name), |(brush, name)| {
         let brush = *brush;
-        canvas(move |app: &mut App, _, scene, size| {
+        canvas(move |app: &mut App, ctx, scene, size| {
             let scale = (size.width / SAMPLE_SIZE.width).min(size.height / SAMPLE_SIZE.height);
             if scale <= 0. {
                 return;
@@ -120,6 +121,7 @@ pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> 
                 document,
                 transform,
                 size.to_rect(),
+                ctx.scale_factor(),
             );
         })
         .alt_text(name.clone())

@@ -159,7 +159,7 @@ pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
     sized_box(resize_observer(
         |app: &mut App, size| app.test_pad.size = size,
         zstack((
-            canvas(|app: &mut App, _, scene, size| {
+            canvas(|app: &mut App, ctx, scene, size| {
                 let mut painter = Painter::new(scene);
                 painter.fill_rect(size.to_rect(), BASE);
                 if size.width <= 0. || size.height <= 0. {
@@ -171,6 +171,7 @@ pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
                     &pad.session.document,
                     TestPad::transform(size),
                     size.to_rect(),
+                    ctx.scale_factor(),
                 );
             })
             .alt_text("Brush test area. Draw with your current brush settings."),

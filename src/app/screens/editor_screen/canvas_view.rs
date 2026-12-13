@@ -60,9 +60,11 @@ impl CanvasView {
         resize_observer(
             |a: &mut App, size| a.drawing_editor().canvas.resize(size),
             zstack((
-                canvas(|app: &mut App, _, scene, size| {
+                canvas(|app: &mut App, ctx, scene, size| {
                     let editor = app.drawing_editor();
-                    editor.canvas.render(scene, size, &editor.session.document);
+                    editor
+                        .canvas
+                        .render(scene, size, &editor.session.document, ctx.scale_factor());
                     let mut painter = Painter::new(scene);
                     let transform = editor.canvas.transform();
                     let scale = editor.canvas.viewport.zoom();
@@ -170,7 +172,7 @@ impl CanvasView {
         }
     }
 
-    fn render(&mut self, scene: &mut Scene, size: Size, document: &Document) {
+    fn render(&mut self, scene: &mut Scene, size: Size, document: &Document, device_scale: f64) {
         let transform = self.transform();
         let mut painter = Painter::new(scene);
         painter.fill_rect(size.to_rect(), Color::from_rgb8(20, 22, 25));
@@ -184,8 +186,13 @@ impl CanvasView {
                 .transform(transform)
                 .draw();
         }
-        self.images
-            .draw(&mut painter, document, transform, size.to_rect());
+        self.images.draw(
+            &mut painter,
+            document,
+            transform,
+            size.to_rect(),
+            device_scale,
+        );
         if document.frame.infinite {
             painter
                 .stroke(
@@ -202,7 +209,7 @@ impl CanvasView {
     }
 
     /// Project the whole document into the Home thumbnail without moving the camera.
-    pub fn preview(&mut self, scene: &mut Scene, size: Size, doc: &Document) {
+    pub fn preview(&mut self, scene: &mut Scene, size: Size, doc: &Document, device_scale: f64) {
         let mut preview = Viewport2D::new(size.to_rect());
         preview.set_zoom_limits(0.001, 32.);
         preview.fit_rect(self.page);
@@ -214,7 +221,7 @@ impl CanvasView {
             * Affine::scale(preview.zoom())
             * Affine::translate(-self.page.origin().to_vec2());
         self.images
-            .draw(&mut painter, doc, transform, size.to_rect());
+            .draw(&mut painter, doc, transform, size.to_rect(), device_scale);
         painter.pop_clip();
     }
 }
