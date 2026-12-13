@@ -37,6 +37,7 @@ pub(super) enum Icon {
     ChevronRight,
     Add,
     Bin,
+    MoveProject,
     Layers,
     Swap,
     Edit,
@@ -102,6 +103,9 @@ impl Icon {
             Self::ChevronLeft => "M15 5 L9 12 L15 19",
             Self::ChevronRight => "M9 5 L15 12 L9 19",
             Self::Layers => "M2 8 L12 3 L22 8 L12 13 Z M2 12 L12 17 L22 12 M2 16 L12 21 L22 16",
+            Self::MoveProject => {
+                "M3 18 V5 Q3 4 4 4 H9 L12 7 H20 Q21 7 21 8 V18 Q21 20 19 20 H5 Q3 20 3 18 Z M8 13 H16 M13 10 L16 13 L13 16"
+            }
             Self::Bin => "M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17",
             Self::Swap => "M4 8 H20 L16 4 M20 16 H4 L8 20",
             Self::Edit => "M4 16 L17 3 L21 7 L8 20 L3 21 Z M14 6 L18 10",
@@ -205,6 +209,7 @@ mod tests {
             Down,
             Add,
             Bin,
+            MoveProject,
             Swap,
             Edit,
             Side,

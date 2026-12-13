@@ -51,9 +51,17 @@ fn render_workspace_offscreen() {
             "timelapse",
             "home",
             "project",
+            "quick-home",
         ] {
             app.overlay = Overlay::None;
             match name {
+                "quick-home" => {
+                    app = App::launch();
+                    app.collection
+                        .catalog
+                        .visit(&crate::workspace::Location::Quick, None);
+                    app.dispatch(super::Home);
+                }
                 "keys" => app.dispatch(QuickKeys),
                 "record" => {
                     app.dispatch(QuickKeys);

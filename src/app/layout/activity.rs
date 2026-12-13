@@ -66,8 +66,12 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         cells.push(Some(scale[intensity(marks)]));
     }
 
-    let summary =
-        format!("{total} marks · {active_days} active days · {training_total} training marks");
+    let days = if active_days == 1 {
+        "active day"
+    } else {
+        "active days"
+    };
+    let summary = format!("{active_days} {days}   ·   {training_total} training marks");
     let calendar = canvas(move |_: &mut App, _, scene, size| {
         let columns = cells.len().div_ceil(7);
         let x_step = size.width / columns as f64;
@@ -88,7 +92,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             }
         }
     })
-    .alt_text(format!("{year} activity, Monday to Sunday. {summary}."));
+    .alt_text(format!(
+        "{year} activity, Monday to Sunday. {total} marks. {summary}."
+    ));
 
     let months = MONTHS
         .into_iter()
@@ -100,13 +106,22 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .collect::<Vec<_>>();
     flex_col((
         flex_row((
-            label("Drawing activity").text_size(16.).color(FG),
+            label("Drawing activity").text_size(18.).color(FG),
             FlexSpacer::Flex(1.),
             year_button("Previous", year - 1, year <= FIRST_YEAR),
             label(year.to_string()).text_size(13.).color(FG),
             year_button("Next", year + 1, year >= current_year),
         ))
         .gap(7.px()),
+        flex_row((
+            label(total.to_string()).text_size(26.).color(accent()),
+            label(if total == 1 { "mark" } else { "marks" })
+                .text_size(13.)
+                .color(FG),
+            FlexSpacer::Flex(1.),
+            label(summary).text_size(12.).color(MUTED),
+        ))
+        .gap(6.px()),
         flex_row(months),
         sized_box(calendar).height(if app.compact || app.short {
             58.px()
@@ -114,7 +129,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             102.px()
         }),
         flex_row((
-            label(summary).text_size(11.).color(MUTED),
             FlexSpacer::Flex(1.),
             label("Less").text_size(10.).color(MUTED),
             flex_row(swatches).gap(2.px()),

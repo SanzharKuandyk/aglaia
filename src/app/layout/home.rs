@@ -1,124 +1,182 @@
 use std::collections::BTreeSet;
 
-use xilem::view::canvas;
+use xilem::{
+    kurbo::{Circle, Rect, Stroke},
+    view::canvas,
+};
 
 use crate::workspace::Location;
 
 use super::*;
 
-fn preset(
-    name: &'static str,
-    dimensions: Option<(u32, u32)>,
-    compact: bool,
-) -> impl WidgetView<App> {
+fn preset(name: &'static str, dimensions: Option<(u32, u32)>, tint: Color) -> impl WidgetView<App> {
     let size = match dimensions {
         None => "Choose a size".to_owned(),
         Some((width, height)) => format!("{width} × {height} px"),
     };
-    let outline = canvas(move |_: &mut App, _, scene, size| {
-        use xilem::{
-            kurbo::{Rect, Stroke},
-            masonry::imaging::Painter,
-        };
-        let ratio = dimensions.map_or(1.2, |(w, h)| w as f64 / h as f64);
-        let h = (size.width / ratio).min(size.height) - 4.;
-        let y = (size.height - h) / 2.;
-        let rect = Rect::new(2., y, 2. + h * ratio, y + h).to_rounded_rect(3.);
-        let stroke = Stroke::new(1.5);
-        Painter::new(scene).stroke(rect, &stroke, MUTED).draw();
+    let paper = canvas(move |_: &mut App, _, scene, size| {
+        let ratio = dimensions.map_or(1., |(w, h)| w as f64 / h as f64);
+        let height = (size.width / ratio).min(size.height) - 6.;
+        let page = Rect::from_center_size(size.to_rect().center(), (height * ratio, height));
+        let mut painter = Painter::new(scene);
+        let shape = page.to_rounded_rect(4.);
+        painter.fill(shape, tint.with_alpha(0.13)).draw();
+        painter.stroke(shape, &Stroke::new(1.5), tint).draw();
+        let center = page.center();
+        if dimensions.is_none() {
+            for (w, h) in [(12., 2.), (2., 12.)] {
+                painter
+                    .fill(
+                        Rect::from_center_size(center, (w, h)).to_rounded_rect(1.),
+                        tint,
+                    )
+                    .draw();
+            }
+        } else {
+            painter
+                .fill(Circle::new((page.x1 - 7., page.y0 + 7.), 2.4), tint)
+                .draw();
+            let horizon = Rect::new(page.x0 + 4., page.y1 - 7., page.x1 - 4., page.y1 - 4.);
+            painter.fill(horizon.to_rounded_rect(1.5), tint).draw();
+        }
     })
     .alt_text(name);
-    let child = flex_col((
-        (!compact).then(|| {
-            flex_row((
-                sized_box(outline).dims((56.px(), 40.px())),
-                FlexSpacer::Flex(1.),
-                label("+").text_size(20.).color(accent()),
-            ))
-        }),
-        label(name).text_size(15.).color(FG),
-        label(size).text_size(12.).color(MUTED),
+    let child = flex_row((
+        sized_box(paper).dims((46.px(), 38.px())),
+        flex_col((
+            label(name).text_size(15.).color(FG),
+            label(size).text_size(12.).color(MUTED),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(4.px()),
+        FlexSpacer::Flex(1.),
     ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(8.px());
+    .gap(10.px());
     button(child, move |app: &mut App| match dimensions {
         Some((width, height)) => app.request(Intent::Preset(width, height)),
         None => app.dispatch(New),
     })
-    .padding(14.px())
+    .padding(13.px())
     .background_color(panel_bg())
-    .corner_radius(12.px())
+    .corner_radius(10.px())
     .border_width(0.px())
 }
 
-pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let doc = &app.editor.session.document;
-    let compact = app.compact || app.short;
-    let hidden = app
-        .collection
-        .catalog
-        .entries
+// A suggestion uses the same visibility rules as Recent work. Only a
+// deliberate Reveal draws a thumbnail of the open canvas.
+fn resume_row(app: &App) -> impl WidgetView<App> + use<> {
+    let entries = &app.collection.catalog.entries;
+    let current = app.dirty() || app.target.is_some() || app.document_generation > 0;
+    let hidden = entries.iter().any(|e| {
+        e.hidden
+            && app
+                .target
+                .as_ref()
+                .is_some_and(|t| t.same_file(&e.location))
+    });
+    let can_reveal = current && !app.is_private() && !hidden;
+    let reveal = can_reveal && app.home_preview;
+    let recent = entries
         .iter()
-        .any(|e| e.hidden && app.target.as_ref() == Some(&e.location));
-    let reveal = app.home_preview && !app.is_private() && !hidden;
-    let preview = canvas(|app: &mut App, ctx, scene, size| {
-        let editor = &mut app.editor;
+        .find(|e| !e.hidden)
+        .map(|e| e.location.clone());
+    let doc = &app.editor.session.document;
+    let (caption, title, primary) = if current {
+        (
+            if app.dirty() {
+                "UNSAVED WORK"
+            } else {
+                "ON YOUR CANVAS"
+            },
+            if reveal {
+                doc.name.as_str()
+            } else {
+                "Current canvas"
+            },
+            "Resume",
+        )
+    } else if let Some(location) = &recent {
+        let title = match location {
+            Location::Named { name, .. } => name.as_str(),
+            Location::Quick => "Quick draft",
+        };
+        ("CONTINUE DRAWING", title, "Resume")
+    } else {
+        ("INSOMNIA", "Start a drawing", "New canvas")
+    };
+    let preview = canvas(|a: &mut App, ctx, scene, size| {
+        let editor = &mut a.editor;
         editor
             .canvas
             .preview(scene, size, &editor.session.document, ctx.scale_factor());
     })
     .alt_text("Current drawing");
-    let layers = doc.layers.len();
-    let details = format!(
-        "{} × {} px   ·   {} layer{}",
-        doc.width,
-        doc.height,
-        layers,
-        if layers == 1 { "" } else { "s" }
-    );
-    let current = flex_row((
-        (reveal && !compact).then(|| sized_box(preview).dims((72.px(), 88.px()))),
-        flex_col((
-            label(
-                (if reveal {
-                    doc.name.as_str()
-                } else {
-                    "Current canvas"
-                })
-                .chars()
-                .take(if compact && reveal { 10 } else { 20 })
-                .collect::<String>(),
-            )
-            .text_size(18.)
-            .color(FG),
-            label(if reveal {
-                details
+    let compact = app.compact || app.short;
+    let title = short(title, if compact { 14 } else { 22 });
+    let actions = flex_row((
+        control(primary, true, move |a| {
+            if current {
+                a.dispatch(Canvas);
+            } else if let Some(location) = &recent {
+                a.open_project(location.clone());
             } else {
-                "Preview hidden".into()
-            })
-            .text_size(13.)
-            .color(MUTED),
-            label(save_state(app)).text_size(12.).color(MUTED),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
-        .gap(6.px()),
-        FlexSpacer::Flex(1.),
-        (!app.is_private() && !hidden).then(|| {
-            control(if reveal { "Hide" } else { "Reveal" }, false, |a| {
+                a.dispatch(New);
+            }
+        }),
+        control("Open files", false, |a| a.dispatch(Library)),
+        can_reveal.then(|| {
+            control(if reveal { "Conceal" } else { "Reveal" }, false, |a| {
                 a.home_preview = !a.home_preview
             })
         }),
-        control("Canvas", true, |app| app.dispatch(Canvas)),
     ))
-    .gap(14.px())
-    .padding(16.px())
-    .background_color(panel_bg())
-    .corner_radius(14.px());
-    let portrait = preset("Portrait", Some((1600, 2000)), compact).flex(1.);
-    let square = preset("Square", Some((1600, 1600)), compact).flex(1.);
-    let landscape = preset("Landscape", Some((1600, 1000)), compact).flex(1.);
-    let custom = preset("Custom", None, compact).flex(1.);
-    let presets = if compact {
+    .gap(8.px());
+    let heading = flex_row((
+        reveal.then(|| sized_box(preview).dims(56.px())),
+        flex_col((
+            label(caption).text_size(11.5).color(accent()),
+            label(title)
+                .text_size(if compact { 21. } else { 25. })
+                .color(FG),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(4.px()),
+    ))
+    .gap(12.px());
+    if compact {
+        flex_col((heading, actions))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .gap(10.px())
+            .boxed()
+    } else {
+        flex_row((heading, FlexSpacer::Flex(1.), actions))
+            .gap(12.px())
+            .boxed()
+    }
+}
+
+pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+    let compact = app.compact || app.short;
+    let portrait = preset(
+        "Portrait",
+        Some((1600, 2000)),
+        Color::from_rgb8(204, 175, 243),
+    )
+    .flex(1.);
+    let square = preset(
+        "Square",
+        Some((1600, 1600)),
+        Color::from_rgb8(244, 179, 139),
+    )
+    .flex(1.);
+    let landscape = preset(
+        "Landscape",
+        Some((1600, 1000)),
+        Color::from_rgb8(129, 205, 182),
+    )
+    .flex(1.);
+    let custom = preset("Custom", None, accent()).flex(1.);
+    let presets = if app.compact {
         flex_col((
             flex_row((portrait, square)).gap(10.px()),
             flex_row((landscape, custom)).gap(10.px()),
@@ -128,7 +186,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .boxed()
     } else {
         flex_row((portrait, square, landscape, custom))
-            .gap(14.px())
+            .gap(12.px())
             .boxed()
     };
     let create = flex_col((
@@ -140,25 +198,18 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 a.library.template = true;
                 a.library.name.clear();
             }),
-            control("Open files", true, |a| a.dispatch(Library)),
-        ))
-        .gap(8.px()),
+        )),
         presets,
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(14.px());
+    .gap(10.px());
 
-    let side = flex_col((
-        (app.dirty() || app.target.is_some()).then_some(current),
-        activity::content(app),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(16.px());
+    let side = activity::content(app);
     let projects = projects(app);
     let overview = if app.roomy {
-        flex_row((projects.flex(1.), side.flex(1.)))
+        flex_row((projects.flex(1.15), side.flex(1.)))
             .cross_axis_alignment(CrossAxisAlignment::Start)
-            .gap(20.px())
+            .gap(26.px())
             .boxed()
     } else {
         flex_col((projects, side))
@@ -167,10 +218,10 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .boxed()
     };
     portal(
-        flex_col((create, overview))
+        flex_col((resume_row(app), create, overview))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .gap(24.px())
-            .padding(if compact { 16.px() } else { 32.px() }),
+            .gap(if compact { 16.px() } else { 26.px() })
+            .padding(if compact { 16.px() } else { 30.px() }),
     )
     .constrain_horizontal(true)
 }
@@ -269,9 +320,6 @@ fn projects(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(12.px())
-    .padding(16.px())
-    .background_color(panel_bg())
-    .corner_radius(14.px())
 }
 
 fn short(text: &str, limit: usize) -> String {
@@ -297,41 +345,61 @@ fn project_row(location: Location, hidden: bool) -> impl WidgetView<App> {
     let delete = location.clone();
     flex_row((
         button(
-            flex_row((details, FlexSpacer::Flex(1.))),
+            flex_row((
+                sized_box(icons::tinted(Icon::Layers, "Project", accent())).dims(20.px()),
+                details,
+                FlexSpacer::Flex(1.),
+            ))
+            .gap(12.px()),
             move |a: &mut App| a.open_project(open.clone()),
         )
-        .background_color(RAISED)
+        .background_color(panel_bg())
         .border_width(0.px())
         .corner_radius(7.px())
         .height(PROJECT_HEIGHT.px())
         .padding(8.px())
         .flex(1.),
-        row_button("Move", move |a| a.edit_project(Some(edit.clone()))),
-        row_button(if hidden { "Restore" } else { "Hide" }, move |a| {
-            a.toggle_hidden(&location)
+        row_button(Icon::MoveProject, "Rename or move project", move |a| {
+            a.edit_project(Some(edit.clone()))
         }),
-        row_button("Delete", move |a| {
+        row_button(
+            if hidden { Icon::Visible } else { Icon::Hidden },
+            if hidden {
+                "Restore to recent work"
+            } else {
+                "Hide from recent work"
+            },
+            move |a| a.toggle_hidden(&location),
+        ),
+        row_button(Icon::Bin, "Delete project", move |a| {
             if a.pending.is_none() {
                 a.notice.clear();
                 a.overlay = Overlay::RemoveProject(Some(delete.clone()));
             }
         }),
     ))
-    .gap(6.px())
+    .gap(0.px())
+    .padding(Padding::from_vh(0.px(), 5.px()))
+    .background_color(panel_bg())
+    .corner_radius(9.px())
 }
 
 const PROJECT_HEIGHT: f64 = 52.;
 
 fn row_button(
+    glyph: Icon,
     text: &'static str,
     click: impl Fn(&mut App) + Send + Sync + 'static,
 ) -> impl WidgetView<App> {
-    button(label(text).text_size(12.5).color(FG), click)
-        .background_color(RAISED)
-        .border_width(0.px())
-        .corner_radius(7.px())
-        .height(PROJECT_HEIGHT.px())
-        .padding(8.px())
+    button(
+        sized_box(icons::tinted(glyph, text, MUTED)).dims(18.px()),
+        click,
+    )
+    .background_color(panel_bg())
+    .border_width(0.px())
+    .corner_radius(7.px())
+    .dims((40.px(), PROJECT_HEIGHT.px()))
+    .padding(0.px())
 }
 
 pub(super) fn remove_dialog(
