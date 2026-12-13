@@ -1,0 +1,388 @@
+use super::*;
+mod dock;
+
+pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+    let visible = app.show_inspector && !app.focus_mode;
+    let docked = visible && !app.compact;
+    let reference = (app.reference.visible && !app.focus_mode && app.reference.image.is_some())
+        .then(|| {
+            sized_box(crate::app::reference::card(app))
+                .dims((232.px(), 260.px()))
+                .padding(8.px())
+                .alignment(if app.dock_left {
+                    UnitPoint::TOP_RIGHT
+                } else {
+                    UnitPoint::TOP_LEFT
+                })
+        });
+    let center = flex_col((
+        (!app.focus_mode).then(|| context(app)),
+        zstack((CanvasView::content(&app.editor), reference)).flex(1.),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(0.px());
+    let area = flex_row((
+        (!app.focus_mode && !app.dock_left).then(|| tools(app)),
+        (docked && app.dock_left).then(|| FlexSpacer::Fixed(196.px())),
+        center.flex(1.),
+        (docked && !app.dock_left).then(|| FlexSpacer::Fixed(196.px())),
+        (!app.focus_mode && app.dock_left).then(|| tools(app)),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(0.px());
+    let dock = visible.then(|| {
+        sized_box(dock::inspector(app))
+            .width(196.px())
+            .alignment(if app.dock_left {
+                UnitPoint::TOP_LEFT
+            } else {
+                UnitPoint::TOP_RIGHT
+            })
+    });
+    zstack((area, dock))
+}
+
+fn divider() -> impl WidgetView<App> {
+    sized_box(label("")).height(1.px()).background_color(RAISED)
+}
+
+fn tools(app: &App) -> impl WidgetView<App> + use<> {
+    let tool = |cmd, tool, glyph| {
+        let on = app.editor.tool() == tool
+            || (tool == Tool::Line && matches!(app.editor.tool(), Tool::Rectangle | Tool::Ellipse));
+        button(
+            sized_box(icons::symbol(glyph, app.keys.binding(cmd).label, on)).dims(18.px()),
+            move |a: &mut App| a.dispatch(cmd),
+        )
+        .dims(32.px())
+        .padding(7.px())
+        .background_color(if on { ACTIVE } else { PANEL })
+        .border_width(0.px())
+        .corner_radius(6.px())
+    };
+    let swatch = |[r, g, b, _]: [u8; 4], at| {
+        sized_box(label(" "))
+            .dims(20.px())
+            .background_color(Color::from_rgb8(r, g, b))
+            .border(BASE, 1.px())
+            .corner_radius(5.px())
+            .alignment(at)
+    };
+    let ink = button(
+        sized_box(zstack((
+            swatch(app.secondary, UnitPoint::BOTTOM_RIGHT),
+            swatch(app.editor.session.brush.ink, UnitPoint::TOP_LEFT),
+        )))
+        .dims(32.px()),
+        |a: &mut App| a.dispatch(Colors),
+    )
+    .padding(0.px())
+    .border_width(0.px())
+    .background_color(PANEL);
+    flex_col((
+        vec![
+            tool(Brush, Tool::Brush, Icon::Brush),
+            tool(Eraser, Tool::Eraser, Icon::Eraser),
+        ],
+        divider(),
+        tool(Line, Tool::Line, Icon::Line),
+        tool(Fill, Tool::Fill, Icon::Fill),
+        tool(Picker, Tool::Picker, Icon::Picker),
+        tool(Select, Tool::Select, Icon::Select),
+        tool(Object, Tool::Object, Icon::Object),
+        tool(Lasso, Tool::Lasso, Icon::Lasso),
+        divider(),
+        tool(Hand, Tool::Hand, Icon::Hand),
+        tool(Rotate, Tool::Rotate, Icon::Rotate),
+        divider(),
+        icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
+        ink,
+        icon(Icon::Swap, "Swap colors", false, |a| a.dispatch(Swap)),
+        FlexSpacer::Flex(1.),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(if app.short { 1.px() } else { 4.px() })
+    .padding(5.px())
+    .width(42.px())
+    .background_color(PANEL)
+}
+
+fn locked(app: &App) -> bool {
+    !matches!(app.overlay, Overlay::None)
+        || matches!(app.pending, Some(Fill | Open))
+        || app.editor.busy()
+}
+
+fn parameter(
+    name: &'static str,
+    value: u32,
+    range: std::ops::RangeInclusive<u32>,
+    unit: &'static str,
+    change: fn(&mut App, u32),
+    locked: bool,
+) -> impl WidgetView<App> {
+    flex_row((
+        label(name).text_size(12.).color(MUTED),
+        slider(
+            *range.start() as f64,
+            *range.end() as f64,
+            value as f64,
+            move |a: &mut App, n| change(a, n.round() as u32),
+        )
+        .disabled(locked)
+        .step(1.)
+        .flex(1.),
+        sized_box(label(format!("{value}{unit}")).text_size(12.).color(FG)).width(43.px()),
+    ))
+    .gap(6.px())
+}
+
+fn history_button(
+    command: Command,
+    word: &'static str,
+    next: Option<&'static str>,
+    wide: bool,
+) -> impl WidgetView<App> {
+    let glyph = if command == Undo {
+        Icon::Undo
+    } else {
+        Icon::Redo
+    };
+    let title = match next {
+        Some(edit) => format!("{word}  {edit}"),
+        None => word.into(),
+    };
+    button(
+        flex_row((
+            sized_box(icons::symbol(glyph, word, false)).dims(16.px()),
+            wide.then(|| {
+                label(title)
+                    .text_size(12.)
+                    .color(if next.is_some() { FG } else { MUTED })
+            }),
+        ))
+        .gap(5.px()),
+        move |a: &mut App| a.dispatch(command),
+    )
+    .disabled(next.is_none())
+    .height(26.px())
+    .padding(Padding::from_vh(4.px(), 6.px()))
+    .background_color(PANEL)
+    .border_width(0.px())
+    .corner_radius(6.px())
+}
+
+fn context(app: &App) -> impl WidgetView<App> + use<> {
+    let s = &app.editor.session;
+    let brush = s.brush;
+    let current = app.shelf.active();
+    let name = current
+        .name
+        .chars()
+        .take(if app.roomy { 13 } else { 7 })
+        .collect::<String>();
+    let menu = button(
+        flex_row((
+            app.roomy
+                .then(|| sized_box(studio::preview(current.brush)).dims((60.px(), 21.px()))),
+            label(name).text_size(12.).color(FG),
+            sized_box(icons::symbol(Icon::Down, "Open brushes", false)).dims(12.px()),
+        ))
+        .gap(6.px()),
+        |a: &mut App| a.dispatch(Brushes),
+    )
+    .height(26.px())
+    .padding(Padding::from_vh(2.px(), 7.px()))
+    .background_color(RAISED)
+    .border_width(0.px())
+    .corner_radius(6.px());
+    let tool = app.editor.tool();
+    let shape = matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse);
+    let size = shape || matches!(tool, Tool::Brush | Tool::Eraser);
+    let options = if app.picking_layer {
+        flex_row((
+            label("Click artwork to pick its layer")
+                .text_size(12.)
+                .color(MINT),
+            tab("Cancel", false, PickLayer),
+        ))
+        .boxed()
+    } else if tool == Tool::Object {
+        flex_row((
+            (!app.narrow || s.selected_path().is_none())
+                .then(|| tab("Pick layer", false, PickLayer)),
+            label(if s.selected_path().is_some() {
+                "Drag to move"
+            } else {
+                "Pick a vector path"
+            })
+            .text_size(12.)
+            .color(MUTED),
+            s.selected_path()
+                .is_some()
+                .then(|| tab("Apply ink", true, StylePath)),
+            s.selected_path()
+                .is_some()
+                .then(|| tab("Remove", false, Clear)),
+        ))
+        .gap(6.px())
+        .boxed()
+    } else if size || tool == Tool::Fill {
+        let width = if app.narrow {
+            133.
+        } else if app.roomy {
+            184.
+        } else {
+            145.
+        };
+        flex_row((
+            shape.then(|| {
+                flex_row((
+                    tab("Line", tool == Tool::Line, Line),
+                    tab("Rect", tool == Tool::Rectangle, Rectangle),
+                    tab("Oval", tool == Tool::Ellipse, Ellipse),
+                ))
+                .gap(1.px())
+            }),
+            (size && !shape && !s.current_layer().is_vector()).then_some(menu),
+            (size && !shape && s.current_layer().is_vector())
+                .then(|| tab("Edit path", false, Object)),
+            size.then(|| {
+                sized_box(parameter(
+                    "Size",
+                    brush.diameter,
+                    1..=128,
+                    " px",
+                    |a, v| a.editor.session.brush.diameter = v,
+                    locked(app),
+                ))
+                .width(width.px())
+            }),
+            size.then(|| {
+                icon(
+                    Icon::Rotate,
+                    "Restore brush size",
+                    brush.diameter != current.brush.diameter,
+                    |a| a.dispatch(ResetSize),
+                )
+            }),
+            (!app.narrow || !size).then(|| {
+                sized_box(parameter(
+                    "Opacity",
+                    brush.opacity as u32,
+                    1..=100,
+                    "%",
+                    |a, v| a.editor.session.brush.opacity = v as u8,
+                    locked(app),
+                ))
+                .width(width.px())
+            }),
+            (tool == Tool::Fill).then(|| {
+                tab(
+                    if s.fill_visible {
+                        "Visible layers"
+                    } else {
+                        "Current layer"
+                    },
+                    s.fill_visible,
+                    FillSource,
+                )
+            }),
+        ))
+        .gap(10.px())
+        .boxed()
+    } else {
+        let hint = match tool {
+            Tool::Hand => "Drag to pan",
+            Tool::Rotate => "Drag around the center",
+            Tool::Select => "Drag a rectangle",
+            Tool::Lasso => "Outline a region",
+            _ => "Sample visible color",
+        };
+        flex_row((
+            label(hint).text_size(12.).color(FG),
+            (matches!(tool, Tool::Lasso | Tool::Select) && s.selection.is_none())
+                .then(|| tab("Select ink in frame", false, SelectOpaque)),
+            (tool == Tool::Rotate).then(|| tab("Reset", false, Straighten)),
+            (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some())
+                .then(|| tab("Deselect", true, Deselect)),
+            (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some())
+                .then(|| tab("Clear", false, Clear)),
+        ))
+        .gap(8.px())
+        .boxed()
+    };
+    flex_row((
+        options,
+        FlexSpacer::Flex(1.),
+        history_button(Undo, "Undo", s.past().next(), app.roomy),
+        history_button(Redo, "Redo", s.future().next(), app.roomy),
+        (!app.narrow || !shape).then(|| tab("History", false, History)),
+    ))
+    .gap(4.px())
+    .padding(Padding::from_vh(3.px(), 8.px()))
+    .height(34.px())
+    .background_color(Color::from_rgb8(32, 35, 40))
+}
+
+pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
+    let s = &app.editor.session;
+    let camera = &app.editor.canvas;
+    let key = |cmd| app.keys.binding(cmd).chord.as_str();
+    let hint = if app.held_key.is_some() {
+        format!("Release to resume {:?}", s.tool)
+    } else {
+        format!(
+            "Hold    {}   Rotate       {}   Pan       {}   Pick",
+            key(HoldRotate),
+            key(HoldPan),
+            key(HoldPick)
+        )
+    };
+    let layer = &s.document.layer(s.active()).unwrap().name;
+    flex_row((
+        label(format!("{:?}", app.editor.tool()))
+            .text_size(12.)
+            .color(MINT),
+        (!app.narrow).then(|| {
+            label(format!(
+                " /   {}",
+                layer.chars().take(15).collect::<String>()
+            ))
+            .text_size(12.)
+            .color(MUTED)
+        }),
+        FlexSpacer::Flex(1.),
+        s.selection
+            .is_some()
+            .then(|| tab("Deselect", true, Deselect)),
+        (!app.compact && s.selection.is_none()).then(|| label(hint).text_size(12.).color(MUTED)),
+        FlexSpacer::Flex(1.),
+        tab(
+            if s.document.frame.infinite {
+                "∞ Frame".to_owned()
+            } else if app.narrow {
+                "Size".into()
+            } else {
+                format!("{} × {}", s.document.width, s.document.height)
+            },
+            false,
+            Resize,
+        ),
+        tab("−", false, ZoomOut),
+        label(format!("{:.1}%", camera.viewport.zoom() * 100.))
+            .text_size(12.)
+            .color(FG),
+        tab("+", false, ZoomIn),
+        icon(Icon::Fit, "Fit canvas", false, |a| a.dispatch(Fit)),
+        tab(
+            format!("{:.0}°", camera.angle.to_degrees()),
+            false,
+            Straighten,
+        ),
+        tab("Flip", camera.mirrored, Mirror),
+    ))
+    .gap(4.px())
+    .padding(Padding::from_vh(0.px(), 9.px()))
+    .background_color(PANEL)
+}

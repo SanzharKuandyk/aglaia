@@ -1,0 +1,210 @@
+use super::{App, Intent, Overlay, Page, QuickKeys as QuickKeysState};
+use crate::{config::Command, document::Blend, editor::Tool, workspace::SaveMode};
+
+impl App {
+    fn add_layer(&mut self, vector: bool, blend: Blend) {
+        let session = &mut self.editor.session;
+        match session.create_layer(vector, blend) {
+            Ok(()) => {
+                if vector {
+                    session.selection = None;
+                }
+                session.tool = Tool::Brush;
+            }
+            Err(error) => self.notice = error.into(),
+        }
+    }
+    pub(super) fn dispatch(&mut self, command: Command) {
+        use Command::*;
+        if self.drawing_editor().busy()
+            || !matches!(self.overlay, Overlay::None)
+            || self.held_key.is_some()
+            || matches!(self.pending, Some(Open | Fill))
+        {
+            return;
+        }
+        self.picking_layer =
+            command == PickLayer && !self.picking_layer && self.page != Page::Training;
+        self.notice.clear();
+        self.leader = false;
+        if self.page == Page::Training && !matches!(command, Home | Training | Canvas | QuickKeys) {
+            return self.training_command(command);
+        }
+        if !matches!(
+            command,
+            Training | Home | Canvas | QuickKeys | Save | New | Open | Library
+        ) {
+            self.page = Page::Canvas;
+        }
+        let s = &mut self.editor.session;
+        match command {
+            Training => {
+                self.page = Page::Training;
+                self.home_preview = false;
+                self.flush_activity(false);
+            }
+            Home => {
+                self.activity.enter_home();
+                self.flush_activity(false);
+                self.home_preview = false;
+                self.page = Page::Home
+            }
+            Canvas => self.page = Page::Canvas,
+            Export if self.pending.is_none() => {
+                self.export_path.clear();
+                self.overlay = Overlay::Export;
+            }
+            Export => {}
+            Library if self.pending.is_none() => {
+                self.library = super::Library::default();
+                self.overlay = Overlay::Library;
+            }
+            Library => {}
+            Studio => {
+                self.brush_name.clear();
+                self.overlay = Overlay::Studio(s.brush)
+            }
+            Brushes => {
+                self.shelf.open();
+                self.overlay = Overlay::Brushes
+            }
+            Resize => {
+                self.frame = super::layout::FrameForm::from_doc(&s.document);
+                self.overlay = Overlay::Resize;
+            }
+            LayerMenu => self.overlay = Overlay::LayerMenu,
+            Object => s.tool = Tool::Object,
+            StylePath => {
+                if let Err(error) = s.adjust_path(None) {
+                    self.notice = error.into()
+                }
+            }
+            VectorLayer => self.add_layer(true, Blend::Normal),
+            ShadowLayer => self.add_layer(false, Blend::Multiply),
+            LightLayer => self.add_layer(false, Blend::Screen),
+            CycleBlend => s.set_blend(match s.current_layer().blend {
+                Blend::Normal => Blend::Multiply,
+                Blend::Multiply => Blend::Screen,
+                Blend::Screen => Blend::Normal,
+            }),
+            Lasso => s.tool = Tool::Lasso,
+            History => self.overlay = Overlay::Timeline,
+            Colors => {
+                self.store_swatch = false;
+                self.overlay = Overlay::Colors
+            }
+            ToggleReference if self.reference.image.is_some() => {
+                self.reference.visible = !self.reference.visible
+            }
+            Reference | ToggleReference if self.pending.is_none() => {
+                self.overlay = Overlay::Reference
+            }
+            Reference | ToggleReference => self.notice = "Wait for the pending operation".into(),
+            Swap => std::mem::swap(&mut self.secondary, &mut s.brush.ink),
+            Mirror => self.editor.canvas.mirrored = !self.editor.canvas.mirrored,
+            Straighten => self.editor.canvas.angle = 0.,
+            ZoomIn | ZoomOut => {
+                let c = &mut self.editor.canvas;
+                c.zoom(
+                    c.viewport.view_rect().center(),
+                    if command == ZoomIn { 1.25 } else { 0.8 },
+                );
+            }
+            Duplicate => {
+                if let Err(error) = s.duplicate() {
+                    self.notice = error.into()
+                }
+            }
+            Rename => {
+                self.layer_name = s
+                    .document
+                    .layer(s.active())
+                    .expect("active layer")
+                    .name
+                    .clone();
+                self.overlay = Overlay::Rename;
+            }
+            PickLayer => {}
+            Rectangle => s.tool = Tool::Rectangle,
+            Ellipse => s.tool = Tool::Ellipse,
+            SelectOpaque => match s.select_opaque() {
+                Ok(()) => {
+                    s.tool = Tool::Brush;
+                    self.notice = "Selected opaque pixels in the frame".into()
+                }
+                Err(e) => self.notice = e.into(),
+            },
+            AlphaLock => match s.toggle_alpha_lock() {
+                Ok(()) => {
+                    self.notice = if s.current_layer().alpha_locked {
+                        "Transparency locked"
+                    } else {
+                        "Transparency unlocked"
+                    }
+                    .into()
+                }
+                Err(e) => self.notice = e.into(),
+            },
+            Line => s.tool = Tool::Line,
+            Rotate | HoldRotate => s.tool = Tool::Rotate,
+            HoldPick => s.tool = Tool::Picker,
+            HoldPan => s.tool = Tool::Hand,
+            Select => s.tool = Tool::Select,
+            Deselect => s.selection = None,
+            Clear if s.current_layer().locked => self.notice = "Unlock the layer first".into(),
+            Clear if s.current_layer().is_vector() => {
+                if let Err(error) = s.remove_path() {
+                    self.notice = error.into()
+                }
+            }
+            Clear if s.current_layer().alpha_locked => {
+                self.notice = "Unlock transparency before clearing".into()
+            }
+            Clear => s.clear_pixels(),
+            Fill => s.tool = Tool::Fill,
+            Dock => {
+                self.dock_left = !self.dock_left;
+                self.show_inspector = true;
+                self.focus_mode = false
+            }
+            Panel => {
+                self.show_inspector = self.focus_mode || !self.show_inspector;
+                self.focus_mode = false;
+            }
+            Brush => s.tool = Tool::Brush,
+            Eraser => s.tool = Tool::Eraser,
+            Hand => s.tool = Tool::Hand,
+            Picker => s.tool = Tool::Picker,
+            ResetSize => s.brush.diameter = self.shelf.active().brush.diameter,
+            Smaller => s.brush.diameter = s.brush.diameter.saturating_sub(2).max(1),
+            Larger => s.brush.diameter = (s.brush.diameter + 2).min(128),
+            Undo | Redo => self.editor.travel(command == Redo, 1),
+            Fit => self.editor.canvas.fit(),
+            NewLayer => self.add_layer(false, Blend::Normal),
+            FillSource => s.fill_visible = !s.fill_visible,
+            LockLayer => s.toggle_lock(),
+            Visibility => s.toggle(s.active()),
+            Up => s.move_layer(1),
+            Down => s.move_layer(-1),
+            Delete => {
+                if let Err(msg) = s.delete_layer() {
+                    self.notice = msg.into()
+                }
+            }
+            New => self.request(Intent::New),
+            Open => self.request(Intent::Open),
+            Save if self.private_origin => {
+                self.library = super::Library::default();
+                self.overlay = Overlay::Library
+            }
+            Save if self.pending.is_none() => self.save(if self.target.is_some() {
+                SaveMode::Replace
+            } else {
+                SaveMode::Create
+            }),
+            Save => {}
+            Focus => self.focus_mode = !self.focus_mode,
+            QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
+        }
+    }
+}

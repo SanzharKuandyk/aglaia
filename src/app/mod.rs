@@ -1,23 +1,148 @@
+mod activity;
+mod commands;
+mod components;
+mod files;
+mod input;
+mod layout;
+mod reference;
+mod root;
+mod screens;
+#[cfg(test)]
+mod tests;
+mod training;
+mod widgets;
+
+use crate::{
+    brush::{Brush, Recipe, Shelf},
+    config::{Command, Keymap},
+    document::Document,
+    workspace::{Location, Reply, Request, SaveMode},
+};
+use components::NewDocumentForm;
 use root::AppRootView;
-use xilem::{AppState, WindowId, WindowView, window};
+use screens::EditorScreen;
+use xilem::{
+    AppState, WindowId, WindowView,
+    core::fork,
+    tokio::{sync::mpsc::UnboundedSender, task::spawn_blocking},
+    view::worker,
+    window,
+    winit::dpi::LogicalSize,
+};
 
-pub mod components;
-pub mod layout;
-pub mod root;
-pub mod screens;
-pub mod widgets;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Intent {
+    New,
+    Preset(u32, u32),
+    Open,
+    LoadNamed,
+    Close,
+    Overwrite,
+}
 
-pub use root::AppRoot;
-use screens::{EditorScreen, MainMenu, Screen};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Training,
+    Canvas,
+}
+
+#[derive(Default)]
+struct QuickKeys {
+    query: String,
+    selected: usize,
+    capture: Option<Command>,
+    leader: bool,
+}
+
+struct Library {
+    folder: String,
+    name: String,
+    private: bool,
+    template: bool,
+}
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            folder: "Sketches".into(),
+            name: String::new(),
+            private: true,
+            template: false,
+        }
+    }
+}
+
+#[derive(Default)]
+enum Overlay {
+    #[default]
+    None,
+    New,
+    Reference,
+    Resize,
+    Studio(Brush),
+    Brushes,
+    ReviewPractice,
+    SavePractice,
+    Timeline,
+    Colors,
+    Rename,
+    LayerMenu,
+    Library,
+    Export,
+    Keys(QuickKeys),
+    Confirm(Intent),
+}
+
+#[derive(Clone, Copy)]
+enum ColorDrag {
+    Hue,
+    Tone,
+}
 
 pub struct App {
+    activity: activity::Activity,
     running: bool,
-    main_window_id: WindowId,
-    current_screen: Screen,
-
-    // Screens
-    main_menu: MainMenu,
-    editor_screen: EditorScreen,
+    window: WindowId,
+    practice: Option<training::Practice>,
+    editor: EditorScreen,
+    page: Page,
+    form: NewDocumentForm,
+    frame: layout::FrameForm,
+    keys: Keymap,
+    overlay: Overlay,
+    focus_mode: bool,
+    compact: bool,
+    narrow: bool,
+    roomy: bool,
+    short: bool,
+    show_inspector: bool,
+    notice: String,
+    jobs: Option<UnboundedSender<Request>>,
+    pending: Option<Command>,
+    saved_revision: u64,
+    target: Option<Location>,
+    library: Library,
+    home_preview: bool,
+    private_origin: bool,
+    picking_layer: bool,
+    layers_only: bool,
+    dock_left: bool,
+    leader: bool,
+    shelf: Shelf,
+    brush_name: String,
+    export_path: String,
+    transparent: bool,
+    layer_name: String,
+    held_key: Option<xilem::masonry::core::keyboard::Code>,
+    reference: reference::Reference,
+    palette: [[u8; 3]; 7],
+    store_swatch: bool,
+    secondary: [u8; 4],
+    color_drag: Option<ColorDrag>,
+    last_hue: f64,
+    last_saturation: f64,
+    brush_write: bool,
+    document_generation: u64,
 }
 
 impl AppState for App {
@@ -26,35 +151,153 @@ impl AppState for App {
     }
 }
 
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl App {
     pub fn new() -> Self {
+        let doc = Document::new("Untitled".into(), 1600, 1000).expect("valid preset");
         Self {
+            activity: Default::default(),
             running: true,
-            main_window_id: WindowId::next(),
-            current_screen: Screen::MainMenu,
-
-            main_menu: MainMenu::new(),
-            editor_screen: EditorScreen::new(),
+            window: WindowId::next(),
+            practice: None,
+            editor: EditorScreen::new(doc),
+            page: Page::Canvas,
+            frame: Default::default(),
+            form: NewDocumentForm {
+                name: "Untitled".into(),
+                width: "1600".into(),
+                height: "1000".into(),
+            },
+            keys: Keymap::default(),
+            overlay: Overlay::None,
+            focus_mode: false,
+            compact: false,
+            narrow: false,
+            roomy: true,
+            short: false,
+            show_inspector: true,
+            notice: String::new(),
+            jobs: None,
+            pending: None,
+            saved_revision: 0,
+            target: None,
+            library: Library::default(),
+            home_preview: false,
+            private_origin: false,
+            picking_layer: false,
+            layers_only: false,
+            dock_left: false,
+            leader: false,
+            shelf: Shelf::default(),
+            brush_name: String::new(),
+            export_path: String::new(),
+            transparent: false,
+            layer_name: String::new(),
+            held_key: None,
+            reference: Default::default(),
+            palette: layout::PALETTE,
+            store_swatch: false,
+            secondary: [255; 4],
+            color_drag: None,
+            last_hue: 0.,
+            last_saturation: 0.,
+            brush_write: false,
+            document_generation: 0,
         }
     }
 
     pub fn run(app: &mut App) -> impl Iterator<Item = WindowView<App>> + use<> {
+        let view = fork(
+            layout::content(app),
+            worker(
+                |proxy, mut rx| async move {
+                    if let Ok(Ok(data)) = spawn_blocking(crate::workspace::load_keys).await {
+                        let _ = proxy.message(Reply::KeysLoaded(data));
+                    }
+                    let brushes = spawn_blocking(crate::workspace::load_brushes)
+                        .await
+                        .unwrap_or_else(|_| Err(std::io::Error::other("Cannot load brushes")));
+                    let _ = proxy.message(Reply::BrushesLoaded(brushes));
+                    let activity = spawn_blocking(crate::workspace::load_activity)
+                        .await
+                        .unwrap_or_else(|_| Err(std::io::Error::other("Could not load activity")));
+                    let _ = proxy.message(Reply::ActivityLoaded(activity));
+                    while let Some(request) = rx.recv().await {
+                        let result = spawn_blocking(move || Request::run(request))
+                            .await
+                            .unwrap_or_else(|e| Reply::Failed(e.to_string()));
+                        let _ = proxy.message(result);
+                    }
+                },
+                |s: &mut App, sender| s.jobs = Some(sender),
+                App::receive,
+            ),
+        );
         std::iter::once(
-            window(
-                app.main_window_id,
-                "Insomnia",
-                AppRootView(layout::content(app), |app: &mut App, event| {}),
-            )
-            .with_options(|o| {
-                o.with_transparent(true)
-                    .on_close(|state: &mut App| state.running = false)
-            }),
+            window(app.window, "Insomnia", AppRootView(view, App::event))
+                .with_default_properties(std::sync::Arc::new(layout::theme()))
+                .with_options(|o| {
+                    o.with_initial_inner_size(LogicalSize::new(1280., 800.))
+                        .with_min_inner_size(LogicalSize::new(520., 560.))
+                        .on_close(|app: &mut App| {
+                            app.drawing_editor().cancel();
+                            app.request(Intent::Close);
+                        })
+                }),
         )
     }
-}
 
-impl Default for App {
-    fn default() -> Self {
-        Self::new()
+    fn canvas_keys(&self) -> bool {
+        matches!(self.overlay, Overlay::Keys(_))
+            || (self.page != Page::Home && matches!(self.overlay, Overlay::None))
+    }
+
+    fn is_private(&self) -> bool {
+        self.target.as_ref().is_some_and(Location::private) || self.private_origin
+    }
+    fn dirty(&self) -> bool {
+        self.editor.session.revision() != self.saved_revision
+    }
+
+    fn select_brush(&mut self, index: usize) {
+        self.shelf.choose(index, &mut self.editor.session.brush);
+        self.editor.session.tool = crate::editor::Tool::Brush;
+        self.overlay = Overlay::None;
+        self.notice.clear();
+    }
+
+    fn create_brush(&mut self, brush: Brush) {
+        if !self.shelf.loaded || self.brush_write {
+            self.notice = "Brush library unavailable or busy".into();
+            return;
+        }
+        match Recipe::new(&self.brush_name, brush).and_then(|r| self.shelf.add(r)) {
+            Ok(index) => {
+                self.select_brush(index);
+                self.brush_write = self
+                    .jobs
+                    .as_ref()
+                    .is_some_and(|tx| tx.send(Request::WriteBrushes(self.shelf.encode())).is_ok());
+                if !self.brush_write {
+                    self.notice = "Brush available this session only".into()
+                }
+            }
+            Err(msg) => self.notice = msg.into(),
+        }
+    }
+
+    fn store_keys(&mut self) {
+        if !self
+            .jobs
+            .as_ref()
+            .is_some_and(|tx| tx.send(Request::WriteKeys(self.keys.encode())).is_ok())
+        {
+            self.notice = "Could not save shortcuts".into()
+        }
     }
 }

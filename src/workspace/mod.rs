@@ -1,1 +1,211 @@
+mod codec;
+pub mod export;
+mod location;
+mod reference;
+pub use location::Location;
 
+use crate::document::Document;
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, BufWriter, Write},
+    path::{Path, PathBuf},
+};
+
+pub enum Request {
+    WriteActivity(String),
+    WriteKeys(String),
+    WriteBrushes(String),
+    Fill(crate::editor::FillJob),
+    Reference(PathBuf),
+    Open(Location),
+    Export {
+        doc: Document,
+        path: PathBuf,
+        transparent: bool,
+    },
+    Save {
+        location: Location,
+        doc: Document,
+        revision: u64,
+        mode: SaveMode,
+    },
+}
+#[derive(Clone, Copy, Debug)]
+pub enum SaveMode {
+    Create,
+    Replace,
+}
+
+#[derive(Debug)]
+pub enum Reply {
+    ActivityLoaded(io::Result<String>),
+    ActivityWritten(io::Result<()>),
+    BrushesLoaded(io::Result<String>),
+    BrushesWritten(io::Result<()>),
+    Filled(Result<crate::editor::FillResult, &'static str>),
+    KeysLoaded(String),
+    KeysWritten(io::Result<()>),
+    Reference(Result<xilem::peniko::ImageData, String>),
+    Opened(Document, Location),
+    Saved(u64, Location),
+    Exported,
+    SlotOccupied,
+    Failed(String),
+}
+
+fn directory() -> io::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+        .map(|p| p.join("InsomniaPainter"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No application data directory"))
+}
+
+fn store_text(file: &str, data: &str) -> io::Result<()> {
+    replace(&directory()?.join(file), SaveMode::Replace, |writer| {
+        writer.write_all(data.as_bytes())
+    })
+}
+
+fn export_png(doc: &Document, path: &Path, transparent: bool) -> Reply {
+    if export::validate(path).is_err() || !path.parent().is_some_and(Path::is_dir) {
+        return Reply::Failed("Choose an existing folder and a .png name".into());
+    }
+    match replace(path, SaveMode::Create, |writer| {
+        export::png(doc, transparent, writer)
+    }) {
+        Ok(()) => Reply::Exported,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            Reply::Failed("PNG exists. Choose a different name.".into())
+        }
+        Err(e) => Reply::Failed(format!("Could not export PNG • {e}")),
+    }
+}
+
+impl Request {
+    pub fn run(self) -> Reply {
+        self.execute()
+            .unwrap_or_else(|e| Reply::Failed(e.to_string()))
+    }
+    fn execute(self) -> io::Result<Reply> {
+        match self {
+            Self::Reference(path) => Ok(Reply::Reference(reference::load(path))),
+            Self::Export {
+                doc,
+                path,
+                transparent,
+            } => Ok(export_png(&doc, &path, transparent)),
+            Self::Fill(job) => Ok(Reply::Filled(job.run())),
+            Self::WriteActivity(text) => {
+                Ok(Reply::ActivityWritten(store_text("activity.v1", &text)))
+            }
+            Self::WriteBrushes(text) => Ok(Reply::BrushesWritten(store_text("brushes.v1", &text))),
+            Self::WriteKeys(text) => Ok(Reply::KeysWritten(store_text("shortcuts.txt", &text))),
+            Self::Open(location) => {
+                let file = File::open(location.path(&directory()?))?;
+                Ok(Reply::Opened(
+                    codec::decode(BufReader::new(file))?,
+                    location,
+                ))
+            }
+            Self::Save {
+                location,
+                doc,
+                revision,
+                mode,
+            } => {
+                let path = location.path(&directory()?);
+                if matches!(mode, SaveMode::Create) && path.try_exists()? {
+                    if location == Location::Quick {
+                        return Ok(Reply::SlotOccupied);
+                    }
+                    return Ok(Reply::Failed("Name in use. Choose another name.".into()));
+                }
+                replace(&path, mode, |writer| codec::encode(&doc, writer))?;
+                Ok(Reply::Saved(revision, location))
+            }
+        }
+    }
+}
+
+fn read_text(file: &str, limit: u64) -> io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    File::open(directory()?.join(file))?
+        .take(limit + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
+        return Err(io::Error::other("Settings file too large"));
+    }
+    Ok(text)
+}
+pub fn load_activity() -> io::Result<String> {
+    read_text("activity.v1", 1_048_576)
+}
+pub fn load_brushes() -> io::Result<String> {
+    read_text("brushes.v1", 65_536)
+}
+pub fn load_keys() -> io::Result<String> {
+    read_text("shortcuts.txt", 8192)
+}
+fn replace(
+    path: &Path,
+    mode: SaveMode,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?
+    }
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let file = File::create_new(&temp)?;
+    let result = (|| {
+        let mut writer = BufWriter::new(file);
+        write(&mut writer)?;
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        drop(writer);
+        match mode {
+            SaveMode::Replace => {
+                // A Windows scanner can briefly hold either file after close.
+                // Retry on the worker, keeping the original intact even on timeout.
+                for delay in [8, 24, 64] {
+                    match fs::rename(&temp, path) {
+                        Err(e)
+                            if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(delay))
+                        }
+                        result => return result,
+                    }
+                }
+                fs::rename(&temp, path)
+            }
+            // Atomic create without overwriting an existing slot in a race.
+            SaveMode::Create => fs::hard_link(&temp, path),
+        }
+    })();
+    if result.is_err() || matches!(mode, SaveMode::Create) {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_write_preserves_existing_slot() {
+        let path = std::env::temp_dir().join(format!("insomnia-{}", uuid::Uuid::new_v4()));
+        replace(&path, SaveMode::Create, |out| out.write_all(b"previous")).unwrap();
+        let failed = replace(&path, SaveMode::Replace, |out| {
+            out.write_all(b"partial")?;
+            Err(io::Error::other("test failure"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"previous");
+        replace(&path, SaveMode::Replace, |out| out.write_all(b"saved")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"saved");
+        fs::remove_file(path).unwrap();
+    }
+}

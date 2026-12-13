@@ -1,32 +1,149 @@
-use xilem::masonry::imaging::RgbaImage;
+use super::{Blend, InkPath, vector_row};
+use std::{collections::BTreeMap, sync::Arc};
 
+pub const EDGE: u32 = 128;
+pub const TILE_BYTES: usize = (EDGE * EDGE * 4) as usize;
+/// Uniform fills stay four bytes until the next edit touches the tile.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tile {
+    Solid([u8; 4]),
+    Pixels(Arc<Vec<u8>>),
+}
+impl Default for Tile {
+    fn default() -> Self {
+        Self::Solid([0; 4])
+    }
+}
+impl Tile {
+    pub fn pixel(&self, offset: usize) -> [u8; 4] {
+        match self {
+            Self::Solid(color) => *color,
+            Self::Pixels(data) => data[offset..offset + 4].try_into().unwrap(),
+        }
+    }
+    pub fn edit(&mut self) -> &mut [u8] {
+        if let Self::Solid(color) = self {
+            *self = Self::Pixels(Arc::new(color.repeat(TILE_BYTES / 4)));
+        }
+        let Self::Pixels(data) = self else {
+            unreachable!()
+        };
+        Arc::make_mut(data).as_mut_slice()
+    }
+    pub fn compact(&mut self) {
+        if let Self::Pixels(data) = self {
+            let color: [u8; 4] = data[..4].try_into().unwrap();
+            if data.as_chunks::<4>().0.iter().all(|p| *p == color) {
+                *self = Self::Solid(color)
+            }
+        }
+    }
+    pub fn is_blank(&self) -> bool {
+        matches!(self, Self::Solid([0, 0, 0, 0]))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LayerId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TileKey {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl TileKey {
+    pub fn address(x: i32, y: i32) -> (Self, usize) {
+        let edge = EDGE as i32;
+        let key = Self {
+            x: x.div_euclid(edge),
+            y: y.div_euclid(edge),
+        };
+        let offset = (y.rem_euclid(edge) * edge + x.rem_euclid(edge)) * 4;
+        (key, offset as usize)
+    }
+    pub fn rect(self) -> xilem::kurbo::Rect {
+        xilem::kurbo::Rect::from_origin_size(
+            (self.x as f64 * EDGE as f64, self.y as f64 * EDGE as f64),
+            (EDGE as f64, EDGE as f64),
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum LayerContent {
+    Raster(BTreeMap<TileKey, Tile>),
+    Vector(Vec<Arc<InkPath>>),
+}
+
+#[derive(Debug, Clone)]
 pub struct Layer {
-    pub id: u8,
+    pub id: LayerId,
     pub name: String,
-    pub buffer: RgbaImage,
+    pub visible: bool,
+    pub locked: bool,
+    pub alpha_locked: bool,
     pub opacity: u8,
-    pub visibility: bool,
+    pub content: LayerContent,
+    pub blend: Blend,
 }
 
 impl Layer {
-    pub fn new(id: u8, width: u32, height: u32) -> Self {
+    pub fn new(id: LayerId) -> Self {
         Self {
-            id: 1,
-            name: Self::layer_default_name(id),
-            buffer: RgbaImage::new(width, height),
+            id,
+            name: format!("Layer {}", id.0),
+            visible: true,
+            locked: false,
+            alpha_locked: false,
             opacity: 100,
-            visibility: true,
+            content: LayerContent::Raster(BTreeMap::new()),
+            blend: Blend::Normal,
         }
     }
-
-    pub fn update_image_buffer(&mut self, x: u32, y: u32) {
-        if x < self.buffer.width && y < self.buffer.height {
-            let offset = (y as usize * self.buffer.width as usize + x as usize) * 4;
-            self.buffer.data[offset..offset + 4].copy_from_slice(&[0, 0, 0, 255]);
+    pub fn is_vector(&self) -> bool {
+        matches!(self.content, LayerContent::Vector(_))
+    }
+    pub fn tile_count(&self) -> usize {
+        match &self.content {
+            LayerContent::Raster(t) => t.len(),
+            LayerContent::Vector(_) => 0,
         }
     }
-
-    pub fn layer_default_name(id: u8) -> String {
-        format!("Layer {}", id)
+    pub fn point_count(&self) -> usize {
+        self.paths().iter().map(|p| p.points.len()).sum()
+    }
+    pub fn paths(&self) -> &[Arc<InkPath>] {
+        match &self.content {
+            LayerContent::Vector(paths) => paths,
+            _ => &[],
+        }
+    }
+    pub fn raster(&self) -> &BTreeMap<TileKey, Tile> {
+        let LayerContent::Raster(map) = &self.content else {
+            unreachable!("raster operation on paths")
+        };
+        map
+    }
+    pub fn raster_mut(&mut self) -> &mut BTreeMap<TileKey, Tile> {
+        let LayerContent::Raster(map) = &mut self.content else {
+            unreachable!("raster operation on paths")
+        };
+        map
+    }
+    pub fn composite(&self, mut pixel: [u8; 4], backdrop: [u8; 4]) -> [u8; 4] {
+        pixel[3] = ((pixel[3] as u16 * self.opacity as u16 + 50) / 100) as u8;
+        self.blend.apply(pixel, backdrop)
+    }
+    pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {
+        let (key, offset) = TileKey::address(x, y);
+        match &self.content {
+            LayerContent::Raster(tiles) => Some(tiles.get(&key)?.pixel(offset)),
+            LayerContent::Vector(paths) => {
+                let mut pixel = [[0; 4]];
+                vector_row(paths, x, y, &mut pixel, &mut [0]);
+                Some(pixel[0])
+            }
+        }
     }
 }

@@ -1,0 +1,72 @@
+# Insomnia windows and interaction states
+
+[Workspace](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=3-740) · [Home](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=1-598) · [Brush output](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=5-3449) · [Windows](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=3-2780) · [Training](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=6-7460)
+
+## How to review
+
+Start at Illustration in the Workspace prototype. Click the left rail, size control in the footer, brush menu, mixer, layer plus, History, Quick keys or Files. Choose Canvas inside a tool example to return. The gallery below the main frame shows each active tool, its context strip, the affected artwork and the exit action. Training has its own prototype on page 05. The Line confidence example compresses the middle tasks into one transition. These are representative states. Drawing, command capture, custom brush creation and storage run in the native app. The heatmap data and portrait in Figma are examples.
+
+## Shell
+
+The starting window is 1280 × 800 logical pixels. The minimum is 520 × 560. Home, Canvas and Training are destinations, not destructive document operations. Ctrl+1, Ctrl+2 and Ctrl+3 preserve the open drawing. At the narrowest width use Home or Ctrl+3 to reach Training. The active tab, tool and layer use a lighter surface with mint ink. Save state stays visible with a dirty drawing.
+
+- The tool rail stays 42 px wide. Keep the header for destinations, files and workspace controls. Put tool options in the 34 px contextual strip. The 27 px footer holds tool, layer, temporary overrides, selection and camera controls. Use 12–13 px text for controls, 19–21 px for dialog headings.
+- The dock is 196 px. L hides it. Comma then L swaps sides. The stack icon in Layers collapses color and brush controls for more rows. Tab hides the rail, dock, tool strip, reference and footer. Escape leaves focus mode. Below 850 px the dock overlays the drawing and starts closed. Below 680 px width use shorter controls. Below 680 px height shorten the brush shelf.
+- Esc first cancels a shortcut capture, pending leader or live gesture. It dismisses the current modal when there is no capture. While a PNG reference is loading wait for the worker. Hiding an export dialog allows the export to finish. Keyboard events in form fields do not paint or invoke editing commands.
+- The brush diameter ring scales with zoom. Its diameter describes the full brush envelope. Pressure and texture determine the actual pixels. Tiny marks use the crosshair. Hover repaints the pointer overlay without a document mutation.
+
+## Canvas state table
+
+| Enter | During | Finish or recover |
+|---|---|---|
+| B brush, E eraser | Use [ and ] to adjust size. Working size follows the brush. | Release commits one edit. Esc rolls it back. Comma then B restores the recipe size. |
+| U line, T rectangle, O ellipse | The three shape choices replace the brush menu. Drag previews the centerline or outline. | Release creates one stroke or one editable path. Raster selection clips the final stroke. |
+| S rectangle select, Q lasso | Drag the selection outline. A lasso uses even-odd coverage. | Release returns to Brush. Backspace clears selected pixels. Ctrl+D deselects. |
+| Comma then O | Select covered pixels on the raster layer within the export frame. The outline shows the tight enclosing box. | Transparent gaps remain protected. A complexity guard leaves the old selection intact. |
+| G fill | Switch Current layer or Visible layers in context, or use comma then G. Exact contiguous color matching includes alpha. | Click inside page or selection. The worker installs one undoable patch on the target. Use Visible layers to fill flats below closed ink paths. |
+| I picker, hold D to sample | Sample the visible composite on paper. X swaps ink and secondary. | Sticky picker returns to Brush after one sample. A held picker returns to the previous tool. |
+| F layer picker | Click painted artwork to choose the uppermost visible layer at the point. | A miss keeps the old layer. Esc or F cancels. A locked layer can be selected. |
+| A path editor | Tap a vector stroke and drag its box. Apply ink uses the current color, size and opacity. | Comma then A restyles. Backspace removes one selected path. Undo clears the transient path selection. |
+| H hand, Ctrl+R rotate | Hold Space or R for temporary access. Wheel zooms at the pointer. | Release the key to restore the prior tool. M mirrors the view. 9 straightens. 0 fits. |
+| Ctrl+Z, Ctrl+Shift+Z | Wide layouts label the next undo and redo actions. | Comma then H opens step history. Camera changes have no history entry. |
+
+## Dialog contract
+
+Dialogs are 490 px wide with 24 px padding, 16 px corners, a dimmed backdrop and 32 px action buttons. The editor remains mounted. Actions below are defaults, with the comma leader followed by a second key. Error text belongs inside the active dialog or in the canvas status notice.
+
+| Window | Enter | Height | Controls and result |
+|---|---|---:|---|
+| New document | Ctrl+N or Home → Custom | 390 | Name and dimensions. Reject invalid values without replacing the drawing. Home also offers Portrait, Square and Landscape. |
+| Project replacement | New, open, overwrite or close | 160 | Explain the consequence. Cancel retains the drawing. Confirm only the requested operation. |
+| Projects & templates | Files or Ctrl+Shift+S | 446 | Select Project or Template, Private or Standard, then folder and name. Save As creates a new target. Use template loads an untitled copy. Save template leaves the active project unchanged. |
+| Export PNG | Ctrl+Shift+E | 290 | Enter an absolute .png path. White paper or transparent. Export the visible frame at native size. Existing names are protected. |
+| Canvas & export frame | Footer size or Ctrl+Shift+R | 380 | Page or Infinite, preset, swap dimensions and anchor at current frame center or view center. Apply reframes without resampling. Undo restores the old frame. |
+| Brush library | P or current brush | 504 | Nine live stroke samples per page. Filter All, Ink, Sketch, Paint, Tone, Hair or Mine. Selected size shows its base when changed. Choosing a brush keeps the current ink. |
+| Create brush | Ctrl+B or Create brush | 496 | Name, seven tip families, pressure preview, diameter, opacity, hardness, response, grain, smoothing and Fast, Balanced or Fine spacing. Save adds a personal recipe. Cancel leaves the original intact. |
+| Quick keys | Ctrl+K | 460 | Type to search. Ctrl+J/K or arrows move, Enter runs, F2 or the chord button captures. A collision retains both old assignments and offers another attempt. Esc cancels capture. Reset restores defaults. |
+| Color mixer | C or ink chip | 460 | Live RGB sliders and two hex readouts. Choose one of seven cool-to-warm variations. Store ink arms one replacement in the session palette. Swap exchanges the inks. Esc closes with live edits retained. |
+| Reference | Ctrl+I, Ref or Change | 210 | Take a local still PNG, up to 32 MiB input, 8192 px per side and 8 Mi pixels. On failure retain the previous image. The 216 × 244 pin supports Fit, wheel zoom, pan and click-to-sample. Comma then R hides or restores. Remove drops it. |
+| Add layer | Layer plus or comma then T | 310 | Raster, vector ink, shadows or lights. Insert above active. The two lighting presets start at Multiply 55% and Screen 65%. |
+| Rename layer | Comma then N | 210 | Trim, validate 1–96 UTF-8 bytes and record one undoable edit. |
+| History | Comma then H | 448 | Two columns, nearest edits first. Choosing a step travels through that step. A new edit clears the redo branch. |
+| End practice or save copy | Training footer | 254 | Review marks and return, save an independent private project or discard the sheet. A failed save retains the temporary drawing. |
+
+## Character workflow
+
+1. Open a portrait or character template. Pin a reference and block proportions with Graphite. Flip the view regularly. Reduce sketch opacity before linework.
+2. Use Ink nib or Contour on raster for pressure-varying lines. Choose a vector layer with comma then V for paths you expect to reposition. Current vectors use a uniform width per path. Protect finished inks with comma then K.
+3. Create a raster layer below inks. Ctrl+[ and Ctrl+] reorder. V toggles visibility, Ctrl+J duplicates the active layer and Delete removes it. Fill closed regions using Visible layers. For open contours use a lasso. Comma then D locks transparent pixels for recoloring flats.
+4. Select the silhouette with comma then O. Add Shadows with comma then S. Use Cel shadow to separate light from dark, Contact shade for occlusion, Soft shadow for gradients. Add Lights with comma then I. Reserve Rim light for narrow accents and Light bloom for soft transitions. Comma then M cycles Normal, Multiply and Screen. The presets are starting values. No automatic subject detection runs.
+5. Save the editable .insomnia project. Export a PNG for delivery. Keep a layered master if you expect revisions. JPEG, PSD, CLIP and OpenRaster interchange remain future work.
+
+## Activity and training
+
+Home hides names and previews until Reveal. Private projects and private templates have no Reveal action. Privacy here only controls display. Files are unencrypted. A year grid uses local dates, Monday first, starting with the first drawing made in this build. Each committed brush, erase, shape or bucket gesture counts once. Failed edits, selection, undo, redo, navigation and idle time contribute zero. Daily totals include private work without identifying it. The legend thresholds are 0, 1, 25, 100 and 250 marks. Training marks are also reported separately.
+
+The activity file contains one local date and two nonnegative counts per row. Writes are batched every 16 marks and at navigation, review and clean close. A crash can lose the last batch. On a malformed file retain the original and count the session in memory. The app never scans existing drawings to infer historical work.
+
+Training offers Line confidence, Hair rhythm and Light & shadow. Each lesson has three prompts on one temporary sheet. Make a mark to advance. The app validates participation only. It does not assess artistic quality. Switching tabs retains the in-memory sheet. Ctrl+S in Training creates a separate named project in Private / Training on explicit confirmation. The original project and quick slot stay intact. Ending a lesson keeps its contribution to activity.
+
+## Decisions for the next review
+
+The preferences and tablet boards in Figma are proposals. Trial three adjustable density levels, independent line stabilization and pressure curves per pen, and document-specific memory estimates. Require recorded pressure ramps, pen-up continuity, left-handed layouts and keyboard access at minimum window size before enabling defaults. Keep the published palette, layer model and brush definitions compatible when experimenting with these controls.

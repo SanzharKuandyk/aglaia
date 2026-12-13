@@ -1,0 +1,148 @@
+//! Small, built-in single-stroke glyphs. Coordinates use a 24 px view box.
+use super::{ACTIVE, App, FG, MINT, PANEL};
+use xilem::{
+    WidgetView,
+    core::memoize,
+    kurbo::{Affine, BezPath, Cap, Join, Stroke},
+    masonry::{imaging::Painter, layout::AsUnit},
+    style::Style,
+    view::{button, canvas, sized_box},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Icon {
+    Brush,
+    Eraser,
+    Picker,
+    Hand,
+    Rotate,
+    Select,
+    Lasso,
+    Object,
+    Line,
+    Fill,
+    Copy,
+    Grid,
+    Fit,
+    Panel,
+    Focus,
+    Visible,
+    Hidden,
+    Up,
+    Down,
+    Add,
+    Bin,
+    Layers,
+    Swap,
+    Edit,
+    Side,
+    Alpha,
+    Clear,
+    Undo,
+    Redo,
+}
+impl Icon {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Brush => {
+                "M9 13 L18 3 Q21 1 21 5 L12 16 Z M9 13 Q5 12 5 17 Q5 20 2 20 Q10 23 12 16"
+            }
+            Self::Eraser => {
+                "M3 14 L14 3 Q15 2 16 3 L21 8 Q22 9 21 10 L11 20 H8 L3 15 Z M7 10 L15 17 M10 20 H22"
+            }
+            Self::Picker => {
+                "M4 17 L13 8 M7 20 L16 11 M4 17 L3 21 L7 20 M10 6 L18 14 M13 8 L18 3 Q22 2 21 6 L16 11"
+            }
+            Self::Hand => {
+                "M8 12 V5 Q10 2 11 5 V11 V3 Q13 1 14 3 V11 V5 Q16 3 17 5 V12 V8 Q20 6 20 9 V15 Q20 21 14 21 H12 Q9 21 7 18 L3 12 Q3 9 6 11 L8 14 Z"
+            }
+            Self::Rotate => "M5 9 A8 8 0 1 1 5 16 M5 3 V9 H11",
+            Self::Object => "M4 3 L19 12 L12 13 L16 20 L13 22 L9 15 L5 20 Z",
+            Self::Lasso => {
+                "M6 17 C-3 10 7 2 14 4 C25 6 22 19 9 18 M8 16 C4 13 1 19 6 20 C10 21 12 15 8 16 L17 22"
+            }
+            Self::Select => {
+                "M3 8 V4 H7 M10 4 H14 M17 4 H21 V8 M3 11 V13 M21 11 V13 M3 16 V20 H7 M10 20 H14 M17 20 H21 V16"
+            }
+            Self::Line => "M5 19 L19 5 M3 17 H7 V21 H3 Z M17 3 H21 V7 H17 Z",
+            Self::Fill => {
+                "M3 12 L11 4 L19 12 L11 20 Z M3 12 H19 M6 2 L12 8 M20 16 Q16 21 20 21 Q24 21 20 16"
+            }
+            Self::Copy => "M8 8 H20 V21 H8 Z M5 17 H3 V3 H16 V5",
+            Self::Grid => {
+                "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z"
+            }
+            Self::Fit => "M3 8 V4 H7 M17 4 H21 V8 M3 16 V20 H7 M17 20 H21 V16 M7 9 H17 V15 H7 Z",
+            Self::Panel => {
+                "M5 4 H19 Q21 4 21 6 V18 Q21 20 19 20 H5 Q3 20 3 18 V6 Q3 4 5 4 Z M15 4 V20"
+            }
+            Self::Focus => "M4 9 V4 H9 M15 4 H20 V9 M4 15 V20 H9 M15 20 H20 V15",
+            Self::Visible => {
+                "M2 12 Q12 -2 22 12 Q12 26 2 12 Z M9 12 C9 8 15 8 15 12 C15 16 9 16 9 12"
+            }
+            Self::Hidden => "M3 3 L21 21 M3 12 Q12 25 20 14 M6 9 L3 12 M10 6 Q17 5 22 12",
+            Self::Up => "M12 20 V4 M5 11 L12 4 L19 11",
+            Self::Down => "M12 4 V20 M5 13 L12 20 L19 13",
+            Self::Layers => "M2 8 L12 3 L22 8 L12 13 Z M2 12 L12 17 L22 12 M2 16 L12 21 L22 16",
+            Self::Bin => "M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17",
+            Self::Swap => "M4 8 H20 L16 4 M20 16 H4 L8 20",
+            Self::Edit => "M4 16 L17 3 L21 7 L8 20 L3 21 Z M14 6 L18 10",
+            Self::Side => "M3 4 H21 V20 H3 Z M9 4 V20 M17 9 L14 12 L17 15",
+            Self::Alpha => {
+                "M4 4 H20 V20 H4 Z M4 12 H20 M12 4 V20 M5 8 L8 5 M5 11 L11 5 M13 16 L16 13 M13 19 L19 13 M16 19 L19 16"
+            }
+            Self::Clear => {
+                "M3 3 H8 M16 3 H21 M21 6 V11 M21 15 V20 H16 M3 6 V11 M3 15 V20 H8 M9 8 L15 15 M15 8 L9 15"
+            }
+            Self::Undo => "M9 5 L4 10 L9 15 M4 10 H15 C22 10 22 19 15 19 H10",
+            Self::Redo => "M15 5 L20 10 L15 15 M20 10 H9 C2 10 2 19 9 19 H14",
+            Self::Add => "M4 12 H20 M12 4 V20",
+        }
+    }
+}
+
+pub(super) fn icon(
+    glyph: Icon,
+    name: &'static str,
+    on: bool,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    button(sized_box(symbol(glyph, name, on)).dims(17.px()), click)
+        .background_color(if on { ACTIVE } else { PANEL })
+        .dims(27.px())
+        .padding(5.px())
+        .corner_radius(6.px())
+        .border_width(0.px())
+}
+
+pub(super) fn symbol(glyph: Icon, name: &'static str, on: bool) -> impl WidgetView<App> {
+    memoize((glyph, name, on), |&(glyph, name, on)| {
+        let path = BezPath::from_svg(glyph.path()).expect("valid built-in icon");
+        canvas(move |_: &mut App, _, scene, size| {
+            let stroke = Stroke::new(1.8)
+                .with_caps(Cap::Round)
+                .with_join(Join::Round);
+            Painter::new(scene)
+                .stroke(&path, &stroke, if on { MINT } else { FG })
+                .transform(Affine::scale(size.width.min(size.height) / 24.))
+                .draw();
+        })
+        .alt_text(name)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn glyphs_have_valid_paths() {
+        use Icon::*;
+        for glyph in [
+            Brush, Eraser, Picker, Hand, Rotate, Object, Lasso, Select, Line, Fill, Copy, Grid,
+            Fit, Panel, Focus, Visible, Hidden, Layers, Up, Down, Add, Bin, Swap, Edit, Side,
+            Clear, Alpha, Undo, Redo,
+        ] {
+            assert!(BezPath::from_svg(glyph.path()).is_ok())
+        }
+    }
+}

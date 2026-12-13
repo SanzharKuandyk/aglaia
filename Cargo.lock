@@ -1418,6 +1418,7 @@ name = "insomnia"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "png",
  "understory_view2d",
  "uuid",
  "xilem",

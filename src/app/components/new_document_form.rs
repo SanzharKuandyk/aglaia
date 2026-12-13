@@ -9,10 +9,6 @@ pub struct NewDocumentForm {
 }
 
 impl NewDocumentForm {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn content(&mut self) -> impl WidgetView<Self> + use<> {
         flex_col((
             label("Document name"),

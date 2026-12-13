@@ -1,0 +1,334 @@
+use super::*;
+use xilem::kurbo::Point;
+
+#[test]
+fn tabs_preserve_view_layer_and_history() {
+    let mut app = App::new();
+    app.dispatch(Command::NewLayer);
+    let active = app.editor.session.active();
+    let mark = Point::new(130., 120.);
+    app.editor.session.begin(mark).unwrap();
+    app.editor.session.finish();
+    let ink = app.editor.session.brush.ink;
+    app.editor.canvas.viewport.set_zoom(1.75);
+    app.dispatch(Command::Home);
+    assert_eq!(app.page, Page::Home);
+    assert!(app.dirty());
+    app.dispatch(Command::Canvas);
+    assert_eq!(app.editor.canvas.viewport.zoom(), 1.75);
+    assert_eq!(app.editor.session.active(), active);
+    assert_eq!(app.editor.session.document.sample(130, 120), ink);
+    app.dispatch(Command::Undo);
+    assert_eq!(app.editor.session.document.sample(130, 120), [255; 4]);
+    app.dispatch(Command::Redo);
+    assert_eq!(app.editor.session.document.sample(130, 120), ink);
+}
+
+#[test]
+fn preset_waits_for_confirmation_before_replacing_dirty_session() {
+    let mut app = App::new();
+    app.dispatch(Command::NewLayer);
+    app.dispatch(Command::Home);
+    let preset = Intent::Preset(1600, 2000);
+    app.request(preset);
+    assert!(matches!(app.overlay, Overlay::Confirm(Intent::Preset(..))));
+    assert_eq!(app.editor.session.document.layers.len(), 2);
+    app.proceed(preset);
+    assert_eq!(app.page, Page::Canvas);
+    assert_eq!(app.editor.session.document.height, 2000);
+    assert_eq!(app.editor.session.document.tile_count(), 0);
+    assert!(app.target.is_none());
+}
+
+#[test]
+fn saving_during_layer_adjustment_preserves_exact_undo_point() {
+    let mut app = App::new();
+    let s = &mut app.editor.session;
+    s.begin((180., 130.).into()).unwrap();
+    s.finish();
+    s.layer_opacity(90);
+    s.layer_opacity(50);
+    assert_eq!(s.past().len(), 2);
+    assert_ne!(s.document.sample(180, 130), s.brush.ink);
+    let saved = s.revision();
+    let snapshot = s.snapshot();
+    s.layer_opacity(40);
+    let branch = s.revision();
+    app.receive(Reply::Saved(saved, Location::Quick));
+    assert!(app.dirty());
+    app.dispatch(Command::Undo);
+    assert!(!app.dirty());
+    assert_eq!(
+        app.editor.session.document.sample(180, 130),
+        snapshot.sample(180, 130)
+    );
+    app.dispatch(Command::Redo);
+    assert!(app.dirty());
+    app.dispatch(Command::Undo);
+    app.dispatch(Command::NewLayer);
+    assert_eq!(app.editor.session.future().len(), 0);
+    assert_ne!(app.editor.session.revision(), branch);
+    assert!(app.dirty());
+}
+
+#[test]
+fn replacement_refits_without_waiting_for_window_resize() {
+    let mut a = App::new();
+    a.editor.canvas.resize(xilem::kurbo::Size::new(840., 740.));
+    a.install(Document::new("Portrait".into(), 1600, 2000).unwrap(), None);
+    assert_eq!(a.editor.canvas.viewport.zoom(), 0.35);
+    assert!(
+        a.editor
+            .canvas
+            .document_point(Point::new(420., 370.))
+            .distance((800., 1000.).into())
+            < 1e-6
+    );
+}
+
+#[test]
+fn releasing_a_held_tool_mid_drag_does_not_add_a_stroke() {
+    use super::root::AppEvents;
+    use super::widgets::PointerAreaAction::*;
+    use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent};
+    let mut a = App::new();
+    a.editor.canvas.resize(xilem::kurbo::Size::new(800., 600.));
+    let press = |state| {
+        AppEvents::KeyboardEvent(KeyboardEvent {
+            code: Code::Space,
+            key: Key::Character(" ".into()),
+            state,
+            ..Default::default()
+        })
+    };
+    a.event(press(KeyState::Down));
+    let point = Point::new(460., 300.);
+    a.pointer(Pressed {
+        point,
+        pressure: 1.,
+    });
+    a.pointer(Moved {
+        point: point + (20., 0.),
+        pressure: 1.,
+    });
+    a.event(press(KeyState::Up));
+    a.pointer(Moved {
+        point,
+        pressure: 1.,
+    });
+    a.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert_eq!(a.editor.session.revision(), 0);
+    assert!(!a.editor.busy());
+    a.event(press(KeyState::Down));
+    a.event(AppEvents::FocusChanged(false));
+    assert!(a.held_key.is_none());
+    a.pointer(Pressed {
+        point,
+        pressure: 1.,
+    });
+    a.event(AppEvents::FocusChanged(false));
+    assert_eq!(a.editor.session.document.tile_count(), 0);
+    a.pointer(Pressed {
+        point,
+        pressure: 1.,
+    });
+    a.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert!(a.dirty());
+}
+
+#[test]
+fn store_new_brush_and_reopen_library_with_current_color() {
+    let mut a = App::new();
+    a.shelf.loaded = true;
+    let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
+    a.jobs = Some(tx);
+    a.dispatch(Command::Studio);
+    a.brush_name = "Linen".into();
+    let mut brush = a.editor.session.brush;
+    brush.diameter = 23;
+    brush.sensitivity = 85;
+    a.create_brush(brush);
+    let Request::WriteBrushes(data) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    let mut b = App::new();
+    b.receive(Reply::BrushesLoaded(Ok(data)));
+    b.editor.session.brush.ink = [36, 90, 150, 255];
+    b.select_brush(b.shelf.entries().len() - 1);
+    assert_eq!(b.shelf.active().name, "Linen");
+    assert_eq!(b.editor.session.brush.diameter, 23);
+    assert_eq!(b.editor.session.brush.ink, [36, 90, 150, 255]);
+    assert_eq!(b.shelf.page, 2);
+}
+
+#[test]
+fn reset_size_keeps_recipe_ink_opacity_and_other_brush_sizes() {
+    let mut app = App::new();
+    let recipe = app.shelf.active().clone();
+    app.dispatch(Command::Larger);
+    app.select_brush(1);
+    app.dispatch(Command::Smaller);
+    let graphite = app.editor.session.brush.diameter;
+    app.select_brush(0);
+    assert_eq!(app.editor.session.brush.diameter, 18);
+    app.editor.session.brush.opacity = 35;
+    app.dispatch(Command::Swap);
+    app.dispatch(Command::ResetSize);
+    assert_eq!(app.shelf.active(), &recipe);
+    assert_eq!(app.editor.session.brush.diameter, 16);
+    assert_eq!(app.editor.session.brush.ink, [255; 4]);
+    assert_eq!(app.editor.session.brush.opacity, 35);
+    app.select_brush(1);
+    assert_eq!(app.editor.session.brush.diameter, graphite);
+    app.select_brush(0);
+    assert_eq!(app.editor.session.brush.diameter, 16);
+}
+
+#[test]
+fn practice_preserves_the_project_and_only_saves_on_request() {
+    use super::widgets::PointerAreaAction::*;
+    use Command::*;
+    let mut app = App::new();
+    app.dispatch(NewLayer);
+    let project_revision = app.editor.session.revision();
+    let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
+    app.jobs = Some(tx);
+    app.dispatch(Training);
+    app.practice = Some(training::Practice::new(&training::LESSONS[0]));
+    app.drawing_editor()
+        .canvas
+        .resize(xilem::kurbo::Size::new(800., 600.));
+    let point = Point::new(400., 300.);
+    for i in 0..3 {
+        let point = point + (25. * i as f64, 0.);
+        app.pointer(Pressed {
+            point,
+            pressure: 1.,
+        });
+        app.pointer(Released {
+            point,
+            pressure: 1.,
+        });
+        app.next_task();
+    }
+    assert!(matches!(app.overlay, Overlay::ReviewPractice));
+    assert_eq!(app.activity.days.values().next(), Some(&[0, 3]));
+    assert!(rx.try_recv().is_err());
+    app.overlay = Overlay::None;
+    app.dispatch(Canvas);
+    assert_eq!(app.editor.session.revision(), project_revision);
+    assert_eq!(app.editor.session.document.tile_count(), 0);
+    app.dispatch(Training);
+    app.dispatch(Undo);
+    assert_eq!(app.drawing_editor().session.past().len(), 2);
+    app.dispatch(Save);
+    assert!(matches!(app.overlay, Overlay::SavePractice));
+    app.save_practice();
+    let Request::Save {
+        location,
+        revision,
+        doc,
+        mode: SaveMode::Create,
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("expected new project")
+    };
+    assert!(doc.tile_count() > 0 && location.private());
+    app.receive(Reply::Saved(revision, location));
+    assert!(app.target.is_none() && app.dirty());
+    assert_eq!(app.editor.session.past().len(), 1);
+    assert!(!app.practice.as_ref().unwrap().unsaved());
+}
+
+#[test]
+fn history_and_camera_motion_do_not_count_as_drawing() {
+    use super::widgets::PointerAreaAction::*;
+    let mut app = App::new();
+    app.editor
+        .canvas
+        .resize(xilem::kurbo::Size::new(800., 600.));
+    let point = Point::new(400., 300.);
+    for cmd in [
+        Command::Brush,
+        Command::Hand,
+        Command::Rotate,
+        Command::Picker,
+    ] {
+        app.dispatch(cmd);
+        app.pointer(Pressed {
+            point,
+            pressure: 1.,
+        });
+        app.pointer(Released {
+            point,
+            pressure: 1.,
+        });
+    }
+    app.dispatch(Command::Undo);
+    app.dispatch(Command::Redo);
+    assert_eq!(app.activity.days.values().next(), Some(&[1, 0]));
+}
+
+#[test]
+fn local_activity_flush_preserves_marks_made_while_writing() {
+    let mut app = App::new();
+    let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
+    app.jobs = Some(tx);
+    app.receive(Reply::ActivityLoaded(Ok(String::new())));
+    for _ in 0..16 {
+        app.count_mark(false)
+    }
+    let Request::WriteActivity(first) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(first.ends_with(" 16 0\n"));
+    app.count_mark(true);
+    app.request(Intent::Close);
+    assert!(app.running);
+    app.receive(Reply::ActivityWritten(Ok(())));
+    let Request::WriteActivity(last) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(last.ends_with(" 16 1\n"));
+    app.receive(Reply::ActivityWritten(Ok(())));
+    assert!(!app.running);
+}
+
+#[test]
+#[ignore = "local CPU timing fixture, no graphics driver or file access"]
+fn timed_pen_replay() {
+    use crate::editor::Session;
+    for diameter in [16, 96] {
+        let mut s = Session::new(Document::new("Replay".into(), 2048, 2048).unwrap());
+        for _ in 0..3 {
+            s.add_layer().unwrap();
+        }
+        s.brush.diameter = diameter;
+        let mut times = Vec::with_capacity(10_000);
+        for y in 0..20 {
+            s.begin((20., 50. + 96. * y as f64).into()).unwrap();
+            for i in 1..=500 {
+                let point = (
+                    20. + i as f64 * 4.,
+                    50. + 96. * y as f64 + 32. * (i as f64 / 25.).sin(),
+                )
+                    .into();
+                let t = std::time::Instant::now();
+                s.extend(point).unwrap();
+                times.push(t.elapsed());
+            }
+            s.finish();
+        }
+        times.sort();
+        println!(
+            "CPU raster only, {diameter}px, 10000 samples. Median {:?}, p95 {:?}",
+            times[4999], times[9499]
+        );
+    }
+}

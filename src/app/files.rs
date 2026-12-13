@@ -1,0 +1,256 @@
+use super::{
+    App, Command, Document, EditorScreen, Intent, Keymap, Library, Location, Overlay, Page, Reply,
+    Request, SaveMode, Shelf,
+};
+
+impl App {
+    pub(super) fn submit(&mut self, job: Request) {
+        let command = match job {
+            Request::Reference(_) => Command::Reference,
+            Request::Fill(_) => Command::Fill,
+            Request::WriteActivity(_) | Request::WriteBrushes(_) | Request::WriteKeys(_) => {
+                unreachable!("preferences have an independent completion")
+            }
+            Request::Export { .. } => Command::Export,
+            Request::Open(_) => Command::Open,
+            Request::Save { .. } => Command::Save,
+        };
+        if self.jobs.as_ref().is_some_and(|tx| tx.send(job).is_ok()) {
+            self.pending = Some(command);
+        } else {
+            self.notice = "Draft worker unavailable".into()
+        }
+    }
+
+    pub(super) fn save(&mut self, mode: SaveMode) {
+        self.save_to(self.target.clone().unwrap_or(Location::Quick), mode);
+    }
+
+    pub(super) fn save_to(&mut self, location: Location, mode: SaveMode) {
+        let mut doc = self.editor.session.snapshot();
+        if let Location::Named { name, .. } = &location {
+            doc.name = name.clone();
+        }
+        self.submit(Request::Save {
+            doc,
+            location,
+            revision: self.editor.session.revision(),
+            mode,
+        });
+    }
+
+    pub(super) fn install(&mut self, doc: Document, target: Option<Location>) {
+        self.page = Page::Canvas;
+        let brush = self.editor.session.brush;
+        // Replacing a page doesn't resize the window or re-fire the layout observer.
+        let size = self.editor.canvas.viewport.view_rect().size();
+        self.reference = Default::default();
+        self.document_generation += 1;
+        self.editor = EditorScreen::new(doc);
+        self.editor.canvas.resize(size);
+        self.editor.session.brush = brush;
+        self.saved_revision = 0;
+        self.private_origin = false;
+        self.target = target;
+        self.home_preview = false;
+        self.overlay = Overlay::None;
+        self.notice.clear();
+    }
+
+    pub(super) fn receive(&mut self, reply: Reply) {
+        let saving_sheet = self.pending == Some(Command::Training);
+        if !matches!(
+            reply,
+            Reply::ActivityLoaded(_)
+                | Reply::ActivityWritten(_)
+                | Reply::BrushesLoaded(_)
+                | Reply::BrushesWritten(_)
+                | Reply::KeysLoaded(_)
+                | Reply::KeysWritten(_)
+        ) {
+            self.pending = None
+        }
+        match reply {
+            Reply::ActivityLoaded(result) => self.activity_loaded(result),
+            Reply::ActivityWritten(result) => self.activity_written(result),
+            Reply::BrushesLoaded(result) => match result {
+                Ok(text) => {
+                    if let Some(mut shelf) = Shelf::decode(&text) {
+                        shelf.active = self.shelf.active.min(shelf.entries().len() - 1);
+                        self.shelf = shelf
+                    } else {
+                        self.notice = "Invalid brush file. Saving disabled to preserve it.".into()
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.shelf.loaded = true,
+                Err(_) => self.notice = "Cannot read brush library".into(),
+            },
+            Reply::BrushesWritten(result) => {
+                self.brush_write = false;
+                if result.is_err() {
+                    self.notice = "Brush available this session only".into()
+                }
+            }
+            Reply::Reference(result) => match result {
+                Ok(image) => {
+                    self.reference.install(image);
+                    if matches!(self.overlay, Overlay::Reference) {
+                        self.overlay = Overlay::None
+                    }
+                    self.notice.clear();
+                }
+                Err(msg) => self.notice = msg,
+            },
+            Reply::Filled(result) => match result {
+                Ok(fill) => {
+                    let before = self.editor.session.revision();
+                    self.editor.session.install_fill(fill);
+                    if self.editor.session.revision() != before {
+                        self.count_mark(false)
+                    }
+                    self.notice.clear()
+                }
+                Err(msg) => self.notice = msg.into(),
+            },
+            Reply::KeysLoaded(data) => {
+                if let Some(keys) = Keymap::decode(&data) {
+                    self.keys = keys
+                } else {
+                    self.notice = "Invalid shortcuts. Defaults remain active.".into()
+                }
+            }
+            Reply::KeysWritten(result) => {
+                if result.is_err() {
+                    self.notice = "Could not save shortcuts".into()
+                }
+            }
+            Reply::Exported => {
+                self.notice = "PNG exported".into();
+                self.export_path.clear();
+                if matches!(self.overlay, Overlay::Export) {
+                    self.overlay = Overlay::None;
+                }
+            }
+            Reply::Failed(msg) => self.notice = msg,
+            Reply::Opened(mut doc, location) => {
+                if location.template() {
+                    doc.name = "Untitled".into();
+                    self.install(doc, None);
+                    self.private_origin = location.private();
+                } else {
+                    self.install(doc, Some(location))
+                }
+            }
+            Reply::Saved(revision, _) if saving_sheet => {
+                if let Some(p) = &mut self.practice {
+                    p.saved = Some(revision);
+                }
+                if matches!(self.overlay, Overlay::SavePractice) {
+                    self.overlay = Overlay::None
+                }
+                self.notice = "Practice copy saved in Private / Training".into();
+            }
+            Reply::Saved(_, location) if location.template() => {
+                self.notice = "Template saved. The current project is unchanged.".into()
+            }
+            Reply::Saved(revision, location) => {
+                self.saved_revision = revision;
+                if let Location::Named { name, .. } = &location {
+                    self.editor.session.document.name = name.clone();
+                    self.home_preview = false;
+                }
+                self.private_origin = false;
+                self.target = Some(location);
+            }
+            Reply::SlotOccupied => {
+                if self.editor.busy() || !matches!(self.overlay, Overlay::None) {
+                    self.notice = "Draft slot occupied. Save again to confirm.".into();
+                } else {
+                    self.overlay = Overlay::Confirm(Intent::Overwrite)
+                }
+            }
+        }
+    }
+
+    pub(super) fn request(&mut self, intent: Intent) {
+        if self.pending.is_some() || (self.brush_write && intent == Intent::Close) {
+            self.notice = "Wait for draft I/O to finish".into();
+            return;
+        }
+        self.notice.clear();
+        if self.dirty()
+            || intent == Intent::Overwrite
+            || (intent == Intent::Close && self.practice.as_ref().is_some_and(|p| p.unsaved()))
+        {
+            self.overlay = Overlay::Confirm(intent);
+        } else {
+            self.proceed(intent)
+        }
+    }
+
+    pub(super) fn proceed(&mut self, intent: Intent) {
+        self.overlay = Overlay::None;
+        match intent {
+            Intent::New => self.overlay = Overlay::New,
+            Intent::Preset(width, height) => {
+                let doc = Document::new("Untitled".into(), width, height).expect("valid preset");
+                self.install(doc, None);
+            }
+            Intent::Open => self.submit(Request::Open(Location::Quick)),
+            Intent::LoadNamed => self.named_file(false),
+            Intent::Close => self.flush_activity(true),
+            Intent::Overwrite => self.save(SaveMode::Replace),
+        }
+    }
+
+    pub(super) fn export(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        let path = std::path::PathBuf::from(self.export_path.trim());
+        if let Err(msg) = crate::workspace::export::validate(&path) {
+            self.notice = msg.into();
+            return;
+        }
+        let doc = self.editor.session.snapshot();
+        self.submit(Request::Export {
+            doc,
+            path,
+            transparent: self.transparent,
+        });
+    }
+
+    pub(super) fn named_file(&mut self, save: bool) {
+        let input = &self.library;
+        match Location::named(&input.folder, &input.name, input.private, input.template) {
+            Err(msg) => self.notice = msg.into(),
+            Ok(location) => {
+                if !save && self.dirty() && matches!(self.overlay, Overlay::Library) {
+                    self.overlay = Overlay::Confirm(Intent::LoadNamed);
+                    return;
+                }
+                self.library = Library::default();
+                self.overlay = Overlay::None;
+                self.notice.clear();
+                if save {
+                    self.save_to(location, SaveMode::Create)
+                } else {
+                    self.submit(Request::Open(location))
+                }
+            }
+        }
+    }
+
+    pub(super) fn create(&mut self) {
+        let form = &self.form;
+        let doc = Document::new(
+            form.name.trim().into(),
+            form.width.trim().parse().unwrap_or(0),
+            form.height.trim().parse().unwrap_or(0),
+        );
+        match doc {
+            Ok(doc) => self.install(doc, None),
+            Err(msg) => self.notice = msg.into(),
+        }
+    }
+}

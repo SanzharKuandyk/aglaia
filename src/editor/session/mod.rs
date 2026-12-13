@@ -1,60 +1,343 @@
-// One editor tab = session = active document
+mod history;
+mod layers;
+mod paths;
+mod picking;
+mod region;
+mod stroke;
+pub use region::{FillJob, FillResult};
 
-use uuid::Uuid;
+use crate::{
+    brush::{Brush, Sample},
+    document::{Document, LayerId},
+    editor::{Selection, Tool},
+};
+use history::{Change, History};
+use stroke::Stroke;
 use xilem::kurbo::Point;
 
-pub use crate::document::Document;
-
-pub use super::{CanvasInteraction, Tool};
-
-pub mod edit;
-pub mod history;
-
-pub use edit::Edit;
-
 pub struct Session {
-    pub id: Uuid,
-    pub active_tool: Option<Tool>,
-    pub active_canvas_interaction: CanvasInteraction,
     pub document: Document,
-    pub active_layer: u8,
+    pub tool: Tool,
+    pub fill_visible: bool,
+    pub brush: Brush,
+    active: LayerId,
+    selected_path: Option<usize>,
+    stroke: Option<Stroke>,
+    filtered: Option<Sample>,
+    history: History,
+    next_id: u32,
+    pub selection: Option<Selection>,
 }
 
 impl Session {
-    pub fn new(name: String, width: u32, height: u32) -> Self {
+    pub fn new(document: Document) -> Self {
+        let active = document.layers.last().expect("a document has a layer").id;
+        let next_id = document.layers.iter().map(|l| l.id.0).max().unwrap_or(0) + 1;
         Self {
-            id: Uuid::new_v4(),
-            active_tool: Some(Tool::Brush),
-            active_canvas_interaction: CanvasInteraction::Idle,
-            document: Document::new(name, width, height),
-            active_layer: 1,
+            document,
+            active,
+            selected_path: None,
+            tool: Tool::Brush,
+            fill_visible: false,
+            brush: Brush::default(),
+            stroke: None,
+            filtered: None,
+            history: History::default(),
+            next_id,
+            selection: None,
         }
     }
 
-    pub fn begin_brush_stroke(&mut self, point: Point) {
-        if self.active_canvas_interaction == CanvasInteraction::Idle
-            && self.paint_brush_sample(point)
+    pub fn active(&self) -> LayerId {
+        self.active
+    }
+    pub fn revision(&self) -> u64 {
+        self.history.revision()
+    }
+    pub fn drawing(&self) -> bool {
+        self.stroke.is_some()
+    }
+
+    pub fn begin(&mut self, at: Point) -> Result<(), &'static str> {
+        self.begin_pressure(at, 1.)
+    }
+    pub fn begin_pressure(&mut self, at: Point, pressure: f64) -> Result<(), &'static str> {
+        if self.drawing() || !self.contains(at) {
+            return Ok(());
+        }
+        let mut brush = self.brush;
+        match self.tool {
+            Tool::Picker => {
+                self.brush.ink = self
+                    .document
+                    .sample(at.x.floor() as i32, at.y.floor() as i32);
+                self.tool = Tool::Brush;
+                return Ok(());
+            }
+            Tool::Hand | Tool::Rotate | Tool::Select | Tool::Object | Tool::Lasso => return Ok(()),
+            Tool::Fill => return Ok(()),
+            Tool::Line | Tool::Rectangle | Tool::Ellipse => {}
+            Tool::Eraser => {
+                brush.ink = [0; 4];
+            }
+            Tool::Brush => {}
+        }
+        self.require_editable()?;
+        if self.current_layer().is_vector() {
+            return Err("Choose a raster layer to paint pixels");
+        }
+        if !self.current_layer().visible {
+            return Err("Show the selected layer before drawing");
+        }
+        self.filtered = None;
+        self.stroke = Some(Stroke::new(
+            self.active,
+            brush,
+            self.document.tile_count(),
+            self.selection.clone(),
+        ));
+        self.extend_pressure(at, pressure)
+    }
+
+    fn contains(&self, p: Point) -> bool {
+        self.document.paint_bounds().contains(p)
+    }
+
+    pub fn outline_points(
+        &self,
+        tool: Tool,
+        start: Point,
+        end: Point,
+    ) -> Result<Vec<Point>, &'static str> {
+        let bounds = self.document.paint_bounds();
+        if !start.is_finite() || !end.is_finite() || !bounds.contains(start) {
+            return Err("Start the outline inside the drawing area");
+        }
+        let end = Point::new(
+            end.x.clamp(bounds.x0, bounds.x1 - 0.001),
+            end.y.clamp(bounds.y0, bounds.y1 - 0.001),
+        );
+        tool.outline_points(start, end)
+    }
+
+    pub fn commit_outline(
+        &mut self,
+        tool: Tool,
+        start: Point,
+        end: Point,
+    ) -> Result<(), &'static str> {
+        self.require_editable()?;
+        if self.drawing() {
+            return Err("Finish the current stroke first");
+        }
+        if !self.current_layer().visible {
+            return Err("Show the selected layer before drawing");
+        }
+        let points = self.outline_points(tool, start, end)?;
+        if self.current_layer().is_vector() {
+            if self.selection.is_some() {
+                return Err("Deselect before drawing a vector path");
+            }
+            return self.add_path(points);
+        }
+        let mut stroke = Stroke::new(
+            self.active,
+            self.brush,
+            self.document.tile_count(),
+            self.selection.clone(),
+        );
+        for position in points {
+            let sample = Sample {
+                position,
+                pressure: 1.,
+            };
+            if let Err(error) = stroke.paint(&mut self.document, sample) {
+                stroke.rollback(&mut self.document, &mut self.active);
+                return Err(error);
+            }
+        }
+        if let Some(change) = stroke.finish(&mut self.document) {
+            self.history.record(tool.outline_label(), change);
+        }
+        Ok(())
+    }
+
+    pub fn extend(&mut self, at: Point) -> Result<(), &'static str> {
+        self.extend_pressure(at, 1.)
+    }
+    pub fn extend_pressure(&mut self, at: Point, pressure: f64) -> Result<(), &'static str> {
+        self.input(at, pressure, false)
+    }
+    pub fn input(&mut self, at: Point, pressure: f64, released: bool) -> Result<(), &'static str> {
+        let inside = self.contains(at);
+        let Some(stroke) = &mut self.stroke else {
+            return Ok(());
+        };
+        if !inside {
+            self.filtered = None;
+            stroke.disconnect();
+            return Ok(());
+        }
+        let mut sample = Sample {
+            position: at,
+            pressure,
+        };
+        if !released
+            && self.tool == Tool::Brush
+            && let Some(last) = self.filtered
         {
-            self.active_canvas_interaction = CanvasInteraction::BrushStroke;
+            sample = sample.stabilized(last, self.brush.smoothing);
+        }
+        self.filtered = Some(sample);
+        if let Err(e) = stroke.paint(&mut self.document, sample) {
+            self.cancel();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self) {
+        if let Some(stroke) = self.stroke.take()
+            && let Some(change) = stroke.finish(&mut self.document)
+        {
+            let label = match self.tool {
+                Tool::Line | Tool::Rectangle | Tool::Ellipse => self.tool.outline_label(),
+                Tool::Eraser => "Erase",
+                _ => "Stroke",
+            };
+            self.history.record(label, change);
         }
     }
 
-    pub fn extend_brush_stroke(&mut self, point: Point) {
-        if self.active_canvas_interaction == CanvasInteraction::BrushStroke {
-            self.paint_brush_sample(point);
+    pub fn cancel(&mut self) {
+        if let Some(stroke) = self.stroke.take() {
+            stroke.rollback(&mut self.document, &mut self.active);
         }
     }
 
-    // No actual brush sample and all that yet
-    pub fn paint_brush_sample(&mut self, point: Point) -> bool {
-        if let Some(layer) = self.document.get_layer_mut(self.active_layer) {
-            let x = point.x.floor() as u32;
-            let y = point.y.floor() as u32;
-            layer.update_image_buffer(x, y);
-
-            return true;
+    pub fn past(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
+        self.history.past()
+    }
+    pub fn future(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
+        self.history.future()
+    }
+    pub fn undo(&mut self) {
+        if !self.drawing() {
+            self.selected_path = None;
+            self.history.undo(&mut self.document, &mut self.active)
         }
+    }
+    pub fn redo(&mut self) {
+        if !self.drawing() {
+            self.selected_path = None;
+            self.history.redo(&mut self.document, &mut self.active)
+        }
+    }
 
-        false
+    pub fn select(&mut self, id: LayerId) {
+        if !self.drawing() && self.document.layer(id).is_some() {
+            self.selected_path = None;
+            self.active = id
+        }
+    }
+
+    fn index(&self) -> usize {
+        self.document
+            .layers
+            .iter()
+            .position(|l| l.id == self.active)
+            .expect("active layer exists")
+    }
+
+    fn apply(&mut self, label: &'static str, mut change: Change) {
+        if self.drawing() {
+            return;
+        }
+        let active = self.active;
+        change.exchange(&mut self.document, &mut self.active);
+        if active != self.active {
+            self.selected_path = None
+        }
+        self.history.record(label, change);
+    }
+
+    pub fn resize(
+        &mut self,
+        frame: crate::document::Frame,
+        width: u32,
+        height: u32,
+    ) -> Result<(), &'static str> {
+        use crate::document::{MAX_SIDE, WORLD_LIMIT};
+        if !(1..=MAX_SIDE).contains(&width)
+            || !(1..=MAX_SIDE).contains(&height)
+            || frame.x.unsigned_abs() > (WORLD_LIMIT as u32 - MAX_SIDE)
+            || frame.y.unsigned_abs() > (WORLD_LIMIT as u32 - MAX_SIDE)
+        {
+            return Err("Use 1–8192 pixels and a frame within the drawing area");
+        }
+        if (frame, width, height)
+            != (
+                self.document.frame,
+                self.document.width,
+                self.document.height,
+            )
+        {
+            self.apply("Canvas size", Change::Frame(frame, width, height));
+            self.selection = None;
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&mut self) -> Document {
+        self.history.seal();
+        self.document.clone()
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+    use crate::document::Blend;
+    use xilem::kurbo::Rect;
+
+    #[test]
+    fn rectangle_is_hollow_clipped_and_undoable() {
+        let mut session = Session::new(Document::new("Study".into(), 50, 50).unwrap());
+        session.brush.diameter = 3;
+        session.selection = Some(Rect::new(0., 0., 20., 50.).into());
+        session
+            .commit_outline(Tool::Rectangle, (7.5, 10.5).into(), (35.5, 32.5).into())
+            .unwrap();
+        assert_eq!(session.past().collect::<Vec<_>>(), ["Rectangle"]);
+        assert_eq!(
+            session.current_layer().pixel(10, 10),
+            Some(session.brush.ink)
+        );
+        assert_eq!(session.current_layer().pixel(10, 20), Some([0; 4]));
+        assert_eq!(session.current_layer().pixel(28, 10), Some([0; 4]));
+        session.undo();
+        assert_eq!(session.document.tile_count(), 0);
+    }
+
+    #[test]
+    fn ellipse_commits_one_closed_vector_path_and_rejects_invalid_geometry() {
+        let mut session = Session::new(Document::new("Study".into(), 90, 70).unwrap());
+        session.create_layer(true, Blend::Normal).unwrap();
+        let start = (10., 20.).into();
+        let end = (75., 60.).into();
+        let points = session.outline_points(Tool::Ellipse, start, end).unwrap();
+        assert_eq!(points.first(), points.last());
+        assert!(points.len() > 12);
+        assert!(session.commit_outline(Tool::Ellipse, start, start).is_err());
+        session.document.frame.infinite = true;
+        assert!(
+            session
+                .commit_outline(Tool::Ellipse, start, (40_000., 60.).into())
+                .is_err()
+        );
+        session.commit_outline(Tool::Ellipse, start, end).unwrap();
+        assert_eq!(session.current_layer().paths()[0].points, points);
+        session.undo();
+        assert!(session.current_layer().paths().is_empty());
     }
 }

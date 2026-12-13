@@ -1,0 +1,95 @@
+//! Persist custom tools only. Upgrades can extend the starter palette without
+//! replacing a user's color or duplicating the first nine bundled presets.
+use super::{Brush, Category, Quality, Recipe, Shelf, Tip};
+use std::fmt::Write;
+const HEADER: &str = "INSOMNIA-BRUSHES-2";
+
+impl Shelf {
+    pub fn encode(&self) -> String {
+        let mut text = format!("{HEADER}\n");
+        for recipe in self
+            .entries()
+            .iter()
+            .filter(|r| r.category == Category::Custom)
+        {
+            let b = recipe.brush;
+            writeln!(
+                text,
+                "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}",
+                recipe.name,
+                b.tip,
+                b.diameter,
+                b.opacity,
+                b.hardness,
+                b.sensitivity,
+                b.grain,
+                b.quality,
+                b.smoothing
+            )
+            .expect("writing to String");
+        }
+        text
+    }
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let legacy = match lines.next()? {
+            HEADER => false,
+            "INSOMNIA-BRUSHES-1" => true,
+            _ => return None,
+        };
+        let mut shelf = Self::default();
+        let mut count = 0;
+        for (i, line) in lines.enumerate() {
+            let recipe = parse_recipe(line, legacy)?;
+            if legacy && i < 9 && recipe.name == shelf.entries()[i].name {
+                count += 1;
+                continue;
+            }
+            shelf.add(recipe).ok()?;
+        }
+        if legacy && count != 9 {
+            return None;
+        }
+        shelf.loaded = true;
+        Some(shelf)
+    }
+}
+
+fn parse_recipe(line: &str, legacy: bool) -> Option<Recipe> {
+    let mut fields = line.split('\t');
+    let name = fields.next()?;
+    let tip = match fields.next()? {
+        "Round" => Tip::Round,
+        "Pencil" => Tip::Pencil,
+        "Nib" => Tip::Nib,
+        "Wash" => Tip::Wash,
+        "Rake" => Tip::Rake,
+        "Air" => Tip::Air,
+        "Flat" => Tip::Flat,
+        _ => return None,
+    };
+    let brush = Brush {
+        tip,
+        diameter: fields.next()?.parse().ok()?,
+        opacity: fields.next()?.parse().ok()?,
+        hardness: fields.next()?.parse().ok()?,
+        sensitivity: fields.next()?.parse().ok()?,
+        grain: fields.next()?.parse().ok()?,
+        quality: match fields.next()? {
+            "Fast" => Quality::Fast,
+            "Balanced" => Quality::Balanced,
+            "Fine" => Quality::Fine,
+            _ => return None,
+        },
+        smoothing: if legacy {
+            0
+        } else {
+            fields.next()?.parse().ok()?
+        },
+        ..Brush::default()
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    Recipe::new(name, brush).ok()
+}

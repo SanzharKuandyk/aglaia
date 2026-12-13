@@ -1,108 +1,266 @@
+use crate::{App, app::widgets::PointerAreaView, document::Document, render::Images};
 use understory_view2d::Viewport2D;
-use xilem::kurbo::Affine;
-use xilem::kurbo::{Point, Rect, Size};
-use xilem::masonry::imaging::Painter;
-use xilem::masonry::imaging::record::Scene;
-use xilem::masonry::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
-use xilem::view::{canvas, zstack};
-use xilem::{Color, WidgetView};
+use xilem::{
+    Color, WidgetView,
+    kurbo::{Affine, Point, Rect, Size, Stroke, Vec2},
+    masonry::imaging::{Painter, record::Scene},
+    view::{canvas, resize_observer, zstack},
+};
 
-use crate::App;
-use crate::app::widgets::PointerAreaView;
-
-const MIN_ZOOM: f64 = 0.5;
-const MAX_ZOOM: f64 = 1.5;
-
-// Covers drawable space = document(canvas) + space around it
 pub struct CanvasView {
-    // document bounds
-    pub page: Rect,
+    pub(crate) page: Rect,
+    pub angle: f64,
+    pub mirrored: bool,
     pub viewport: Viewport2D,
+    images: Images,
+    pub(super) auto_fit: bool,
 }
 
 impl CanvasView {
-    pub fn new(width: u32, height: u32) -> Self {
+    pub fn new(doc: &Document) -> Self {
         let mut viewport = Viewport2D::new(Rect::ZERO);
-        viewport.set_zoom(0.5);
-        viewport.set_zoom_limits(MIN_ZOOM, MAX_ZOOM);
-
+        viewport.set_zoom_limits(0.02, 32.);
         Self {
-            page: Size::new(f64::from(width), f64::from(height)).to_rect(),
+            mirrored: false,
+            angle: 0.,
+            page: doc.frame_rect(),
             viewport,
+            images: Images::default(),
+            auto_fit: true,
         }
     }
 
-    pub fn content() -> impl WidgetView<App> + use<> {
-        // Strictly canvas area
-        zstack((
-            canvas(|app: &mut App, _ctx, scene: &mut Scene, size| {
-                let editor = &mut app.editor_screen;
-
-                let layer_image = editor
-                    .get_active_session()
-                    .and_then(|session| session.document.get_layer(session.active_layer))
-                    .map(|layer| ImageData {
-                        data: Blob::from(layer.buffer.data.clone()),
-                        format: ImageFormat::Rgba8,
-                        alpha_type: ImageAlphaType::Alpha,
-                        width: layer.buffer.width,
-                        height: layer.buffer.height,
-                    });
-
-                if let Some(canvas_view) = editor.canvas_view.as_mut() {
-                    // The canvas widget’s size after layout. In this editor I think it's better when
-                    // canvas fills the window’s content area. (Should be carefull how parent sets up
-                    // canvas). Right now it's just takes available space cause it's in topmost(for this
-                    // editor screen) zstack.
-                    canvas_view.render(scene, size, layer_image.as_ref());
-                }
-
-                if let Some(point) = app.editor_screen.pointer_viewport_position {
-                    Painter::new(scene).fill_rect(
-                        Rect::new(point.x - 3.0, point.y - 3.0, point.x + 3.0, point.y + 3.0),
-                        Color::BLACK,
-                    );
-                }
-            }),
-            PointerAreaView(|app: &mut App, action| {
-                app.editor_screen.handle_pointer_action(action)
-            }),
-        ))
+    pub fn content(editor: &super::EditorScreen) -> impl WidgetView<App> + use<> {
+        use crate::editor::Tool;
+        let radius = matches!(
+            editor.tool(),
+            Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
+        )
+        .then_some(editor.session.brush.diameter as f64 * editor.canvas.viewport.zoom() * 0.5);
+        resize_observer(
+            |a: &mut App, size| a.drawing_editor().canvas.resize(size),
+            zstack((
+                canvas(|app: &mut App, _, scene, size| {
+                    let editor = app.drawing_editor();
+                    editor.canvas.render(scene, size, &editor.session.document);
+                    let mut painter = Painter::new(scene);
+                    let transform = editor.canvas.transform();
+                    let scale = editor.canvas.viewport.zoom();
+                    painter.push_fill_clip(size.to_rect());
+                    if let Some(rect) = editor.outline() {
+                        for (color, width) in [(Color::BLACK, 2.5), (Color::WHITE, 1.)] {
+                            painter
+                                .stroke(&rect, &Stroke::new(width / scale), color)
+                                .transform(transform)
+                                .draw();
+                        }
+                    }
+                    editor.draw_path_preview(&mut painter, transform, scale);
+                    if let Some(points) = editor.outline_preview() {
+                        let clip = editor
+                            .session
+                            .document
+                            .paint_bounds()
+                            .intersect(transform.inverse().transform_rect_bbox(size.to_rect()));
+                        painter.push_fill_clip_transformed(clip, transform);
+                        crate::render::draw_ink(
+                            &mut painter,
+                            &points,
+                            editor.session.brush.diameter,
+                            editor.session.vector_color(),
+                            transform,
+                        );
+                        painter.pop_clip();
+                    }
+                    painter.pop_clip();
+                })
+                .alt_text("Drawing surface"),
+                PointerAreaView(App::pointer, radius),
+            )),
+        )
     }
 
-    pub fn render(
-        &mut self,
-        scene: &mut Scene,
-        widget_size: Size,
-        layer_image: Option<&ImageData>,
-    ) {
-        // Canvas View
-        let view_rect = widget_size.to_rect();
-        self.viewport.set_view_rect(view_rect);
+    fn orientation(&self) -> Affine {
+        let origin = self.viewport.view_rect().center().to_vec2();
+        Affine::translate(origin)
+            * Affine::rotate(self.angle)
+            * Affine::scale_non_uniform(if self.mirrored { -1. } else { 1. }, 1.)
+            * Affine::translate(-origin)
+    }
+
+    fn transform(&self) -> Affine {
+        self.orientation()
+            * Affine::translate(self.viewport.world_to_view_point(Point::ORIGIN).to_vec2())
+            * Affine::scale(self.viewport.zoom())
+    }
+
+    pub fn document_point(&self, point: Point) -> Point {
+        self.transform().inverse() * point
+    }
+
+    pub fn zoom(&mut self, anchor: Point, factor: f64) {
+        self.auto_fit = false;
+        self.viewport
+            .zoom_about_view_point(self.orientation().inverse() * anchor, factor)
+    }
+
+    pub fn pan(&mut self, delta: Vec2) {
+        self.auto_fit = false;
+        let inverse = self.orientation().inverse();
+        self.viewport
+            .pan_by_view(inverse * delta.to_point() - inverse * Point::ORIGIN);
+    }
+
+    pub fn turn(&mut self, delta: f64) {
+        self.auto_fit = false;
+        self.angle = (self.angle + delta + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+    }
+
+    pub fn fit(&mut self) {
+        self.auto_fit = true;
+        let size = self.viewport.view_rect().size();
+        let page = Affine::rotate(self.angle).transform_rect_bbox(self.page);
+        let zoom = ((size.width - 40.) / page.width()).min((size.height - 40.) / page.height());
+        self.viewport.set_zoom(zoom.clamp(0.02, 1.));
         self.viewport.center_on(self.page.center());
+    }
 
-        // Actual canvas (white blank page)
-        let page_in_view = self.viewport.world_to_view_rect(self.page);
-
-        let mut painter = Painter::new(scene);
-        painter.fill_rect(view_rect, Color::from_rgb8(45, 48, 54));
-        painter.fill_rect(page_in_view, Color::WHITE);
-
-        // drawings
-        if let Some(image) = layer_image {
-            let transform = Affine::translate(page_in_view.origin().to_vec2())
-                * Affine::scale(self.viewport.zoom());
-
-            painter.draw_image(image, transform);
+    pub(crate) fn resize(&mut self, size: Size) {
+        let old = self.viewport.view_rect();
+        if old.size() == size || size.width <= 0. || size.height <= 0. {
+            return;
+        }
+        let center = self.viewport.view_to_world_point(old.center());
+        self.viewport.set_view_rect(size.to_rect());
+        if self.auto_fit || old.area() == 0. {
+            self.fit()
+        } else {
+            self.viewport.center_on(center)
         }
     }
 
-    // anchor is mouse position in our widget coordinates (currently PointerArea)
-    pub fn zoom_at(&mut self, anchor: Point, factor: f64) {
-        self.viewport.zoom_about_view_point(anchor, factor);
+    fn render(&mut self, scene: &mut Scene, size: Size, document: &Document) {
+        let transform = self.transform();
+        let mut painter = Painter::new(scene);
+        painter.fill_rect(size.to_rect(), Color::from_rgb8(20, 22, 25));
+        painter.push_fill_clip(size.to_rect());
+        if document.frame.infinite {
+            painter.fill_rect(size.to_rect(), Color::WHITE);
+        } else {
+            painter.push_fill_clip_transformed(self.page, transform);
+            painter
+                .fill(self.page, Color::WHITE)
+                .transform(transform)
+                .draw();
+        }
+        self.images
+            .draw(&mut painter, document, transform, size.to_rect());
+        if document.frame.infinite {
+            painter
+                .stroke(
+                    self.page,
+                    &Stroke::new(1. / self.viewport.zoom()),
+                    Color::from_rgba8(38, 80, 72, 155),
+                )
+                .transform(transform)
+                .draw();
+        } else {
+            painter.pop_clip();
+        }
+        painter.pop_clip();
     }
 
-    pub fn document_point(&self, pointer: Point) -> Point {
-        self.viewport.view_to_world_point(pointer)
+    /// Project the whole document into the Home thumbnail without moving the camera.
+    pub fn preview(&mut self, scene: &mut Scene, size: Size, doc: &Document) {
+        let mut preview = Viewport2D::new(size.to_rect());
+        preview.set_zoom_limits(0.001, 32.);
+        preview.fit_rect(self.page);
+        let paper = preview.world_to_view_rect(self.page);
+        let mut painter = Painter::new(scene);
+        painter.push_fill_clip(paper);
+        painter.fill_rect(paper, Color::WHITE);
+        let transform = Affine::translate(paper.origin().to_vec2())
+            * Affine::scale(preview.zoom())
+            * Affine::translate(-self.page.origin().to_vec2());
+        self.images
+            .draw(&mut painter, doc, transform, size.to_rect());
+        painter.pop_clip();
+    }
+}
+
+impl super::EditorScreen {
+    fn draw_path_preview(&self, painter: &mut Painter<'_, Scene>, transform: Affine, scale: f64) {
+        use super::Gesture;
+        if let Gesture::Ink(points) = &self.gesture {
+            crate::render::draw_ink(
+                painter,
+                points,
+                self.session.brush.diameter,
+                self.session.vector_color(),
+                transform,
+            );
+        }
+        if self.tool() == crate::editor::Tool::Object
+            && let Some(path) = self.session.selected_path()
+        {
+            let offset = match self.gesture {
+                Gesture::MovePath { offset, .. } => offset,
+                _ => Vec2::ZERO,
+            };
+            painter
+                .stroke(
+                    path.bounds + offset,
+                    &Stroke::new(1.5 / scale),
+                    Color::from_rgb8(43, 180, 138),
+                )
+                .transform(transform)
+                .draw();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redraw_preserves_zoom_anchor_and_pan() {
+        let doc = Document::new("Test".into(), 1600, 1000).unwrap();
+        let mut canvas = CanvasView::new(&doc);
+        let size = Size::new(820., 610.);
+        canvas.resize(size);
+        let anchor = Point::new(211., 205.);
+        let world = canvas.viewport.view_to_world_point(anchor);
+        canvas.viewport.zoom_about_view_point(anchor, 1.3);
+        canvas.resize(size);
+        assert!(canvas.viewport.world_to_view_point(world).distance(anchor) < 1e-6);
+        let delta = Vec2::new(60., 15.);
+        canvas.viewport.pan_by_view(delta);
+        assert!(
+            canvas
+                .viewport
+                .world_to_view_point(world)
+                .distance(anchor + delta)
+                < 1e-6
+        );
+    }
+
+    #[test]
+    fn rotated_mirrored_view_keeps_zoom_and_pan_under_pen() {
+        let doc = Document::new("Test".into(), 1600, 2000).unwrap();
+        let mut c = CanvasView::new(&doc);
+        c.resize(Size::new(844., 618.));
+        c.mirrored = true;
+        c.turn(0.7);
+        let p = Point::new(364., 232.);
+        let world = c.document_point(p);
+        c.zoom(p, 1.7);
+        assert!((c.transform() * world).distance(p) < 1e-6);
+        c.pan(Vec2::new(-93., 17.));
+        assert!((c.transform() * world).distance(p + (-93., 17.)) < 1e-6);
+        c.fit();
+        let bounds = c.transform().transform_rect_bbox(c.page);
+        assert!(bounds.x0 >= 19.999 && bounds.y0 >= 19.999);
     }
 }

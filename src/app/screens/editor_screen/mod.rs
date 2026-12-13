@@ -1,111 +1,98 @@
-use uuid::Uuid;
-use xilem::WidgetView;
-use xilem::kurbo::Point;
-use xilem::view::{PointerButton, zstack};
-
-use crate::App;
-use crate::app::widgets::PointerAreaAction;
-use crate::editor::{CanvasInteraction, Session, Tool};
-
 mod canvas_view;
-
-use canvas_view::CanvasView;
+mod gestures;
+use crate::{
+    document::Document,
+    editor::{Session, Tool},
+};
+pub use canvas_view::CanvasView;
+use gestures::Gesture;
+use xilem::kurbo::{Point, Rect};
 
 pub struct EditorScreen {
-    canvas_view: Option<CanvasView>,
-    pointer_viewport_position: Option<Point>,
-    // The reason there is no field for just one session is because I imagine I will have tabs for
-    // each opened document, but I am not sure, TODO: design/decide
-    // btw tracking by id?; with tabs it can switch to index based approach, but whatever for now
-    active_session: Uuid,
-    sessions: Vec<Session>,
+    pub session: Session,
+    pub canvas: CanvasView,
+    gesture: Gesture,
+    held: Option<Tool>,
 }
 
 impl EditorScreen {
-    pub fn new() -> Self {
+    pub fn new(doc: Document) -> Self {
         Self {
-            canvas_view: None,
-            pointer_viewport_position: None,
-            active_session: Uuid::nil(),
-            sessions: Vec::new(),
+            canvas: CanvasView::new(&doc),
+            session: Session::new(doc),
+            gesture: Gesture::Idle,
+            held: None,
         }
     }
-
-    // Creates editor session: spawns canvas view and inits document
-    pub fn create_session(&mut self, name: String, width: u32, height: u32) {
-        let session = Session::new(name, width, height);
-        self.canvas_view = Some(CanvasView::new(width, height));
-        self.active_session = session.id;
-        self.sessions.push(session);
-    }
-
-    pub fn content() -> impl WidgetView<App> + use<> {
-        zstack(CanvasView::content())
-    }
-
-    pub fn get_sessions(&self) -> &Vec<Session> {
-        &self.sessions
-    }
-
-    pub fn get_active_session(&self) -> Option<&Session> {
-        self.sessions.iter().find(|&s| s.id == self.active_session)
-    }
-
-    pub fn get_active_session_mut(&mut self) -> Option<&mut Session> {
-        self.sessions
-            .iter_mut()
-            .find(|s| s.id == self.active_session)
-    }
-
-    pub fn handle_pointer_action(&mut self, action: PointerAreaAction) {
-        match action {
-            PointerAreaAction::Moved(point) => {
-                self.pointer_viewport_position = Some(point);
-                let canvas_view = self.canvas_view.as_mut().unwrap();
-                // point in doc coordinates
-                let point_in_document = canvas_view.document_point(point);
-                let draws_in_doc = canvas_view.page.contains(point_in_document);
-
-                if let Some(session) = self.get_active_session_mut() {
-                    if session.active_tool.is_some_and(|t| t == Tool::Brush) && draws_in_doc {
-                        session.extend_brush_stroke(point_in_document);
-                    }
-                }
-            }
-            PointerAreaAction::Zoom { anchor, factor } => {
-                self.canvas_view.as_mut().unwrap().zoom_at(anchor, factor);
-            }
-            PointerAreaAction::Pressed { button, point } => {
-                let canvas_view = self.canvas_view.as_mut().unwrap();
-                let point_in_document = canvas_view.document_point(point);
-                let draws_in_doc = canvas_view.page.contains(point_in_document);
-
-                if let Some(session) = self.get_active_session_mut() {
-                    if session.active_tool.is_some_and(|t| t == Tool::Brush) {
-                        if draws_in_doc && button == PointerButton::Primary {
-                            session.begin_brush_stroke(point_in_document);
-                        }
-                    }
-                }
-            }
-            PointerAreaAction::Released { button, .. } => {
-                if button == PointerButton::Primary {
-                    if let Some(session) = self.get_active_session_mut() {
-                        session.active_canvas_interaction = CanvasInteraction::Idle;
-                    }
-                }
-            }
-            PointerAreaAction::Cancelled => {
-                if let Some(session) = self.get_active_session_mut() {
-                    session.active_canvas_interaction = CanvasInteraction::Idle;
-                }
+    pub fn travel(&mut self, redo: bool, steps: usize) {
+        for _ in 0..steps {
+            if redo {
+                self.session.redo()
+            } else {
+                self.session.undo()
             }
         }
+        let page = self.session.document.frame_rect();
+        if page != self.canvas.page {
+            self.session.selection = None;
+            self.canvas.page = page;
+            self.canvas.fit();
+        }
     }
-}
-
-impl Default for EditorScreen {
-    fn default() -> Self {
-        Self::new()
+    pub fn busy(&self) -> bool {
+        !matches!(self.gesture, Gesture::Idle) || self.session.drawing()
+    }
+    pub fn tool(&self) -> Tool {
+        self.held.unwrap_or(self.session.tool)
+    }
+    pub fn hold(&mut self, tool: Tool) {
+        if !self.busy() {
+            self.held = Some(tool)
+        }
+    }
+    pub fn release(&mut self) {
+        if self.held.take().is_some() && !matches!(self.gesture, Gesture::Idle) {
+            self.gesture = Gesture::Suppressed;
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.held = None;
+        self.gesture = Gesture::Idle;
+        self.session.cancel();
+    }
+    fn marquee(&self) -> Option<Rect> {
+        if let Gesture::Select(a, b) = self.gesture {
+            let rect = Rect::from_points(a, b)
+                .expand()
+                .intersect(self.session.document.paint_bounds());
+            (rect.area() > 0.).then_some(rect)
+        } else {
+            self.session.selection.as_ref().map(|s| s.bounds)
+        }
+    }
+    fn outline(&self) -> Option<xilem::kurbo::BezPath> {
+        use xilem::kurbo::{BezPath, Shape};
+        if let Gesture::Lasso(points) = &self.gesture {
+            let mut path = BezPath::new();
+            path.move_to(points[0]);
+            for &point in &points[1..] {
+                path.line_to(point)
+            }
+            path.close_path();
+            return Some(path);
+        }
+        if !matches!(self.gesture, Gesture::Select(..))
+            && let Some(path) = self.session.selection.as_ref().and_then(|s| s.polygon())
+        {
+            return Some(path.clone());
+        }
+        self.marquee().map(|rect| rect.to_path(0.5))
+    }
+    fn outline_preview(&self) -> Option<Vec<Point>> {
+        if let Gesture::Line(tool, start, end) = self.gesture {
+            self.session.outline_points(tool, start, end).ok()
+        } else {
+            None
+        }
     }
 }

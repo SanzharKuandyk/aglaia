@@ -1,7 +1,6 @@
 use xilem::winit::error::EventLoopError;
 use xilem::{EventLoop, Xilem};
 
-// Current structure does not satisfy me, but can't figure out solid hierarchy
 pub mod app;
 pub mod brush;
 pub mod config;

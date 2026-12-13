@@ -1,0 +1,244 @@
+use std::path::PathBuf;
+
+use xilem::{
+    WidgetView,
+    kurbo::{Affine, Point, Size, Vec2},
+    masonry::{imaging::Painter, layout::AsUnit, properties::types::CrossAxisAlignment},
+    peniko::{ImageBrush, ImageData},
+    style::Style,
+    view::{
+        FlexSpacer, canvas, flex_col, flex_row, label, resize_observer, sized_box, text_input,
+        zstack,
+    },
+};
+
+use super::{
+    App, Overlay, Page,
+    layout::{BASE, FG, MINT, MUTED, PANEL, RAISED, cancel, control, dialog},
+    widgets::{PointerAreaAction, PointerAreaView},
+};
+use crate::{config::Command, workspace::Request};
+
+const VIEW_WIDTH: f64 = 196.;
+const VIEW_HEIGHT: f64 = 158.;
+const DRAG_THRESHOLD: f64 = 4.;
+
+#[derive(Default)]
+pub(super) struct Reference {
+    pub(super) path: String,
+    pub(super) image: Option<ImageData>,
+    pub(super) visible: bool,
+    size: Size,
+    offset: Vec2,
+    zoom: f64,
+    drag: Option<Drag>,
+}
+
+struct Drag {
+    start: Point,
+    last: Point,
+    moved: bool,
+}
+
+impl Reference {
+    pub(super) fn install(&mut self, image: ImageData) {
+        self.image = Some(image);
+        self.visible = true;
+        self.fit();
+    }
+
+    fn fit(&mut self) {
+        self.offset = Vec2::ZERO;
+        self.zoom = 1.;
+        self.drag = None;
+    }
+
+    fn transform(&self, image: &ImageData, size: Size) -> Affine {
+        let width = f64::from(image.width);
+        let height = f64::from(image.height);
+        let scale = (size.width / width).min(size.height / height) * self.zoom;
+        Affine::translate(size.to_rect().center().to_vec2() + self.offset)
+            * Affine::scale(scale)
+            * Affine::translate(Vec2::new(-width / 2., -height / 2.))
+    }
+
+    fn sample(&self, point: Point) -> Option<[u8; 4]> {
+        if self.size.area() <= 0. || !self.size.to_rect().contains(point) {
+            return None;
+        }
+        let image = self.image.as_ref()?;
+        let pixel = self.transform(image, self.size).inverse() * point;
+        if pixel.x < 0.
+            || pixel.y < 0.
+            || pixel.x >= f64::from(image.width)
+            || pixel.y >= f64::from(image.height)
+        {
+            return None;
+        }
+        let index = (pixel.y as usize * image.width as usize + pixel.x as usize) * 4;
+        let rgba: [u8; 4] = image.data.data().get(index..index + 4)?.try_into().ok()?;
+        // An invisible pixel has no visible color to sample.
+        (rgba[3] > 0).then_some([rgba[0], rgba[1], rgba[2], 255])
+    }
+
+    fn pan_to(&mut self, point: Point) {
+        if let Some(drag) = &mut self.drag {
+            drag.moved |= drag.start.distance(point) >= DRAG_THRESHOLD;
+            if drag.moved {
+                self.offset += point - drag.last;
+                drag.last = point;
+            }
+        }
+    }
+
+    fn zoom_at(&mut self, anchor: Point, factor: f64) {
+        let zoom = (self.zoom * factor).clamp(1., 32.);
+        let center = self.size.to_rect().center();
+        let local = anchor - center;
+        self.offset = local - (local - self.offset) * (zoom / self.zoom);
+        self.zoom = zoom;
+    }
+}
+
+fn interactive(app: &App) -> bool {
+    app.page == Page::Canvas
+        && app.reference.visible
+        && matches!(app.overlay, Overlay::None)
+        && !app.editor.busy()
+        && !matches!(app.pending, Some(Command::Open | Command::Fill))
+}
+
+fn pointer(app: &mut App, event: PointerAreaAction) {
+    if !interactive(app) {
+        return;
+    }
+    let reference = &mut app.reference;
+    match event {
+        PointerAreaAction::Pressed { point, .. } => {
+            reference.drag = Some(Drag {
+                start: point,
+                last: point,
+                moved: false,
+            });
+        }
+        PointerAreaAction::Moved { point, .. } => reference.pan_to(point),
+        PointerAreaAction::Released { point, .. } => {
+            reference.pan_to(point);
+            if reference.drag.take().is_some_and(|drag| !drag.moved)
+                && let Some(ink) = reference.sample(point)
+            {
+                app.editor.session.brush.ink = ink;
+            }
+        }
+        PointerAreaAction::Cancelled => reference.drag = None,
+        PointerAreaAction::Zoom { anchor, factor } => reference.zoom_at(anchor, factor),
+    }
+}
+
+pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
+    let image = resize_observer(
+        |a: &mut App, size| a.reference.size = size,
+        zstack((
+            canvas(|a: &mut App, _, scene, size| {
+                let mut painter = Painter::new(scene);
+                painter.fill_rect(size.to_rect(), BASE);
+                if let Some(image) = &a.reference.image {
+                    painter.push_fill_clip(size.to_rect());
+                    painter.draw_image(
+                        &ImageBrush::new(image.clone()),
+                        a.reference.transform(image, size),
+                    );
+                    painter.pop_clip();
+                }
+            })
+            .alt_text("Reference image. Click to sample a color, drag to pan, scroll to zoom."),
+            PointerAreaView(pointer, None),
+        )),
+    );
+
+    sized_box(
+        flex_col((
+            sized_box(label("Reference").text_size(14.).color(FG)).height(20.px()),
+            sized_box(image).dims((VIEW_WIDTH.px(), VIEW_HEIGHT.px())),
+            flex_row((
+                control("Fit", false, |a| {
+                    if interactive(a) {
+                        a.reference.fit();
+                    }
+                }),
+                FlexSpacer::Flex(1.),
+                control("Change", false, |a| a.dispatch(Command::Reference)),
+                control("Hide", false, |a| a.dispatch(Command::ToggleReference)),
+            ))
+            .gap(4.px()),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(7.px()),
+    )
+    .dims((216.px(), 244.px()))
+    .padding(9.px())
+    .border(RAISED, 1.px())
+    .corner_radius(9.px())
+    .background_color(PANEL)
+}
+
+fn dialog_ready(app: &App) -> bool {
+    matches!(app.overlay, Overlay::Reference) && app.pending.is_none()
+}
+
+fn pin(app: &mut App) {
+    if !dialog_ready(app) {
+        return;
+    }
+    let path = PathBuf::from(app.reference.path.trim().trim_matches('"'));
+    if !path.is_absolute() {
+        app.notice = "Enter the full path to a PNG file".into();
+        return;
+    }
+    app.notice.clear();
+    app.submit(Request::Reference(path));
+}
+
+pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
+    let loading = app.pending == Some(Command::Reference);
+    let notice = if loading {
+        "Opening reference PNG…".to_owned()
+    } else {
+        app.notice.clone()
+    };
+    dialog(
+        210.,
+        flex_col((
+            label("Reference image").text_size(19.).color(FG),
+            label("Full path to a local PNG")
+                .text_size(13.)
+                .color(MUTED),
+            text_input(app.reference.path.clone(), |a: &mut App, value| {
+                if dialog_ready(a) {
+                    a.reference.path = value;
+                }
+            }),
+            label(notice).text_size(13.).color(MINT),
+            flex_row((
+                control("Cancel", false, |a| {
+                    if dialog_ready(a) {
+                        cancel(a);
+                    }
+                }),
+                app.reference.image.is_some().then(|| {
+                    control("Remove", false, |a| {
+                        if dialog_ready(a) {
+                            a.reference = Reference::default();
+                            cancel(a);
+                        }
+                    })
+                }),
+                FlexSpacer::Flex(1.),
+                control("Pin", true, pin),
+            ))
+            .gap(6.px()),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(8.px()),
+    )
+}

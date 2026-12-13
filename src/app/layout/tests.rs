@@ -1,0 +1,252 @@
+//! Exercise the real Xilem view, including layout changes and action routing,
+//! without opening a window or reading user preferences.
+use super::*;
+use crate::app::root::AppRootView;
+use std::sync::{Arc, mpsc};
+use xilem::{
+    ViewCtx,
+    core::{DynMessage, MessageCtx, ProxyError, RawProxy, SendMessage, View, ViewId},
+    kurbo::{Point, Rect},
+    masonry::{
+        app::{RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
+        core::{
+            PointerButtonEvent, PointerEvent, PointerState, PointerUpdate, TextEvent, Widget,
+            WidgetRef,
+            keyboard::Key,
+            pointer::{PointerId, PointerInfo, PointerType},
+        },
+    },
+    view::PointerButton,
+};
+
+#[derive(Debug)]
+struct Local;
+impl RawProxy for Local {
+    fn send_message(&self, _: Arc<[ViewId]>, _: SendMessage) -> Result<(), ProxyError> {
+        unreachable!()
+    }
+    fn dyn_debug(&self) -> &dyn std::fmt::Debug {
+        self
+    }
+}
+
+fn inspect(w: WidgetRef<'_, dyn Widget>, window: Rect, controls: &mut Vec<(String, Rect)>) {
+    let b = w
+        .ctx()
+        .window_transform()
+        .transform_rect_bbox(w.ctx().border_box());
+    if let Some(name) = w.get_debug_text()
+        && b.area() > 0.
+    {
+        assert!(window.contains(b.center()), "{name} beyond window {b:?}");
+        controls.push((name, b));
+    }
+    for child in w.children() {
+        inspect(child, window, controls)
+    }
+}
+
+fn drag(root: &mut RenderRoot, start: Point, end: Point) {
+    let pointer = PointerInfo {
+        pointer_id: Some(PointerId::PRIMARY),
+        persistent_device_id: None,
+        pointer_type: PointerType::Mouse,
+    };
+    let mut state = PointerState::default();
+    let button = Some(PointerButton::Primary);
+    state.position = xilem::dpi::PhysicalPosition::new(start.x, start.y);
+    root.handle_pointer_event(PointerEvent::Move(PointerUpdate {
+        pointer,
+        current: state.clone(),
+        coalesced: vec![],
+        predicted: vec![],
+    }));
+    state.buttons.insert(PointerButton::Primary);
+    root.handle_pointer_event(PointerEvent::Down(PointerButtonEvent {
+        pointer,
+        button,
+        state: state.clone(),
+    }));
+    state.position = xilem::dpi::PhysicalPosition::new(end.x, end.y);
+    root.handle_pointer_event(PointerEvent::Move(PointerUpdate {
+        pointer,
+        current: state.clone(),
+        coalesced: vec![],
+        predicted: vec![],
+    }));
+    state.buttons.clear();
+    root.handle_pointer_event(PointerEvent::Up(PointerButtonEvent {
+        pointer,
+        button,
+        state,
+    }));
+}
+
+#[test]
+fn native_layout_and_canvas_input() {
+    let runtime = Arc::new(
+        xilem::tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap(),
+    );
+    for (width, height) in [(1280, 800), (850, 560), (520, 560)] {
+        let mut ctx = ViewCtx::new(Arc::new(Local), runtime.clone());
+        let mut app = App::new();
+        let mut view = AppRootView(content(&app), App::event);
+        let (pod, mut state) = view.build(&mut ctx, &mut app);
+        let (tx, rx) = mpsc::channel();
+        let mut root = RenderRoot::new(
+            pod.new_widget,
+            move |sig| {
+                if let RenderRootSignal::Action(action, id) = sig {
+                    tx.send((action, id)).unwrap();
+                }
+            },
+            RenderRootOptions {
+                default_properties: Arc::new(super::theme()),
+                use_system_fonts: true,
+                size_policy: WindowSizePolicy::User,
+                size: xilem::dpi::PhysicalSize::new(width, height),
+                scale_factor: 1.,
+                test_font: None,
+            },
+        );
+        root.set_focus_fallback(Some(root.get_subwindow_root(0).id()));
+        let mut pump = |root: &mut RenderRoot, app: &mut App| {
+            for pass in 0..12 {
+                let mut received = false;
+                while let Ok((action, id)) = rx.try_recv() {
+                    received = true;
+                    if !root.has_widget(id) {
+                        continue;
+                    }
+                    let path = ctx.get_id_path(id).unwrap().clone();
+                    let mut msg = MessageCtx::new(Default::default(), path, DynMessage(action));
+                    root.edit_main_subwindow(|mut w| {
+                        view.message(&mut state, &mut msg, w.downcast(), app)
+                    });
+                }
+                if !received && pass > 0 {
+                    return;
+                }
+                ctx.reset_changed_props();
+                ctx.reset_changed_transforms();
+                let next = AppRootView(content(app), App::event);
+                root.edit_main_subwindow(|mut w| {
+                    next.rebuild(&view, &mut state, &mut ctx, w.downcast(), app)
+                });
+                view = next;
+                let _ = root.redraw();
+            }
+            panic!("layout did not settle")
+        };
+        let bounds = Rect::new(0., 0., width as f64, height as f64);
+        pump(&mut root, &mut app);
+        assert_eq!(app.compact, width < 850);
+        let mut controls = vec![];
+        inspect(root.get_subwindow_root(0), bounds, &mut controls);
+        let area = controls
+            .iter()
+            .find(|(name, _)| name == "Drawing surface")
+            .unwrap()
+            .1;
+        assert_eq!(area.size(), app.editor.canvas.viewport.view_rect().size());
+        assert!(area.width() > 360.);
+        if width == 1280 {
+            println!("Canvas dimensions {area:?}");
+            assert!(area.width() >= 1020. && area.height() >= 696.);
+            let wheel = controls
+                .iter()
+                .find(|(name, _)| name.starts_with("Hue ring"))
+                .unwrap()
+                .1;
+            assert_eq!(wheel.size(), xilem::kurbo::Size::new(178., 162.));
+            let red = wheel.center() + (73., 0.);
+            drag(&mut root, red, red);
+            pump(&mut root, &mut app);
+            let [r, g, b, _] = app.editor.session.brush.ink;
+            assert!(r > g && g == b);
+            let gray = wheel.center() + (-42., 0.);
+            drag(&mut root, gray, gray);
+            pump(&mut root, &mut app);
+            assert!(app.editor.session.brush.ink[0] > 110);
+            assert!(!app.dirty());
+        }
+        let p = area.center();
+        root.handle_text_event(TextEvent::key_down(Key::Character("r".into())));
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.tool(), Tool::Rotate);
+        drag(&mut root, p + (70., 0.), p + (0., 70.));
+        root.handle_text_event(TextEvent::key_up(Key::Character("r".into())));
+        pump(&mut root, &mut app);
+        assert!((app.editor.canvas.angle.to_degrees() - 90.).abs() < 0.01);
+        assert_eq!(app.editor.tool(), Tool::Brush);
+        assert!(!app.dirty());
+        drag(&mut root, p, p);
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.session.past().next(), Some("Stroke"));
+        assert_eq!(
+            app.editor.session.document.sample(800, 500),
+            app.editor.session.brush.ink
+        );
+        app.dispatch(Eraser);
+        root.handle_text_event(TextEvent::key_down(Key::Named(
+            xilem::masonry::core::keyboard::NamedKey::Alt,
+        )));
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        root.handle_text_event(TextEvent::key_down(Key::Character("d".into())));
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.tool(), Tool::Picker);
+        drag(&mut root, p + (15., 30.), p + (15., 30.));
+        root.handle_text_event(TextEvent::key_up(Key::Character("d".into())));
+        pump(&mut root, &mut app);
+        assert_eq!(app.editor.tool(), Tool::Eraser);
+        assert_eq!(app.editor.session.brush.ink, [255; 4]);
+        assert_eq!(app.editor.session.past().len(), 1);
+        app.dispatch(Undo);
+        assert!(!app.dirty());
+        for command in [
+            Line, Rectangle, Ellipse, Fill, Object, PickLayer, Select, Lasso, Brush, LayerMenu,
+            Reference, Resize, Brushes, Studio, History, QuickKeys, Colors, Rename, Library,
+            Export, New, Home, Training,
+        ] {
+            app.overlay = Overlay::None;
+            app.dispatch(command);
+            pump(&mut root, &mut app);
+            controls.clear();
+            inspect(root.get_subwindow_root(0), bounds, &mut controls);
+            if command == Home {
+                app.home_preview = true;
+                pump(&mut root, &mut app);
+                inspect(root.get_subwindow_root(0), bounds, &mut controls);
+            }
+            if command == Training {
+                app.practice = Some(crate::app::training::Practice::new(
+                    &crate::app::training::LESSONS[1],
+                ));
+                for overlay in [
+                    Overlay::None,
+                    Overlay::ReviewPractice,
+                    Overlay::SavePractice,
+                ] {
+                    app.overlay = overlay;
+                    pump(&mut root, &mut app);
+                    inspect(root.get_subwindow_root(0), bounds, &mut controls);
+                }
+            }
+            if command == Brushes {
+                let samples = controls
+                    .iter()
+                    .filter(|(name, b)| name == "Pressure stroke" && b.height() > 45.)
+                    .collect::<Vec<_>>();
+                assert_eq!(samples.len(), 9);
+                let pencil = samples[1].1.center();
+                drag(&mut root, pencil, pencil);
+                pump(&mut root, &mut app);
+                assert_eq!(app.shelf.active().name, "Graphite");
+                assert!(matches!(app.overlay, Overlay::None));
+            }
+        }
+    }
+}

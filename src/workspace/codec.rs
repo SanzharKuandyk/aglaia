@@ -1,0 +1,370 @@
+use crate::document::{
+    Blend, Document, EDGE, Frame, InkPath, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME,
+    MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SIDE, MAX_TILES, TILE_BYTES, Tile, TileKey,
+    WORLD_LIMIT,
+};
+use std::{
+    io::{self, Read, Write},
+    sync::Arc,
+};
+
+const MAGIC: &[u8; 8] = b"INSOMN03";
+
+pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
+    fn name(w: &mut impl Write, s: &str) -> io::Result<()> {
+        w.write_all(&[s.len() as u8])?;
+        w.write_all(s.as_bytes())
+    }
+    w.write_all(MAGIC)?;
+    w.write_all(&doc.width.to_le_bytes())?;
+    w.write_all(&doc.height.to_le_bytes())?;
+    w.write_all(&doc.frame.x.to_le_bytes())?;
+    w.write_all(&doc.frame.y.to_le_bytes())?;
+    w.write_all(&[u8::from(doc.frame.infinite)])?;
+    name(&mut w, &doc.name)?;
+    w.write_all(&[doc.layers.len() as u8])?;
+    for layer in &doc.layers {
+        if layer.is_vector() && layer.alpha_locked {
+            return Err(invalid());
+        }
+        name(&mut w, &layer.name)?;
+        w.write_all(&[
+            u8::from(layer.visible)
+                | (u8::from(layer.locked) << 1)
+                | (u8::from(layer.alpha_locked) << 2),
+            layer.opacity,
+        ])?;
+        w.write_all(&[layer.blend as u8, u8::from(layer.is_vector())])?;
+        if layer.is_vector() {
+            write_paths(layer, &mut w)?;
+            continue;
+        }
+        w.write_all(&(layer.tile_count() as u32).to_le_bytes())?;
+        for (key, tile) in layer.raster() {
+            w.write_all(&key.x.to_le_bytes())?;
+            w.write_all(&key.y.to_le_bytes())?;
+            match tile {
+                Tile::Pixels(data) => {
+                    w.write_all(&[0])?;
+                    w.write_all(data)?;
+                }
+                Tile::Solid(color) => {
+                    w.write_all(&[1])?;
+                    w.write_all(color)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "Invalid or unsupported draft")
+}
+
+fn bytes<const N: usize>(r: &mut impl Read) -> io::Result<[u8; N]> {
+    let mut b = [0; N];
+    r.read_exact(&mut b)?;
+    Ok(b)
+}
+fn number(r: &mut impl Read) -> io::Result<u32> {
+    Ok(u32::from_le_bytes(bytes(r)?))
+}
+fn byte(r: &mut impl Read) -> io::Result<u8> {
+    Ok(bytes::<1>(r)?[0])
+}
+fn name(r: &mut impl Read) -> io::Result<String> {
+    let length = byte(r)? as usize;
+    if !(1..=MAX_NAME).contains(&length) {
+        return Err(invalid());
+    }
+    let mut b = vec![0; length];
+    r.read_exact(&mut b)?;
+    let s = String::from_utf8(b).map_err(|_| invalid())?;
+    if s.trim().is_empty() || s.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    Ok(s)
+}
+
+pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
+    let version = bytes::<8>(&mut r)?;
+    if &version != MAGIC && &version != b"INSOMN02" && &version != b"INSOMN01" {
+        return Err(invalid());
+    }
+    let width = number(&mut r)?;
+    let height = number(&mut r)?;
+    let frame = if &version == MAGIC {
+        let x = number(&mut r)? as i32;
+        let y = number(&mut r)? as i32;
+        if x.unsigned_abs().max(y.unsigned_abs()) > WORLD_LIMIT as u32 - MAX_SIDE {
+            return Err(invalid());
+        }
+        Frame {
+            x,
+            y,
+            infinite: match byte(&mut r)? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            },
+        }
+    } else {
+        Frame::default()
+    };
+    let mut doc = Document::new(name(&mut r)?, width, height).map_err(|_| invalid())?;
+    doc.frame = frame;
+    let count = byte(&mut r)? as usize;
+    if !(1..=MAX_LAYERS).contains(&count) {
+        return Err(invalid());
+    }
+    doc.layers.clear();
+    let mut remaining = MAX_TILES;
+    let mut points_left = MAX_POINTS;
+    for index in 1..=count {
+        let mut layer = Layer::new(LayerId(index as u32));
+        layer.name = name(&mut r)?;
+        let flags = byte(&mut r)?;
+        if flags > if &version == MAGIC { 7 } else { 1 } {
+            return Err(invalid());
+        }
+        layer.visible = flags & 1 != 0;
+        layer.locked = flags & 2 != 0;
+        layer.alpha_locked = flags & 4 != 0;
+        if &version != b"INSOMN01" {
+            layer.opacity = byte(&mut r)?;
+            if layer.opacity > 100 {
+                return Err(invalid());
+            }
+        }
+        if &version == MAGIC {
+            layer.blend = match byte(&mut r)? {
+                0 => Blend::Normal,
+                1 => Blend::Multiply,
+                2 => Blend::Screen,
+                _ => return Err(invalid()),
+            };
+            match byte(&mut r)? {
+                0 => {}
+                1 if !layer.alpha_locked => {
+                    layer.content = read_paths(&mut r, &mut points_left)?;
+                    doc.layers.push(layer);
+                    continue;
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        let tiles = number(&mut r)? as usize;
+        remaining = remaining.checked_sub(tiles).ok_or_else(invalid)?;
+        for _ in 0..tiles {
+            let key = TileKey {
+                x: number(&mut r)? as i32,
+                y: number(&mut r)? as i32,
+            };
+            let range = -(WORLD_LIMIT / EDGE as i32)..(WORLD_LIMIT / EDGE as i32);
+            let legacy_oob = &version != MAGIC
+                && (key.x as u32 >= width.div_ceil(EDGE) || key.y as u32 >= height.div_ceil(EDGE));
+            if legacy_oob
+                || !range.contains(&key.x)
+                || !range.contains(&key.y)
+                || layer.raster().contains_key(&key)
+            {
+                return Err(invalid());
+            }
+            let tag = if &version == MAGIC { byte(&mut r)? } else { 0 };
+            let tile = match tag {
+                0 => {
+                    let mut tile = vec![0; TILE_BYTES];
+                    r.read_exact(&mut tile)?;
+                    Tile::Pixels(Arc::new(tile))
+                }
+                1 => Tile::Solid(bytes(&mut r)?),
+                _ => return Err(invalid()),
+            };
+            layer.raster_mut().insert(key, tile);
+        }
+        doc.layers.push(layer);
+    }
+    if r.read(&mut [0])? != 0 {
+        return Err(invalid());
+    }
+    Ok(doc)
+}
+
+fn write_paths(layer: &Layer, w: &mut impl Write) -> io::Result<()> {
+    w.write_all(&(layer.paths().len() as u32).to_le_bytes())?;
+    for path in layer.paths() {
+        w.write_all(&[path.width as u8])?;
+        w.write_all(&path.color)?;
+        w.write_all(&(path.points.len() as u32).to_le_bytes())?;
+        for p in &path.points {
+            w.write_all(&p.x.to_le_bytes())?;
+            w.write_all(&p.y.to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerContent> {
+    let count = number(r)? as usize;
+    if count > MAX_PATHS {
+        return Err(invalid());
+    }
+    let mut paths = Vec::with_capacity(count);
+    for _ in 0..count {
+        let width = byte(r)? as u32;
+        let color = bytes(r)?;
+        let size = number(r)? as usize;
+        if size > MAX_PATH_POINTS {
+            return Err(invalid());
+        }
+        *points_left = points_left.checked_sub(size).ok_or_else(invalid)?;
+        let mut points = Vec::with_capacity(size);
+        for _ in 0..size {
+            points.push(xilem::kurbo::Point::new(
+                f64::from_le_bytes(bytes(r)?),
+                f64::from_le_bytes(bytes(r)?),
+            ));
+        }
+        paths.push(Arc::new(
+            InkPath::new(points, width, color).map_err(|_| invalid())?,
+        ));
+    }
+    Ok(LayerContent::Vector(paths))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::Session;
+
+    #[test]
+    fn alpha_lock_round_trips_for_raster_but_is_invalid_for_vector() {
+        let mut s = Session::new(Document::new("Study".into(), 64, 64).unwrap());
+        s.document.layers[0].alpha_locked = true;
+        let mut data = Vec::new();
+        encode(&s.document, &mut data).unwrap();
+        assert!(decode(&data[..]).unwrap().layers[0].alpha_locked);
+
+        s.create_layer(true, Blend::Normal).unwrap();
+        data.clear();
+        encode(&s.document, &mut data).unwrap();
+        let vector_flags = data.len() - 8;
+        data[vector_flags] |= 4;
+        assert!(decode(&data[..]).is_err());
+        s.document.layers[1].alpha_locked = true;
+        assert!(encode(&s.document, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn round_trip_preserves_pixels_and_hidden_layers() {
+        let mut s = Session::new(Document::new("Study".into(), 600, 400).unwrap());
+        s.begin((275., 20.).into()).unwrap();
+        s.finish();
+        s.add_layer().unwrap();
+        s.toggle(s.active());
+        let mut data = vec![];
+        encode(&s.document, &mut data).unwrap();
+        let d = decode(&data[..]).unwrap();
+        assert_eq!(d.sample(275, 20), s.brush.ink);
+        assert!(!d.layers[1].visible);
+        assert_eq!(d.name, "Study");
+        assert!(decode(&data[..data.len() - 1]).is_err());
+        data.push(42);
+        assert!(decode(&data[..]).is_err());
+        data[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode(&data[..]).is_err());
+    }
+
+    #[test]
+    fn signed_frame_and_locked_vectors_round_trip() {
+        let mut s = Session::new(Document::new("Profile".into(), 128, 128).unwrap());
+        let frame = Frame {
+            x: -128,
+            y: -128,
+            infinite: true,
+        };
+        s.resize(frame, 128, 128).unwrap();
+        let job = s.prepare_fill((-90., -90.).into()).unwrap();
+        s.install_fill(job.run().unwrap());
+        assert!(matches!(
+            s.current_layer().raster().values().next(),
+            Some(Tile::Solid(_))
+        ));
+        s.create_layer(true, Blend::Screen).unwrap();
+        s.brush.ink = [230, 90, 45, 255];
+        s.add_path(vec![(-120., -80.).into(), (-4., -80.).into()])
+            .unwrap();
+        let color = s.document.sample(-40, -80);
+        s.toggle_lock();
+        assert!(s.remove_path().is_err() && s.adjust_path(None).is_err());
+        let mut data = Vec::new();
+        encode(&s.document, &mut data).unwrap();
+        assert!(data.len() < 256);
+        let d = decode(&data[..]).unwrap();
+        assert_eq!(d.frame, frame);
+        assert_eq!(d.sample(-40, -80), color);
+        assert!(d.layers[1].is_vector() && d.layers[1].locked);
+        assert_eq!(d.layers[1].blend, Blend::Screen);
+        s.undo();
+        assert!(s.select_path((-40., -80.).into(), 1.));
+        s.adjust_path(Some((0., 20.).into())).unwrap();
+        assert_ne!(s.document.sample(-40, -80), color);
+        s.undo();
+        assert_eq!(s.document.sample(-40, -80), color);
+    }
+
+    #[test]
+    fn draft_versions_validate_opacity_and_preserve_legacy_defaults() {
+        let mut doc = Document::new("Study".into(), 64, 64).unwrap();
+        doc.layers[0].opacity = 38;
+        let mut data = vec![];
+        encode(&doc, &mut data).unwrap();
+        assert_eq!(decode(&data[..]).unwrap().layers[0].opacity, 38);
+        let opacity_offset = data.len() - 7;
+        data[opacity_offset] = 101;
+        assert!(decode(&data[..]).is_err());
+        data[opacity_offset] = 38;
+        data.drain(opacity_offset + 1..opacity_offset + 3);
+        data.drain(16..25);
+        data[..8].copy_from_slice(b"INSOMN02");
+        assert_eq!(decode(&data[..]).unwrap().layers[0].opacity, 38);
+        assert!(!decode(&data[..]).unwrap().layers[0].alpha_locked);
+        data.remove(opacity_offset - 9);
+        data[..8].copy_from_slice(b"INSOMN01");
+        assert_eq!(decode(&data[..]).unwrap().layers[0].opacity, 100);
+    }
+
+    #[test]
+    #[ignore = "local timing fixture, run explicitly"]
+    fn timed_decode() {
+        let mut doc = Document::new("Timing".into(), 2048, 2048).unwrap();
+        doc.layers.clear();
+        for id in 1..=4 {
+            let mut layer = Layer::new(LayerId(id));
+            for i in 0..32 {
+                layer.raster_mut().insert(
+                    TileKey {
+                        x: i % 16,
+                        y: i / 16,
+                    },
+                    Tile::Pixels(Arc::new(vec![i as u8; TILE_BYTES])),
+                );
+            }
+            doc.layers.push(layer);
+        }
+        let mut bytes = Vec::new();
+        encode(&doc, &mut bytes).unwrap();
+        let mut times = vec![];
+        for _ in 0..30 {
+            let t = std::time::Instant::now();
+            let d = decode(bytes.as_slice()).unwrap();
+            times.push(t.elapsed());
+            assert_eq!(d.tile_count(), 128);
+        }
+        times.sort();
+        println!(
+            "In-memory decode, 128 tiles, 30 runs. Median {:?}, p95 {:?}",
+            times[14], times[28]
+        );
+    }
+}

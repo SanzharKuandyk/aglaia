@@ -7,8 +7,7 @@ use xilem::kurbo::{Axis, Point, Size};
 use xilem::masonry::accesskit::{Node, Role};
 use xilem::masonry::core::{
     AccessCtx, ChildrenIds, EventCtx, KeyboardEvent, LayoutCtx, MeasureCtx, NewWidget, PaintCtx,
-    PointerEvent, PointerUpdate, PropertiesMut, PropertiesRef, RegisterCtx, TextEvent, Widget,
-    WidgetMut, WidgetPod,
+    PropertiesMut, PropertiesRef, RegisterCtx, TextEvent, Widget, WidgetMut, WidgetPod,
 };
 use xilem::masonry::imaging::Painter;
 use xilem::masonry::layout::{LenReq, Length};
@@ -18,19 +17,20 @@ use super::App;
 
 #[derive(Debug, Clone)]
 pub enum AppEvents {
-    PointerMoved(Point),
     KeyboardEvent(KeyboardEvent),
     FocusChanged(bool),
 }
 
 pub struct AppRoot {
     child: WidgetPod<dyn Widget>,
+    canvas_keys: bool,
 }
 
 impl AppRoot {
-    fn new(child: NewWidget<impl Widget + ?Sized>) -> Self {
+    fn new(child: NewWidget<impl Widget + ?Sized>, canvas_keys: bool) -> Self {
         Self {
             child: child.erased().to_pod(),
+            canvas_keys,
         }
     }
 
@@ -45,18 +45,6 @@ impl Widget for AppRoot {
     where
         Self: Sized;
 
-    fn on_pointer_event(
-        &mut self,
-        ctx: &mut EventCtx<'_>,
-        _props: &mut PropertiesMut<'_>,
-        event: &PointerEvent,
-    ) {
-        if let PointerEvent::Move(PointerUpdate { current, .. }) = event {
-            let point = ctx.local_position(current.position);
-            ctx.submit_action::<Self::Action>(AppEvents::PointerMoved(point));
-        }
-    }
-
     fn on_text_event(
         &mut self,
         ctx: &mut EventCtx<'_>,
@@ -65,12 +53,24 @@ impl Widget for AppRoot {
     ) {
         match event {
             TextEvent::Keyboard(event) => {
+                use xilem::masonry::core::keyboard::{Key, NamedKey};
+                if self.canvas_keys && event.state.is_down() {
+                    if event.key == Key::Named(NamedKey::Tab) {
+                        ctx.set_handled();
+                    }
+                    // A focused button would also activate on the space bar's key-up.
+                    if matches!(&event.key,Key::Character(key) if key==" ")
+                        && ctx.has_focus_target()
+                    {
+                        ctx.resign_focus();
+                    }
+                }
                 ctx.submit_action::<Self::Action>(AppEvents::KeyboardEvent(event.clone()));
             }
             TextEvent::WindowFocusChange(changed) => {
                 ctx.submit_action::<Self::Action>(AppEvents::FocusChanged(*changed));
             }
-            _ => {} // Think what todo with them next time
+            _ => {}
         }
     }
 
@@ -130,7 +130,9 @@ where
         let (screen, screen_state) =
             ctx.with_id(APP_ROOT_CONTENT_VIEW_ID, |ctx| self.0.build(ctx, app));
 
-        let root = ctx.with_action_widget(|ctx| ctx.create_pod(AppRoot::new(screen.new_widget)));
+        let root = ctx.with_action_widget(|ctx| {
+            ctx.create_pod(AppRoot::new(screen.new_widget, app.canvas_keys()))
+        });
 
         (root, screen_state)
     }
@@ -143,6 +145,7 @@ where
         mut element: Mut<'_, Self::Element>,
         app: &mut App,
     ) {
+        element.widget.canvas_keys = app.canvas_keys();
         ctx.with_id(APP_ROOT_CONTENT_VIEW_ID, |ctx| {
             self.0.rebuild(
                 &prev.0,
