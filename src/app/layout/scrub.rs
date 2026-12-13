@@ -95,6 +95,7 @@ impl<F> ViewMarker for ScrubView<F> {}
 
 impl<F: Fn(&mut App, u32) + Send + Sync + 'static> View<App, (), ViewCtx> for ScrubView<F> {
     type Element = Pod<Scrubber>;
+
     type ViewState = ();
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut App) -> (Self::Element, ()) {

@@ -209,6 +209,7 @@ impl EditorScreen {
         Ok(())
     }
 }
+
 fn append(points: &mut Vec<Point>, point: Point, spacing: f64) -> Result<(), &'static str> {
     if points
         .last()

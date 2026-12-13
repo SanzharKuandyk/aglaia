@@ -542,6 +542,7 @@ where
     F: Fn(&mut App, PointerAreaAction) + Send + Sync + 'static,
 {
     type Element = Pod<PointerArea>;
+
     type ViewState = ();
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut App) -> (Self::Element, ()) {

@@ -38,6 +38,7 @@ impl Session {
             .unwrap_or_else(|| self.document.frame_rect())
             .intersect(self.document.paint_bounds())
     }
+
     pub fn prepare_fill(&self, seed: Point) -> Result<FillJob, &'static str> {
         let layer = self.current_layer();
         if layer.is_vector() {
@@ -76,6 +77,7 @@ impl Session {
             capacity: MAX_TILES - self.document.tile_count(),
         })
     }
+
     pub fn install_fill(&mut self, fill: FillResult) {
         if !fill.patch.is_empty()
             && self
@@ -86,6 +88,7 @@ impl Session {
             self.apply("Fill", Change::Pixels(fill.layer, fill.patch))
         }
     }
+
     pub fn clear_pixels(&mut self) {
         let bounds = self
             .selection

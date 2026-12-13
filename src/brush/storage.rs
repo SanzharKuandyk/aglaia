@@ -45,6 +45,7 @@ impl Shelf {
         }
         text
     }
+
     pub fn decode(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let legacy = match lines.next()? {

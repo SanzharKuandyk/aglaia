@@ -201,6 +201,7 @@ pub(super) struct TabletSettings {
     pub curve: Response,
     pub rotate: bool,
 }
+
 impl Default for TabletSettings {
     fn default() -> Self {
         Self {
@@ -227,6 +228,7 @@ impl TabletSettings {
         }
         input
     }
+
     pub fn encode(self) -> String {
         let response = match self.curve {
             Response::Custom(c) => format!("Custom {} {}", c.midpoint, c.full),
@@ -234,6 +236,7 @@ impl TabletSettings {
         };
         format!("tablet-2 {:?} {response} {}\n", self.touch, self.rotate)
     }
+
     pub fn decode(text: &str) -> Option<Self> {
         let mut fields = text.split_whitespace();
         let custom = match fields.next()? {

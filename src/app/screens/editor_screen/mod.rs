@@ -28,6 +28,7 @@ impl EditorScreen {
             held: None,
         }
     }
+
     pub fn travel(&mut self, redo: bool, steps: usize) {
         for _ in 0..steps {
             if redo {
@@ -43,27 +44,33 @@ impl EditorScreen {
             self.canvas.fit();
         }
     }
+
     pub fn busy(&self) -> bool {
         !matches!(self.gesture, Gesture::Idle) || self.session.drawing()
     }
+
     pub fn tool(&self) -> Tool {
         self.held.unwrap_or(self.session.tool)
     }
+
     pub fn hold(&mut self, tool: Tool) {
         if !self.busy() {
             self.held = Some(tool)
         }
     }
+
     pub fn release(&mut self) {
         if self.held.take().is_some() && !matches!(self.gesture, Gesture::Idle) {
             self.gesture = Gesture::Suppressed;
         }
     }
+
     pub fn cancel(&mut self) {
         self.held = None;
         self.gesture = Gesture::Idle;
         self.session.cancel();
     }
+
     fn marquee(&self) -> Option<Rect> {
         if let Gesture::Select(a, b) = self.gesture {
             let rect = Rect::from_points(a, b)
@@ -74,6 +81,7 @@ impl EditorScreen {
             self.session.selection.as_ref().map(|s| s.bounds)
         }
     }
+
     fn outline(&self) -> Option<BezPath> {
         use xilem::kurbo::Shape;
         if let Gesture::Lasso(points) = &self.gesture {
@@ -92,6 +100,7 @@ impl EditorScreen {
         }
         self.marquee().map(|rect| rect.to_path(0.5))
     }
+
     fn outline_preview(&self) -> Option<Vec<Point>> {
         if let Gesture::Line(tool, start, end) = self.gesture {
             self.session.outline_points(tool, start, end).ok()

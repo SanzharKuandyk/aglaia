@@ -49,6 +49,7 @@ pub(super) enum Icon {
     Reference,
     Keyboard,
 }
+
 impl Icon {
     fn path(self) -> &'static str {
         match self {
@@ -172,6 +173,7 @@ pub(super) fn tinted(glyph: Icon, name: &'static str, color: Color) -> impl Widg
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn glyphs_have_valid_paths() {
         use Icon::*;

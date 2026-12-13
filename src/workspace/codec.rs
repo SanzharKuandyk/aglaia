@@ -72,12 +72,15 @@ fn bytes<const N: usize>(r: &mut impl Read) -> io::Result<[u8; N]> {
     r.read_exact(&mut b)?;
     Ok(b)
 }
+
 fn number(r: &mut impl Read) -> io::Result<u32> {
     Ok(u32::from_le_bytes(bytes(r)?))
 }
+
 fn byte(r: &mut impl Read) -> io::Result<u8> {
     Ok(bytes::<1>(r)?[0])
 }
+
 fn name(r: &mut impl Read) -> io::Result<String> {
     let length = byte(r)? as usize;
     if !(1..=MAX_NAME).contains(&length) {
@@ -209,6 +212,7 @@ fn write_paths(layer: &Layer, w: &mut impl Write) -> io::Result<()> {
     }
     Ok(())
 }
+
 fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerContent> {
     let count = number(r)? as usize;
     if count > MAX_PATHS {

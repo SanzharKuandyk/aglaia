@@ -33,6 +33,7 @@ impl Tip {
 // Lateral offset, relative width and strength. The asymmetry is intentional.
 // Each entry describes a whole continuous line in the bundle.
 type Fiber = (f64, f64, f64);
+
 fn fibers(tip: Tip) -> &'static [Fiber] {
     match tip {
         Tip::Flick => &[(0., 1., 1.)],
@@ -75,10 +76,12 @@ impl Ribbon {
     pub fn is_tap(&self) -> bool {
         self.links.is_empty() && self.last.is_some()
     }
+
     pub fn disconnect(&mut self) {
         self.last = None;
         self.leg_start = self.links.len();
     }
+
     pub fn extend(
         &mut self,
         brush: Brush,
@@ -121,6 +124,7 @@ impl Ribbon {
         draw_link(brush, start, end, bounds, f64::INFINITY, emit);
         Ok(())
     }
+
     pub fn tail(&self, brush: Brush, bounds: Rect) -> Option<Tail> {
         let end = self.last?;
         if end.length < 1. || !matches!(brush.tip, Tip::Flick | Tip::Lock | Tip::Silk | Tip::Shine)
@@ -158,16 +162,19 @@ impl Ribbon {
         Some(Tail { area, mask })
     }
 }
+
 pub(crate) struct Tail {
     pub area: Rect,
     mask: Vec<u8>,
 }
+
 impl Tail {
     pub fn coverage(&self, x: i32, y: i32) -> u8 {
         self.mask[(y - self.area.y0 as i32) as usize * self.area.width() as usize
             + (x - self.area.x0 as i32) as usize]
     }
 }
+
 fn fade_length(brush: Brush) -> f64 {
     (brush.diameter as f64 * 2.2).clamp(14., 72.)
 }
@@ -227,6 +234,7 @@ struct Segment {
     length: f64,
     opacity: f64,
 }
+
 impl Segment {
     fn draw(
         &self,

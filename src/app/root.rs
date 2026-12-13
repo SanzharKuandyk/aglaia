@@ -124,6 +124,7 @@ where
     F: Fn(&mut App, AppEvents) -> bool + Send + Sync + 'static,
 {
     type Element = Pod<AppRoot>;
+
     type ViewState = V::ViewState;
 
     fn build(&self, ctx: &mut ViewCtx, app: &mut App) -> (Self::Element, Self::ViewState) {

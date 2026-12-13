@@ -45,6 +45,7 @@ impl Stroke {
             clip,
         }
     }
+
     pub fn disconnect(&mut self) {
         self.ribbon.disconnect();
         self.last = None
@@ -238,6 +239,7 @@ impl Stroke {
         });
         (!self.before.is_empty()).then_some(Change::Pixels(self.layer, self.before))
     }
+
     pub fn rollback(self, doc: &mut Document, active: &mut LayerId) {
         Change::Pixels(self.layer, self.before).exchange(doc, active)
     }

@@ -24,6 +24,7 @@ struct Hsv {
     s: f64,
     v: f64,
 }
+
 impl Hsv {
     fn from_ink([r, g, b, _]: [u8; 4], hue: f64, saturation: f64) -> Self {
         let [r, g, b] = [r, g, b].map(|v| f64::from(v) / 255.);
@@ -41,6 +42,7 @@ impl Hsv {
         };
         Self { h, s, v }
     }
+
     fn ink(self) -> [u8; 4] {
         let h = self.h * 6.;
         let c = self.s * self.v;
@@ -57,6 +59,7 @@ impl Hsv {
         [r, g, b, 255]
     }
 }
+
 fn hue(h: f64) -> Color {
     let [r, g, b, _] = Hsv { h, s: 1., v: 1. }.ink();
     Color::from_rgb8(r, g, b)

@@ -11,6 +11,7 @@ pub enum Location {
         template: bool,
     },
 }
+
 impl Location {
     pub fn named(
         folder: &str,
@@ -35,12 +36,15 @@ impl Location {
             template,
         })
     }
+
     pub fn private(&self) -> bool {
         matches!(self, Self::Named { private: true, .. })
     }
+
     pub fn template(&self) -> bool {
         matches!(self, Self::Named { template: true, .. })
     }
+
     pub(super) fn path(&self, dir: &Path) -> PathBuf {
         match self {
             Self::Quick => dir.join("quick.insomnia"),
@@ -62,9 +66,11 @@ impl Location {
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn locations_are_distinct_and_reject_traversal() {
         for bad in ["..", "C:", "/", "a\\b", "a.b", ""] {

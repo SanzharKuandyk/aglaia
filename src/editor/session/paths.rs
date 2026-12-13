@@ -12,6 +12,7 @@ pub(super) enum PathEdit {
     Remove(usize),
     Replace(usize, Arc<InkPath>),
 }
+
 impl PathEdit {
     pub fn exchange(&mut self, layer: &mut Layer) {
         let LayerContent::Vector(paths) = &mut layer.content else {
@@ -26,6 +27,7 @@ impl PathEdit {
             Self::Replace(i, path) => std::mem::swap(&mut paths[*i], path),
         }
     }
+
     pub fn bytes(&self) -> usize {
         match self {
             Self::Insert(_, p) | Self::Replace(_, p) => p.points.len() * 16,
@@ -40,6 +42,7 @@ impl Session {
         ink[3] = ((self.brush.opacity as u16 * 255 + 50) / 100) as u8;
         ink
     }
+
     pub fn add_path(&mut self, points: Vec<Point>) -> Result<(), &'static str> {
         self.require_editable()?;
         if !self.current_layer().visible {
@@ -63,6 +66,7 @@ impl Session {
         self.selected_path = Some(index);
         Ok(())
     }
+
     pub fn select_path(&mut self, p: Point, tolerance: f64) -> bool {
         let layer = self.current_layer();
         self.selected_path = if layer.visible {
@@ -75,12 +79,14 @@ impl Session {
         };
         self.selected_path.is_some()
     }
+
     pub fn selected_path(&self) -> Option<&InkPath> {
         self.current_layer()
             .paths()
             .get(self.selected_path?)
             .map(Arc::as_ref)
     }
+
     pub fn adjust_path(&mut self, delta: Option<Vec2>) -> Result<(), &'static str> {
         self.require_editable()?;
         if !self.current_layer().visible {
@@ -107,6 +113,7 @@ impl Session {
         self.selected_path = Some(index);
         Ok(())
     }
+
     pub fn remove_path(&mut self) -> Result<(), &'static str> {
         self.require_editable()?;
         if !self.current_layer().visible {

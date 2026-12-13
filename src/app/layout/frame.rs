@@ -21,6 +21,7 @@ impl FrameForm {
             center_view: false,
         }
     }
+
     fn apply(&self, app: &mut App) -> Result<(), &'static str> {
         let w = self
             .width
@@ -49,12 +50,14 @@ impl FrameForm {
         Ok(())
     }
 }
+
 fn preset(label: &'static str, w: u32, h: u32) -> impl WidgetView<App> {
     control(label, false, move |a| {
         a.frame.width = w.to_string();
         a.frame.height = h.to_string();
     })
 }
+
 pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
     let f = &app.frame;
     dialog(

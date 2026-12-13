@@ -161,9 +161,11 @@ impl Scrubber {
 
 impl Widget for Scrubber {
     type Action = u32;
+
     fn accepts_focus(&self) -> bool {
         true
     }
+
     fn propagates_pointer_interaction(&self) -> bool {
         false
     }
@@ -272,6 +274,7 @@ impl Widget for Scrubber {
     fn children_ids(&self) -> ChildrenIds {
         ChildrenIds::from_slice(&[self.caption.id(), self.readout.id()])
     }
+
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
         ctx.register_child(&mut self.caption);
         ctx.register_child(&mut self.readout);
@@ -362,6 +365,7 @@ impl Widget for Scrubber {
     fn accessibility_role(&self) -> Role {
         Role::Slider
     }
+
     fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, node: &mut Node) {
         node.set_label(self.scale.name);
         node.set_orientation(Orientation::Horizontal);

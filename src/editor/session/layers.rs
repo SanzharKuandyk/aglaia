@@ -20,6 +20,7 @@ impl Session {
             self.apply("Blend mode", Change::Blend(self.active, blend))
         }
     }
+
     pub fn create_layer(&mut self, vector: bool, blend: Blend) -> Result<(), &'static str> {
         use crate::document::LayerContent;
         if self.document.layers.len() >= MAX_LAYERS {
@@ -62,6 +63,7 @@ impl Session {
             Ok(())
         }
     }
+
     pub fn toggle_alpha_lock(&mut self) -> Result<(), &'static str> {
         self.require_editable()?;
         if self.current_layer().is_vector() {
@@ -70,6 +72,7 @@ impl Session {
         self.apply("Lock transparency", Change::AlphaLock(self.active));
         Ok(())
     }
+
     pub fn toggle_lock(&mut self) {
         self.apply(
             if self.current_layer().locked {
@@ -80,6 +83,7 @@ impl Session {
             Change::Lock(self.active),
         );
     }
+
     pub fn delete_layer(&mut self) -> Result<(), &'static str> {
         self.require_editable()?;
         if self.document.layers.len() == 1 {

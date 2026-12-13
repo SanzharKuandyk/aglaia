@@ -26,6 +26,7 @@ pub enum Tip {
     Flat,
     Air,
 }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
     Fast,

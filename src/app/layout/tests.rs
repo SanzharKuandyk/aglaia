@@ -42,10 +42,12 @@ mod replay;
 
 #[derive(Debug)]
 struct Local;
+
 impl RawProxy for Local {
     fn send_message(&self, _: Arc<[ViewId]>, _: SendMessage) -> Result<(), ProxyError> {
         unreachable!()
     }
+
     fn dyn_debug(&self) -> &dyn Debug {
         self
     }

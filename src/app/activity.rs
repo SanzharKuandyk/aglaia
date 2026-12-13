@@ -37,6 +37,7 @@ impl Activity {
             self.year = ZonedDateTime::now().year();
         }
     }
+
     fn merge(&mut self, data: io::Result<String>) -> bool {
         let previous = match data {
             Ok(text) => decode(&text),
@@ -68,6 +69,7 @@ impl App {
             self.flush_activity(false);
         }
     }
+
     pub(super) fn activity_loaded(&mut self, data: io::Result<String>) {
         if !self.activity.merge(data) {
             self.activity.unavailable = true;
@@ -75,6 +77,7 @@ impl App {
         }
         self.flush_activity(self.activity.closing);
     }
+
     pub(super) fn activity_written(&mut self, result: io::Result<()>) {
         self.activity.pending = false;
         if result.is_err() {
@@ -87,6 +90,7 @@ impl App {
             self.flush_activity(self.activity.closing);
         }
     }
+
     pub(super) fn flush_activity(&mut self, close: bool) {
         use std::fmt::Write;
         let activity = &mut self.activity;
@@ -120,9 +124,11 @@ impl App {
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn merge_keeps_early_marks_and_separate_practice_counts() {
         let mut a = Activity::default();
