@@ -1,5 +1,8 @@
 //! A practice sheet owns its own document, camera and undo stack.
 //! Only an explicit save creates a file. The project target is never reused.
+
+use std::sync::LazyLock;
+
 use crate::{brush::Tip, editor::Tool};
 
 use super::{App, Command, Document, EditorScreen, Location, Overlay, Page, Request, SaveMode};
@@ -7,42 +10,44 @@ use super::{App, Command, Document, EditorScreen, Location, Overlay, Page, Reque
 pub(super) struct Lesson {
     pub title: &'static str,
     pub summary: &'static str,
-    pub tasks: [&'static str; 3],
+    pub tasks: Box<[&'static str]>,
     pub tip: Tip,
 }
 
-pub(super) const LESSONS: [Lesson; 3] = [
-    Lesson {
-        title: "Line confidence",
-        summary: "Arcs, spacing and taper",
-        tip: Tip::Nib,
-        tasks: [
-            "Draw five long C curves from your shoulder.",
-            "Draw five S curves with even spacing.",
-            "Taper the ends of three paired curves.",
-        ],
-    },
-    Lesson {
-        title: "Hair rhythm",
-        summary: "Silhouettes, locks and strands",
-        tip: Tip::Rake,
-        tasks: [
-            "Block in one sweeping hair silhouette.",
-            "Split it into three overlapping locks.",
-            "Add a few loose strands against the flow.",
-        ],
-    },
-    Lesson {
-        title: "Light & shadow",
-        summary: "Form, cast shadow and rim",
-        tip: Tip::Pencil,
-        tasks: [
-            "Sketch a sphere and mark a light direction.",
-            "Shade the far side and cast a shadow.",
-            "Lift a thin rim with the eraser.",
-        ],
-    },
-];
+impl Lesson {
+    // These are bundled resources. Read once on first opening Training.
+    // Keep the chosen brush independent of the language of the exercise.
+    fn bundled(tip: Tip, text: &'static str) -> Self {
+        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let title = lines.next().expect("lesson title");
+        let summary = lines.next().expect("lesson summary");
+        let tasks: Box<[_]> = lines.collect();
+        assert!(!tasks.is_empty(), "missing tasks in {title}");
+        Self {
+            title,
+            summary,
+            tasks,
+            tip,
+        }
+    }
+}
+
+pub(super) static LESSONS: LazyLock<[Lesson; 3]> = LazyLock::new(|| {
+    [
+        Lesson::bundled(
+            Tip::Nib,
+            include_str!("../../resources/en/lessons/line-confidence.txt"),
+        ),
+        Lesson::bundled(
+            Tip::Rake,
+            include_str!("../../resources/en/lessons/hair-rhythm.txt"),
+        ),
+        Lesson::bundled(
+            Tip::Pencil,
+            include_str!("../../resources/en/lessons/light-shadow.txt"),
+        ),
+    ]
+});
 
 pub(super) struct Practice {
     pub lesson: &'static Lesson,
@@ -69,8 +74,24 @@ impl Practice {
             saved: None,
         }
     }
+
+    pub fn on_last_task(&self) -> bool {
+        self.task + 1 == self.lesson.tasks.len()
+    }
+
     pub fn unsaved(&self) -> bool {
         self.marks > 0 && self.saved != Some(self.editor.session.revision())
+    }
+}
+
+#[test]
+fn each_bundled_lesson_can_start_and_finish() {
+    for lesson in LESSONS.iter() {
+        let mut sheet = Practice::new(lesson);
+        assert!(!lesson.summary.is_empty());
+        assert!(!sheet.on_last_task());
+        sheet.task = lesson.tasks.len() - 1;
+        assert!(sheet.on_last_task());
     }
 }
 
@@ -116,7 +137,7 @@ impl App {
             return;
         }
         self.notice.clear();
-        if p.task + 1 == p.lesson.tasks.len() {
+        if p.on_last_task() {
             self.overlay = Overlay::ReviewPractice;
             self.flush_activity(false);
         } else {

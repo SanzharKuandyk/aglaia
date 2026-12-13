@@ -1,0 +1,6 @@
+Line confidence
+Arcs, spacing and taper
+
+Draw five long C curves from your shoulder.
+Draw five S curves with even spacing.
+Taper the ends of three paired curves.

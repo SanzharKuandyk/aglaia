@@ -58,7 +58,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .text_size(14.)
             .color(MUTED),
         lessons.flex(1.),
-        label("3 tasks per lesson. Marks count even if you discard the sheet.")
+        label("Marks count even if you discard the sheet.")
             .text_size(13.)
             .color(MUTED),
     ))
@@ -77,7 +77,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     let task = p.task;
     let heading = flex_row((
         (!app.compact).then(|| label(p.lesson.title).text_size(15.).color(FG)),
-        label(format!("{} / 3", task + 1))
+        label(format!("{} / {}", task + 1, p.lesson.tasks.len()))
             .text_size(13.)
             .color(MINT),
         label(p.lesson.tasks[task]).text_size(13.).color(FG),
@@ -120,7 +120,11 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
             }),
             control("Save copy", false, |a| a.dispatch(Save)),
             control(
-                if task == 2 { "Finish" } else { "Next task" },
+                if p.on_last_task() {
+                    "Finish"
+                } else {
+                    "Next task"
+                },
                 true,
                 App::next_task,
             ),
@@ -134,7 +138,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn review(p: &Practice) -> impl WidgetView<App> + use<> {
-    let complete = p.task == 2 && p.marks > p.task_start;
+    let complete = p.on_last_task() && p.marks > p.task_start;
     dialog(
         254.,
         flex_col((
