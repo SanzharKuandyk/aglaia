@@ -29,7 +29,7 @@ use crate::{
 
 use super::{
     ACTIVE, App, BASE, FG, Icon, MINT, MUTED, Overlay, PANEL, RAISED, SLIDER_HEIGHT, color, icons,
-    locked, parameter, studio,
+    locked, scrub, studio,
 };
 
 const INSET: f64 = 6.;
@@ -467,19 +467,15 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .height(CONTROL.px())
         .gap(4.px()),
-        sized_box(parameter(
-            Some("Opacity"),
-            layer.opacity as u32,
-            0..=100,
-            "%",
-            |a, v| {
+        sized_box(
+            scrub("Opacity", layer.opacity as u32, 0..=100, "%", |a, v| {
                 if !locked(a) {
                     a.editor.session.layer_opacity(v as u8);
                 }
-            },
-            is_locked,
-        ))
-        .height(OPACITY_ROW.px()),
+            })
+            .disabled(is_locked)
+            .height(OPACITY_ROW.px()),
+        ),
         portal(
             flex_col(rows)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)

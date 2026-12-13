@@ -8,7 +8,10 @@ use masonry_imaging::{ImageRenderer, Layer, PreparedFrame, image_render::new_hea
 use png::{ColorType, Encoder};
 use xilem::{dpi::PhysicalSize, masonry::app::VisualLayerKind, tokio::runtime::Builder};
 
-use super::{App, BASE, Intent, Layouts, NewLayer, Overlay, Tablet, mount, pen};
+use super::{
+    App, BASE, Colors, Intent, Layouts, NewLayer, Overlay, Studio, Tablet, drag, geometry, mount,
+    pen,
+};
 
 #[test]
 #[ignore = "requires a GPU adapter and writes PNGs under target/insomnia-ui"]
@@ -26,12 +29,17 @@ fn render_workspace_offscreen() {
         );
         pump(&mut root, &mut app, true);
         app.dispatch(NewLayer);
-        for name in ["editor", "close", "layout", "pressure"] {
+        for name in [
+            "editor", "close", "layout", "pressure", "studio", "mixer", "slider",
+        ] {
             app.overlay = Overlay::None;
             match name {
                 "close" => app.request(Intent::Close),
                 "layout" => app.dispatch(Layouts),
                 "pressure" => app.dispatch(Tablet),
+                "studio" => app.dispatch(Studio),
+                "mixer" => app.dispatch(Colors),
+                "slider" => app.editor.session.brush.opacity = 49,
                 _ => {}
             }
             pump(&mut root, &mut app, true);
@@ -40,6 +48,14 @@ fn render_workspace_offscreen() {
                 pen::draw_trials(&mut root, pad, scale);
                 pump(&mut root, &mut app, true);
                 assert_eq!(app.test_pad.calibration.count(), 3);
+            }
+            if name == "slider" {
+                let rect = geometry::first_slider(root.get_subwindow_root(0));
+                let target = rect.origin() + (rect.width() * 52. / 127., rect.height() / 2.);
+                let at = (target.to_vec2() * scale).to_point();
+                drag(&mut root, at, at);
+                pump(&mut root, &mut app, true);
+                assert_eq!(app.editor.session.brush.diameter, 53);
             }
             let (layers, _) = root.redraw();
             let VisualLayerKind::Scene(scene) = &layers.root_layer().unwrap().kind else {

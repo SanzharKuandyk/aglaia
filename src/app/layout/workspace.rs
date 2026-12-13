@@ -1,7 +1,3 @@
-use std::ops::RangeInclusive;
-
-use xilem::masonry::properties::{ThumbRadius, TrackThickness};
-
 use crate::app::reference;
 
 use super::*;
@@ -129,33 +125,6 @@ fn locked(app: &App) -> bool {
         || app.editor.busy()
 }
 
-fn parameter(
-    name: Option<&'static str>,
-    value: u32,
-    range: RangeInclusive<u32>,
-    unit: &'static str,
-    change: fn(&mut App, u32),
-    locked: bool,
-) -> impl WidgetView<App> {
-    flex_row((
-        name.map(|text| label(text).text_size(12.).color(MUTED)),
-        slider(
-            *range.start() as f64,
-            *range.end() as f64,
-            value as f64,
-            move |a: &mut App, n| change(a, n.round() as u32),
-        )
-        .disabled(locked)
-        .step(1.)
-        .prop(TrackThickness(6.px()))
-        .prop(ThumbRadius(7.px()))
-        .height(SLIDER_HEIGHT.px())
-        .flex(1.),
-        sized_box(label(format!("{value}{unit}")).text_size(12.).color(FG)).width(43.px()),
-    ))
-    .gap(6.px())
-}
-
 fn history_button(
     glyph: Icon,
     name: &'static str,
@@ -278,14 +247,13 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
             size.then(|| {
-                sized_box(parameter(
-                    labels.then_some("Size"),
-                    brush.diameter,
-                    1..=128,
-                    " px",
-                    |a, v| a.editor.session.brush.diameter = v,
-                    locked(app),
-                ))
+                sized_box(
+                    scrub("Size", brush.diameter, 1..=128, " px", |a, v| {
+                        a.editor.session.brush.diameter = v
+                    })
+                    .disabled(locked(app))
+                    .height(SLIDER_HEIGHT.px()),
+                )
                 .width(width.px())
             }),
             size.then(|| {
@@ -297,14 +265,13 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
             (!erasing).then(|| {
-                sized_box(parameter(
-                    labels.then_some("Opacity"),
-                    brush.opacity as u32,
-                    1..=100,
-                    "%",
-                    |a, v| a.editor.session.brush.opacity = v as u8,
-                    locked(app),
-                ))
+                sized_box(
+                    scrub("Opacity", brush.opacity as u32, 1..=100, "%", |a, v| {
+                        a.editor.session.brush.opacity = v as u8
+                    })
+                    .disabled(locked(app))
+                    .height(SLIDER_HEIGHT.px()),
+                )
                 .width(width.px())
             }),
             (tool == Tool::Brush && available >= 760.)

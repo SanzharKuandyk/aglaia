@@ -121,7 +121,7 @@ fn legacy_catalog_order_is_independent_of_the_current_shelf() {
         writeln!(data, "{name}\tRound\t16\t100\t100\t70\t0\tBalanced").unwrap();
     }
     let shelf = Shelf::decode(&data).unwrap();
-    assert_eq!(shelf.active().name, "Graphite");
+    assert_eq!(shelf.active().name, "Pencil");
     assert_eq!(shelf.entries().len(), Shelf::default().entries().len() + 1);
     assert_eq!(shelf.entries().last().unwrap().name, "Personal");
 }

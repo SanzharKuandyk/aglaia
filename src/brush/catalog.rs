@@ -17,7 +17,7 @@ pub fn starters() -> Vec<Recipe> {
     use Tip::*;
     // Size, opacity, hardness, pressure response, tooth, smoothing.
     let presets = [
-        ("Graphite", Pencils, Pencil, [8, 85, 62, 68, 68, 12]),
+        ("Pencil", Pencils, Pencil, [8, 85, 62, 68, 68, 12]),
         ("Round", Paint, Round, [16, 100, 100, 70, 0, 0]),
         ("Ink nib", Ink, Nib, [12, 100, 100, 98, 0, 54]),
         ("Dry charcoal", Dry, Pencil, [33, 94, 88, 45, 97, 0]),

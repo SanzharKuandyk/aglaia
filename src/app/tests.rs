@@ -179,7 +179,7 @@ fn store_new_brush_and_reopen_library_with_current_color() {
 fn reset_size_keeps_recipe_ink_opacity_and_other_brush_sizes() {
     let mut app = App::new();
     let recipe = app.shelf.active().clone();
-    assert_eq!(recipe.name, "Graphite");
+    assert_eq!(recipe.name, "Pencil");
     assert_eq!(app.editor.session.brush, recipe.brush);
     app.dispatch(Command::Larger);
     app.select_brush(1);

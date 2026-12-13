@@ -111,19 +111,10 @@ fn controls(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
         control("Right", !left, |a| a.edit_layout(|d| d.spec.left = false)),
     ))
     .gap(6.px());
-    let size = flex_row((
-        label("Width").text_size(12.).color(FG),
-        slider(
-            f64::from(*DOCK_WIDTH.start()),
-            f64::from(*DOCK_WIDTH.end()),
-            f64::from(width),
-            |a: &mut App, n| a.edit_layout(|d| d.spec.width = n.round() as u16),
-        )
-        .step(1.)
-        .flex(1.),
-        label(format!("{width} px")).text_size(12.).color(MINT),
-    ))
-    .gap(8.px());
+    let range = u32::from(*DOCK_WIDTH.start())..=u32::from(*DOCK_WIDTH.end());
+    let size = scrub("Width", u32::from(width), range, " px", |a, n| {
+        a.edit_layout(|d| d.spec.width = n as u16)
+    });
     let hint = if !draft.error.is_empty() {
         draft.error
     } else if draft.deleting {
@@ -212,22 +203,22 @@ fn panel_size(draft: &LayoutDraft) -> Box<AnyWidgetView<App>> {
             spec.wheel_px,
             *LayoutSpec::WHEEL.start(),
             *LayoutSpec::WHEEL.end(),
-            4.,
-            "px",
+            4,
+            " px",
         ),
         Panel::Brushes => (
             u16::from(spec.brush_rows),
             u16::from(*LayoutSpec::ROWS.start()),
             u16::from(*LayoutSpec::ROWS.end()),
-            1.,
-            "rows",
+            1,
+            " rows",
         ),
         Panel::Layers => (
             u16::from(spec.layer_rows),
             u16::from(*LayoutSpec::LAYER_ROWS.start()),
             u16::from(*LayoutSpec::LAYER_ROWS.end()),
-            1.,
-            "rows min",
+            1,
+            " rows",
         ),
     };
     let set = move |a: &mut App, n: u16| {
@@ -237,28 +228,19 @@ fn panel_size(draft: &LayoutDraft) -> Box<AnyWidgetView<App>> {
             Panel::Layers => d.spec.layer_rows = n as u8,
         })
     };
-    let amount = if value == 0 {
-        "Auto".to_owned()
-    } else {
-        format!("{value} {unit}")
-    };
-    flex_col((
-        flex_row((
-            label(format!("{}   ·   {amount}", panel.label()))
-                .text_size(12.)
-                .color(AMBER),
-            FlexSpacer::Flex(1.),
-            control("Auto", value == 0, move |a| set(a, 0)),
-        )),
-        slider(
-            f64::from(min),
-            f64::from(max),
-            f64::from(value.max(min)),
-            move |a: &mut App, n| set(a, n.round() as u16),
+    flex_row((
+        scrub(
+            panel.label(),
+            u32::from(value.max(min)),
+            u32::from(min)..=u32::from(max),
+            unit,
+            move |a, n| set(a, n as u16),
         )
-        .step(step),
+        .automatic(value == 0)
+        .step(step)
+        .flex(1.),
+        control("Auto", value == 0, move |a| set(a, 0)),
     ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(4.px())
+    .gap(6.px())
     .boxed()
 }

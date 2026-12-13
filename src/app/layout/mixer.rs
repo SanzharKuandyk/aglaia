@@ -12,16 +12,10 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .zip(ink)
         .enumerate()
         .map(|(index, (name, value))| {
-            flex_row((
-                sized_box(label(name).text_size(13.).color(MUTED)).width(46.px()),
-                slider(0., 255., f64::from(value), move |app: &mut App, next| {
-                    app.editor.session.brush.ink[index] = next.round() as u8;
-                })
-                .step(1.)
-                .flex(1.),
-                sized_box(label(value.to_string()).text_size(13.).color(FG)).width(29.px()),
-            ))
-            .gap(9.px())
+            scrub(name, u32::from(value), 0..=255, "", move |app, next| {
+                app.editor.session.brush.ink[index] = next as u8;
+            })
+            .height(24.px())
         })
         .collect::<Vec<_>>();
 
@@ -145,10 +139,7 @@ fn swatch(
     .height(35.px())
     .padding(0.px())
     .background_color(Color::from_rgb8(r, g, b))
-    .border(
-        if selected { FG } else { RAISED },
-        if selected { 2.px() } else { 1.px() },
-    )
+    .border(if selected { MINT } else { RAISED }, 1.px())
     .corner_radius(6.px())
 }
 

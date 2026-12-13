@@ -138,28 +138,18 @@ fn response(app: &App) -> impl WidgetView<App> + use<> {
     .into_iter()
     .enumerate()
     .map(|(i, (label_text, value, range))| {
-        flex_row((
-            label(label_text).text_size(12.).color(FG),
-            slider(
-                f64::from(*range.start()),
-                f64::from(*range.end()),
-                f64::from(value),
-                move |a: &mut App, v| {
-                    let mut curve = a.pen.draft.curve.controls();
-                    if i == 0 {
-                        curve.midpoint = v.round() as u8
-                    } else {
-                        curve.full = v.round() as u8
-                    }
-                    a.pen.draft.curve = Response::Custom(curve);
-                    a.notice.clear();
-                },
-            )
-            .step(1.)
-            .flex(1.),
-            label(format!("{value}%")).text_size(12.).color(MINT),
-        ))
-        .gap(6.px())
+        let range = u32::from(*range.start())..=u32::from(*range.end());
+        scrub(label_text, u32::from(value), range, "%", move |a, v| {
+            let mut curve = a.pen.draft.curve.controls();
+            if i == 0 {
+                curve.midpoint = v as u8
+            } else {
+                curve.full = v as u8
+            }
+            a.pen.draft.curve = Response::Custom(curve);
+            a.notice.clear();
+        })
+        .height(22.px())
         .flex(1.)
     })
     .collect::<Vec<_>>();

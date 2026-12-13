@@ -10,7 +10,7 @@ use xilem::{
     style::Style,
     view::{
         FlexExt, FlexSpacer, ZStackExt, button, flex_col, flex_row, label, portal, resize_observer,
-        sized_box, slider, zstack,
+        sized_box, zstack,
     },
 };
 
@@ -33,6 +33,7 @@ mod icons;
 mod layouts;
 mod library;
 mod mixer;
+mod scrub;
 mod studio;
 mod tablet;
 #[cfg(test)]
@@ -43,6 +44,7 @@ mod workspace;
 
 pub(super) use frame::FrameForm;
 use icons::{Icon, icon};
+use scrub::scrub;
 pub(super) use studio::PreviewCache;
 pub(super) use try_brush::TestPad;
 
@@ -364,16 +366,33 @@ fn quick_keys(app: &App, keys: &QuickKeysState) -> impl WidgetView<App> + use<> 
 
 pub(crate) fn theme() -> DefaultProperties {
     use xilem::masonry::{
-        properties::{ThumbColor, ThumbRadius, TrackColor, TrackThickness},
-        widgets::Slider,
+        core::{PropertyStack, Selector},
+        properties::{Background, BorderColor, SelectionColor},
+        widgets::{Button, TextInput},
     };
     let mut theme = xilem::masonry::theme::default_property_set();
-    theme.insert::<Slider, _>(TrackThickness(3.px()));
-    theme.insert::<Slider, _>(TrackColor {
-        active: MINT,
-        inactive: Color::from_rgb8(69, 73, 80),
-    });
-    theme.insert::<Slider, _>(ThumbColor(MINT));
-    theme.insert::<Slider, _>(ThumbRadius(5.px()));
+    let focus = Selector::new().with_focused(true);
+    let accent = BorderColor {
+        color: Color::from_rgb8(78, 139, 124),
+    };
+    let mut buttons = PropertyStack::new();
+    buttons.push_layer(
+        Selector::new().with_hovered(true),
+        BorderColor {
+            color: MUTED.with_alpha(0.4),
+        },
+    );
+    buttons.push_layer(focus.clone(), accent);
+    buttons.push_layer(Selector::new().with_active(true), Background::Color(ACTIVE));
+    buttons.push_layer(Selector::new().with_disabled(true), Background::Color(BASE));
+    theme.insert_stack::<Button>(buttons);
+    let mut fields = PropertyStack::new();
+    fields.push_layer(
+        Selector::classes(&["#unfocused"]),
+        SelectionColor { color: RAISED },
+    );
+    fields.push_layer(focus, accent);
+    fields.push_layer(Selector::new().with_disabled(true), Background::Color(BASE));
+    theme.insert_stack::<TextInput>(fields);
     theme
 }

@@ -6,17 +6,77 @@ use xilem::{
     masonry::{
         core::{
             TextEvent, Widget, WidgetRef,
-            keyboard::{Key, NamedKey},
+            keyboard::{Key, Modifiers, NamedKey},
         },
-        widgets::{Button, SizedBox, Slider},
+        widgets::{Button, SizedBox},
     },
     style::Background,
     tokio::runtime::Builder,
 };
 
-use crate::config::DOCK_WIDTH;
+use crate::{config::DOCK_WIDTH, editor::Tool};
 
-use super::{App, Intent, Layouts, NewLayer, Overlay, PANEL, drag, mount};
+use super::super::scrub::Scrubber;
+use super::{App, Intent, Layouts, NewLayer, Overlay, PANEL, drag, drag_with_modifiers, mount};
+
+pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
+    bounds(find_widget(tree, &|w| w.downcast::<Scrubber>().is_some()).unwrap())
+}
+
+#[test]
+fn edit_brush_size_without_leaking_canvas_shortcuts() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let rect = first_slider(root.get_subwindow_root(0));
+    let number = Point::new(rect.x1 - 14., rect.center().y);
+    for (digits, finish, expected) in [
+        ("53", NamedKey::Enter, 53),
+        ("2", NamedKey::Escape, 53),
+        ("999", NamedKey::Enter, 128),
+    ] {
+        drag(&mut root, number, number);
+        pump(&mut root, &mut app, true);
+        let original = app.editor.session.brush.diameter;
+        for c in digits.chars().chain(['e']) {
+            root.handle_text_event(TextEvent::key_down(Key::Character(c.to_string())));
+            pump(&mut root, &mut app, true);
+            assert_eq!(app.editor.session.brush.diameter, original);
+            assert_eq!(app.editor.tool(), Tool::Brush);
+        }
+        root.handle_text_event(TextEvent::key_down(Key::Named(finish)));
+        pump(&mut root, &mut app, true);
+        assert_eq!(app.editor.session.brush.diameter, expected);
+    }
+    assert!(!app.dirty());
+}
+
+#[test]
+fn fine_drag_preserves_the_origin_and_leaves_navigation_keys_available() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let rect = first_slider(root.get_subwindow_root(0));
+    let initial = app.editor.session.brush.diameter;
+    let origin = rect.center();
+    drag_with_modifiers(
+        &mut root,
+        origin,
+        origin + (rect.width() / 2., 0.),
+        Modifiers::SHIFT,
+    );
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.brush.diameter, initial + 6);
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::ArrowLeft)));
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.brush.diameter, initial + 5);
+    app.editor.canvas.angle = 1.;
+    root.handle_text_event(TextEvent::key_down(Key::Character("9".into())));
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.canvas.angle, 0.);
+}
 
 #[test]
 fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
@@ -34,7 +94,7 @@ fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
         let slider = |after: f64| {
             bounds(
                 find_widget(tree, &|w| {
-                    w.downcast::<Slider>().is_some()
+                    w.downcast::<Scrubber>().is_some()
                         && bounds(w).x0 > after
                         && bounds(w).y1 <= canvas.y0
                 })

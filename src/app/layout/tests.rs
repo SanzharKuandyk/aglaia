@@ -15,7 +15,7 @@ use xilem::{
         core::{
             PointerButtonEvent, PointerEvent, PointerState, PointerUpdate, TextEvent, Widget,
             WidgetRef,
-            keyboard::{Key, NamedKey},
+            keyboard::{Key, Modifiers, NamedKey},
             pointer::{PointerId, PointerInfo, PointerType},
         },
     },
@@ -84,12 +84,19 @@ fn inspect_visible(
 }
 
 fn drag(root: &mut RenderRoot, start: Point, end: Point) {
+    drag_with_modifiers(root, start, end, Modifiers::default());
+}
+
+fn drag_with_modifiers(root: &mut RenderRoot, start: Point, end: Point, modifiers: Modifiers) {
     let pointer = PointerInfo {
         pointer_id: Some(PointerId::PRIMARY),
         persistent_device_id: None,
         pointer_type: PointerType::Mouse,
     };
-    let mut state = PointerState::default();
+    let mut state = PointerState {
+        modifiers,
+        ..Default::default()
+    };
     let button = Some(PointerButton::Primary);
     state.position = PhysicalPosition::new(start.x, start.y);
     root.handle_pointer_event(PointerEvent::Move(PointerUpdate {
@@ -275,7 +282,7 @@ fn exercise_ui(timed: bool) {
             drag(&mut root, next, next);
             pump(&mut root, &mut app);
             assert_eq!(app.shelf.dock_category(), Some(Category::Ink));
-            assert_eq!(app.shelf.active().name, "Graphite");
+            assert_eq!(app.shelf.active().name, "Pencil");
             controls.clear();
             inspect(root.get_subwindow_root(0), bounds, &mut controls);
             assert!(controls.iter().any(|(name, _)| name == "Ink nib"));
@@ -436,7 +443,7 @@ fn exercise_ui(timed: bool) {
                 let pencil = samples[0].1.center();
                 drag(&mut root, pencil, pencil);
                 pump(&mut root, &mut app);
-                assert_eq!(app.shelf.active().name, "Graphite");
+                assert_eq!(app.shelf.active().name, "Pencil");
                 app.dispatch(Brushes);
                 pump(&mut root, &mut app);
                 controls.clear();
@@ -450,7 +457,7 @@ fn exercise_ui(timed: bool) {
                 drag(&mut root, hair, hair);
                 pump(&mut root, &mut app);
                 assert_eq!(app.shelf.category, Some(Category::Hair));
-                assert_eq!(app.shelf.active().name, "Graphite");
+                assert_eq!(app.shelf.active().name, "Pencil");
                 controls.clear();
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
                 let silk = controls

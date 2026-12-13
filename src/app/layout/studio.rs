@@ -43,20 +43,15 @@ fn adjust(app: &mut App, change: impl FnOnce(&mut Brush)) {
 fn parameter(
     name: &'static str,
     value: u32,
-    lo: f64,
-    hi: f64,
+    lo: u32,
+    hi: u32,
     change: fn(&mut Brush, u32),
 ) -> impl WidgetView<App> {
-    flex_row((
-        sized_box(label(name).text_size(13.).color(MUTED)).width(88.px()),
-        slider(lo, hi, value as f64, move |app: &mut App, v| {
-            adjust(app, |b| change(b, v.round() as u32))
-        })
-        .step(1.)
-        .flex(1.),
-        sized_box(label(value.to_string()).text_size(13.).color(FG)).width(32.px()),
-    ))
-    .gap(12.px())
+    let unit = if name == "Size" { " px" } else { "%" };
+    scrub(name, value, lo..=hi, unit, move |app, next| {
+        adjust(app, |b| change(b, next))
+    })
+    .height(22.px())
 }
 
 // Give the first and last dabs room to taper. One sine wave shows a
@@ -133,8 +128,8 @@ pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> 
 
 pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
     let tips = [
-        (Tip::Round, "Round"),
         (Tip::Pencil, "Pencil"),
+        (Tip::Round, "Round"),
         (Tip::Nib, "Nib"),
         (Tip::Wash, "Wash"),
         (Tip::Flat, "Flat"),
@@ -210,22 +205,20 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                     .corner_radius(8.px())
                     .boxed()
             },
-            parameter("Size · px", brush.diameter, 1., 128., |b, v| {
-                b.diameter = v
-            }),
-            parameter("Opacity", brush.opacity as u32, 1., 100., |b, v| {
+            parameter("Size", brush.diameter, 1, 128, |b, v| b.diameter = v),
+            parameter("Opacity", brush.opacity as u32, 1, 100, |b, v| {
                 b.opacity = v as u8
             }),
-            parameter("Hardness", brush.hardness as u32, 0., 100., |b, v| {
+            parameter("Hardness", brush.hardness as u32, 0, 100, |b, v| {
                 b.hardness = v as u8
             }),
-            parameter("Pressure", brush.sensitivity as u32, 0., 100., |b, v| {
+            parameter("Pressure", brush.sensitivity as u32, 0, 100, |b, v| {
                 b.sensitivity = v as u8
             }),
-            parameter("Grain", brush.grain as u32, 0., 100., |b, v| {
+            parameter("Grain", brush.grain as u32, 0, 100, |b, v| {
                 b.grain = v as u8
             }),
-            parameter("Stabilize", brush.smoothing as u32, 0., 100., |b, v| {
+            parameter("Stabilize", brush.smoothing as u32, 0, 100, |b, v| {
                 b.smoothing = v as u8
             }),
             flex_row(quality).gap(6.px()),
