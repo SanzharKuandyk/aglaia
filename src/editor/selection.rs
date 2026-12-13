@@ -1,5 +1,6 @@
 //! Selection coverage at pixel centers. Masks store crossing positions per row.
 use std::sync::Arc;
+
 use xilem::kurbo::{BezPath, Point, Rect, Shape};
 
 #[derive(Clone, Debug)]
@@ -7,11 +8,13 @@ pub struct Selection {
     pub bounds: Rect,
     polygon: Option<Arc<Mask>>,
 }
+
 #[derive(Debug)]
 struct Mask {
     outline: BezPath,
     rows: Vec<Vec<i32>>,
 }
+
 impl From<Rect> for Selection {
     fn from(bounds: Rect) -> Self {
         Self {

@@ -40,6 +40,7 @@ impl InkPath {
             bounds: bounds.inflate(margin, margin),
         })
     }
+
     pub fn moved(&self, by: Vec2) -> Result<Self, &'static str> {
         Self::new(
             self.points.iter().map(|p| *p + by).collect(),
@@ -47,6 +48,7 @@ impl InkPath {
             self.color,
         )
     }
+
     fn segments(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
         self.points.iter().copied().zip(
             self.points
@@ -56,6 +58,7 @@ impl InkPath {
                 .chain(self.points.last().copied()),
         )
     }
+
     pub fn hit(&self, p: Point, tolerance: f64) -> bool {
         let radius = self.width as f64 * 0.5 + tolerance;
         self.bounds.inflate(tolerance, tolerance).contains(p)
@@ -97,6 +100,7 @@ impl InkPath {
         }
     }
 }
+
 fn distance(p: Point, a: Point, b: Point) -> f64 {
     let delta = b - a;
     let t = ((p - a).dot(delta) / delta.hypot2().max(f64::EPSILON)).clamp(0., 1.);
