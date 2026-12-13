@@ -63,6 +63,7 @@ impl CanvasView {
                 PointerCursor::Icon(CursorIcon::Crosshair)
             }
             Tool::Eraser => PointerCursor::Eraser(radius, prefs.scheme.palette().accent),
+            Tool::Zoom => PointerCursor::Icon(CursorIcon::ZoomIn),
             Tool::Hand => PointerCursor::Icon(CursorIcon::Grab),
             Tool::Rotate => PointerCursor::Icon(CursorIcon::AllScroll),
             Tool::Object => PointerCursor::Icon(CursorIcon::Move),

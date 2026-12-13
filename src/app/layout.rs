@@ -31,6 +31,7 @@ mod layouts;
 mod library;
 mod mixer;
 mod palette;
+mod playback;
 mod quick_keys;
 mod scrub;
 mod settings;
@@ -118,12 +119,16 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Tablet => Some(tablet::content(app).boxed()),
         Overlay::Colors => Some(mixer::content(app).boxed()),
         Overlay::Reference => Some(super::reference::dialog_view(app).boxed()),
+        Overlay::Timelapse(preview) => Some(playback::dialog_view(app, preview).boxed()),
         Overlay::Timeline => Some(dialogs::timeline(app).boxed()),
         Overlay::Rename => Some(dialogs::rename(app).boxed()),
         Overlay::Resize => Some(frame::dialog_view(app).boxed()),
         Overlay::LayerMenu => Some(dialogs::layers().boxed()),
         Overlay::Studio(brush) => Some(studio::content(app, *brush).boxed()),
         Overlay::Export => Some(library::export(app).boxed()),
+        Overlay::RemoveProject(location) => {
+            Some(home::remove_dialog(app, location.as_ref()).boxed())
+        }
         Overlay::Project(_) => Some(library::project(app).boxed()),
         Overlay::Library => Some(library::content(app).boxed()),
         Overlay::New => Some(new_document(app).boxed()),

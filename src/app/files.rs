@@ -12,7 +12,7 @@ impl App {
         let command = match job {
             Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
-            Request::Relocate(..) => Command::Save,
+            Request::Relocate(..) | Request::DeleteProject(_) => Command::Save,
             Request::WriteCatalog(_)
             | Request::WriteLayouts(_)
             | Request::WriteDisplay(_)
@@ -64,7 +64,7 @@ impl App {
         self.editor.canvas.resize(size);
         self.editor.session.brush = brush;
         self.editor.session.eraser_override_px = eraser;
-        self.saved_revision = 0;
+        self.saved_revision = Some(0);
         self.private_origin = false;
         self.target = target;
         self.home_preview = false;
@@ -104,6 +104,7 @@ impl App {
                     self.notice = "Home changes could not be saved".into();
                 }
             }
+            Reply::DeletedProject(location) => self.project_deleted(&location),
             Reply::Relocated(from, to) => self.relocated(from, to),
             Reply::DisplayLoaded(result) => self.display_loaded(result),
             Reply::DisplayWritten(result) => self.display_written(result),
@@ -257,7 +258,7 @@ impl App {
                 self.notice = "Template saved. The current project is unchanged.".into()
             }
             Reply::Saved(revision, location) => {
-                self.saved_revision = revision;
+                self.saved_revision = Some(revision);
                 if let Location::Named { name, .. } = &location {
                     self.editor.session.document.name = name.clone();
                     self.home_preview = false;

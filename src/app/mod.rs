@@ -34,6 +34,7 @@ mod screens;
 mod tablet;
 #[cfg(test)]
 mod tests;
+mod timelapse;
 mod training;
 mod widgets;
 
@@ -100,12 +101,14 @@ enum Overlay {
     ReviewPractice,
     SavePractice,
     Timeline,
+    Timelapse(Box<timelapse::Preview>),
     Colors,
     Rename,
     LayerMenu,
     Layouts(LayoutDraft),
     Library,
     Project(Option<Location>),
+    RemoveProject(Option<Location>),
     Export,
     Keys(QuickKeys),
     Confirm(Intent),
@@ -139,7 +142,7 @@ pub struct App {
     notice: String,
     jobs: Option<UnboundedSender<Request>>,
     pending: Option<Command>,
-    saved_revision: u64,
+    saved_revision: Option<u64>,
     target: Option<Location>,
     library: Library,
     collection: Collection,
@@ -227,7 +230,7 @@ impl App {
             notice: String::new(),
             jobs: None,
             pending: None,
-            saved_revision: 0,
+            saved_revision: Some(0),
             target: None,
             library: Library::default(),
             collection: Collection::default(),
@@ -340,7 +343,7 @@ impl App {
     }
 
     fn dirty(&self) -> bool {
-        self.editor.session.revision() != self.saved_revision
+        Some(self.editor.session.revision()) != self.saved_revision
     }
 
     fn select_brush(&mut self, index: usize) {

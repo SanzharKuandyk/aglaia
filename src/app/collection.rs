@@ -74,6 +74,50 @@ impl App {
         self.store_catalog();
     }
 
+    pub(super) fn confirm_removal(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        match &self.overlay {
+            Overlay::RemoveProject(Some(location)) => {
+                self.submit(Request::DeleteProject(location.clone()));
+            }
+            Overlay::RemoveProject(None) => {
+                for entry in &mut self.collection.catalog.entries {
+                    entry.hidden = true;
+                }
+                self.collection.reset_view();
+                self.home_preview = false;
+                self.overlay = Overlay::None;
+                self.store_catalog();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn project_deleted(&mut self, location: &Location) {
+        self.collection
+            .catalog
+            .entries
+            .retain(|e| !e.location.same_file(location));
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|target| target.same_file(location))
+        {
+            // Keep the open drawing recoverable. Even revision zero now needs
+            // a save, and Ctrl+S must never recreate a deleted project silently.
+            self.target = None;
+            self.saved_revision = None;
+            self.home_preview = false;
+            self.notice = "File deleted. The open canvas is now unsaved.".into();
+        }
+        if matches!(self.overlay, Overlay::RemoveProject(_)) {
+            self.overlay = Overlay::None;
+        }
+        self.store_catalog();
+    }
+
     pub(super) fn toggle_hidden(&mut self, location: &Location) {
         if let Some(entry) = self
             .collection

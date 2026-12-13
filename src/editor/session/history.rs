@@ -15,6 +15,7 @@ use super::paths::PathEdit;
 
 pub(super) type Patch = BTreeMap<TileKey, Option<Tile>>;
 
+#[derive(Clone)]
 pub(super) enum Change {
     Pixels(LayerId, Patch),
     Visibility(LayerId),
@@ -95,6 +96,64 @@ impl Change {
                 detached: Some(l), ..
             } => l.tile_count() * TILE_BYTES + l.point_count() * size_of::<Point>(),
             _ => 0,
+        }
+    }
+}
+
+/// A view of the retained edits. Each exchange is its own inverse, so
+/// scrubbing needs one working document and no per-frame pixel copies.
+pub struct Replay {
+    pub document: Document,
+    active: LayerId,
+    edits: Vec<(&'static str, Change)>,
+    position: usize,
+}
+
+impl Replay {
+    pub fn len(&self) -> usize {
+        self.edits.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.edits.is_empty()
+    }
+
+    pub fn label(&self) -> &'static str {
+        if self.position == 0 {
+            "Start"
+        } else {
+            self.edits[self.position - 1].0
+        }
+    }
+
+    pub fn seek(&mut self, frame: usize) {
+        let target = frame.min(self.len());
+        while self.position > target {
+            self.position -= 1;
+            self.edits[self.position]
+                .1
+                .exchange(&mut self.document, &mut self.active);
+        }
+        while self.position < target {
+            self.edits[self.position]
+                .1
+                .exchange(&mut self.document, &mut self.active);
+            self.position += 1;
+        }
+    }
+}
+
+impl super::Session {
+    pub fn replay(&self) -> Replay {
+        let edits = &self.history.undo;
+        Replay {
+            document: self.document.clone(),
+            active: self.active,
+            position: edits.len(),
+            edits: edits
+                .iter()
+                .map(|entry| (entry.label, entry.change.clone()))
+                .collect(),
         }
     }
 }

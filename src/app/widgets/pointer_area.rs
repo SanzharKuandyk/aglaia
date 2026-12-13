@@ -204,6 +204,10 @@ impl PointerArea {
             {
                 Some(ctx.local_position(event.current.position))
             }
+            // A tablet can stop sending positions after lift. Do not leave
+            // a stamp at the last contact while a toolbar edits the diameter.
+            PointerEvent::Up(event) if event.pointer.pointer_type != PointerType::Mouse => None,
+            PointerEvent::Scroll(event) => Some(ctx.local_position(event.state.position)),
             PointerEvent::Down(event) | PointerEvent::Up(event)
                 if pen || event.pointer.pointer_type != PointerType::Touch =>
             {

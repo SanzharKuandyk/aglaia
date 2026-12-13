@@ -27,6 +27,7 @@ pub use location::Location;
 pub enum Request {
     WriteCatalog(String),
     Relocate(Location, Location),
+    DeleteProject(Location),
     WriteDisplay(String),
     WriteTools(String),
     WriteLayouts(String),
@@ -61,6 +62,7 @@ pub enum Reply {
     CatalogLoaded(io::Result<Catalog>),
     CatalogWritten(io::Result<()>),
     Relocated(Location, Location),
+    DeletedProject(Location),
     DisplayLoaded(io::Result<String>),
     DisplayWritten(io::Result<()>),
     ToolsLoaded(io::Result<String>),
@@ -124,6 +126,10 @@ impl Request {
     fn execute(self) -> io::Result<Reply> {
         match self {
             Self::WriteCatalog(text) => Ok(Reply::CatalogWritten(Catalog::write(&text))),
+            Self::DeleteProject(location) => {
+                fs::remove_file(location.path(&directory()?))?;
+                Ok(Reply::DeletedProject(location))
+            }
             Self::Relocate(from, to) => match from.relocate(&to, &directory()?) {
                 Ok(()) => Ok(Reply::Relocated(from, to)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {

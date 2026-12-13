@@ -8,6 +8,8 @@ use xilem::{
     masonry::widgets::Label,
 };
 
+use crate::config::TOOL_DIAMETER;
+
 use super::{App, accent};
 
 mod geometry;
@@ -34,7 +36,18 @@ impl Scale {
     }
 
     fn fraction(self, value: u32) -> f64 {
-        f64::from(value - self.min) / f64::from(self.max - self.min)
+        let linear = f64::from(value - self.min) / f64::from(self.max - self.min);
+        if self.diameter() {
+            linear.cbrt()
+        } else {
+            linear
+        }
+    }
+
+    // Reserve half the rail for fine tips up to 65 px. Numeric entry,
+    // label dragging and keyboard adjustments still use exact pixels.
+    fn diameter(self) -> bool {
+        self.unit == " px" && (self.min..=self.max) == TOOL_DIAMETER
     }
 
     fn format(self, value: u32) -> String {

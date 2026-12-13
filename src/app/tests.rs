@@ -565,3 +565,66 @@ fn editor_preferences_survive_document_replacement() {
     session.undo();
     assert_eq!(session.current_layer().opacity, 80);
 }
+
+#[test]
+fn drag_zoom_anchors_the_pen_and_never_draws() {
+    use super::root::AppEvents;
+    use super::widgets::PointerAreaAction::*;
+    use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers};
+
+    let mut app = App::new();
+    app.editor.canvas.resize(Size::new(800., 600.));
+    let point = Point::new(210., 200.);
+    let zoom = app.editor.canvas.viewport.zoom();
+    let anchor = app.editor.canvas.document_point(point);
+    let key = |state| {
+        AppEvents::KeyboardEvent(KeyboardEvent {
+            code: Code::Space,
+            key: Key::Character(" ".into()),
+            state,
+            modifiers: Modifiers::CONTROL,
+            ..Default::default()
+        })
+    };
+    assert!(app.event(key(KeyState::Down)));
+    app.pointer(Pressed {
+        point,
+        pressure: 1.,
+    });
+    app.pointer(Moved {
+        point: point + (180., 0.),
+        pressure: 1.,
+    });
+    assert!((app.editor.canvas.viewport.zoom() - zoom * 2.).abs() < 1e-6);
+    assert!(app.editor.canvas.document_point(point).distance(anchor) < 1e-6);
+    app.event(key(KeyState::Up));
+    app.pointer(Released {
+        point,
+        pressure: 1.,
+    });
+    assert!(!app.dirty() && !app.editor.busy());
+}
+
+#[test]
+fn removing_recents_is_reversible_and_deleting_detaches_the_open_target() {
+    let mut app = App::new();
+    let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
+    app.jobs = Some(tx);
+    app.collection.catalog.visit(&Location::Quick, None);
+    app.target = Some(Location::Quick);
+    app.overlay = Overlay::RemoveProject(None);
+    app.confirm_removal();
+    assert!(rx.try_recv().is_err());
+    assert!(app.collection.catalog.entries[0].hidden);
+    app.toggle_hidden(&Location::Quick);
+    assert!(!app.collection.catalog.entries[0].hidden);
+    app.overlay = Overlay::RemoveProject(Some(Location::Quick));
+    app.confirm_removal();
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Request::DeleteProject(Location::Quick))
+    ));
+    assert!(app.target.is_some());
+    app.receive(Reply::DeletedProject(Location::Quick));
+    assert!(app.target.is_none() && app.dirty() && app.collection.catalog.entries.is_empty());
+}

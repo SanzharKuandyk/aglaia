@@ -68,7 +68,7 @@ fn edit_brush_size_without_leaking_canvas_shortcuts() {
     for (digits, finish, expected) in [
         ("53", NamedKey::Enter, 53),
         ("2", NamedKey::Escape, 53),
-        ("999", NamedKey::Enter, 128),
+        ("999", NamedKey::Enter, 512),
     ] {
         drag(&mut root, number, number);
         pump(&mut root, &mut app, true);
@@ -126,7 +126,10 @@ fn label_scrubs_in_steps_and_a_thumb_grab_keeps_its_offset() {
     drag(&mut root, label, label + (9., 0.));
     pump(&mut root, &mut app, true);
     assert_eq!(app.editor.session.tool_diameter(), 11);
-    let edge = Point::new(rail.x0 + rail.width() * 10. / 127. + 4., rail.center().y);
+    let edge = Point::new(
+        rail.x0 + rail.width() * (10_f64 / 511.).cbrt() + 4.,
+        rail.center().y,
+    );
     drag(&mut root, edge, edge);
     pump(&mut root, &mut app, true);
     assert_eq!(app.editor.session.tool_diameter(), 11);
@@ -189,7 +192,8 @@ fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
                 "{width}: {rect:?}"
             );
             let at = Point::new(rail.center().x, rect.y1 - 3.);
-            drag(&mut root, at - (10., 0.), at);
+            // Start clear of the thumb so the rail uses absolute positioning.
+            drag(&mut root, Point::new(rail.x0 + 1., at.y), at);
             pump(&mut root, &mut app, true);
         }
         assert!((62..=67).contains(&app.editor.session.brush.diameter));

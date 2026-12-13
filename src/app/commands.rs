@@ -208,6 +208,7 @@ impl App {
             Line => s.tool = Tool::Line,
             Rotate | HoldRotate => s.tool = Tool::Rotate,
             HoldPick => s.tool = Tool::Picker,
+            HoldZoom => s.tool = Tool::Zoom,
             HoldPan => s.tool = Tool::Hand,
             Select => s.tool = Tool::Select,
             Deselect => s.selection = None,

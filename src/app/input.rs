@@ -143,6 +143,7 @@ impl App {
                 {
                     let held = match command {
                         Command::HoldRotate => Some(Tool::Rotate),
+                        Command::HoldZoom => Some(Tool::Zoom),
                         Command::HoldPan => Some(Tool::Hand),
                         Command::HoldPick => Some(Tool::Picker),
                         _ => None,

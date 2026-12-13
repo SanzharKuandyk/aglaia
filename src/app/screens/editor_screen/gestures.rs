@@ -16,6 +16,10 @@ pub(super) enum Gesture {
     #[default]
     Idle,
     Pan(Point),
+    DragZoom {
+        anchor: Point,
+        previous_x: f64,
+    },
     Rotate(Point),
     Line(Tool, Point, Point),
     Select(Point, Point),
@@ -114,6 +118,10 @@ impl EditorScreen {
         let inside = self.session.document.paint_bounds().contains(at);
         let layer = self.session.current_layer();
         match self.tool() {
+            Tool::Zoom => Ok(Gesture::DragZoom {
+                anchor: point,
+                previous_x: point.x,
+            }),
             Tool::Hand => Ok(Gesture::Pan(point)),
             Tool::Rotate => Ok(Gesture::Rotate(point)),
             Tool::Lasso => Ok(Gesture::Lasso(LassoTrace::new(at))),
@@ -181,6 +189,12 @@ impl EditorScreen {
         let zoom = self.canvas.viewport.zoom();
         let mut gesture = std::mem::take(&mut self.gesture);
         match &mut gesture {
+            DragZoom { anchor, previous_x } => {
+                const PIXELS_PER_DOUBLING: f64 = 180.;
+                let factor = ((point.x - *previous_x) / PIXELS_PER_DOUBLING).exp2();
+                self.canvas.zoom(*anchor, factor);
+                *previous_x = point.x;
+            }
             Pan(previous) => {
                 self.canvas.pan(point - *previous);
                 *previous = point;

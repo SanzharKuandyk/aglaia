@@ -100,7 +100,9 @@ impl Drag {
         const FINE_PIXELS_PER_STEP: f64 = 10.;
         match self.mode {
             Mode::Rail { offset } => {
-                f64::from(scale.min) + (x - offset - track.x0) / track.width() * span
+                let t = ((x - offset - track.x0) / track.width()).clamp(0., 1.);
+                let fraction = if scale.diameter() { t.powi(3) } else { t };
+                f64::from(scale.min) + fraction * span
             }
             Mode::Scrub => f64::from(self.initial) + delta * step / PIXELS_PER_STEP,
             Mode::Fine => f64::from(self.initial) + delta * step / FINE_PIXELS_PER_STEP,

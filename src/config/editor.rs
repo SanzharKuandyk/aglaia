@@ -80,7 +80,7 @@ fn partial_settings_inherit_defaults_and_invalid_files_are_rejected() {
         "dock_width_px=175",
         "dock_width_px=241",
         "eraser_diameter_px=0",
-        "eraser_diameter_px=129",
+        "eraser_diameter_px=513",
         "history_steps=0",
         "history_mib=18446744073709551615",
         "ellipse_error_px=NaN",

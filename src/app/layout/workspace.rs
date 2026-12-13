@@ -320,6 +320,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         .boxed()
     } else {
         let hint = match tool {
+            Tool::Zoom => "Drag right to zoom in · left to zoom out",
             Tool::Hand => "Drag to pan",
             Tool::Rotate => "Drag around the center",
             Tool::Select => "Drag a rectangle",
@@ -360,7 +361,8 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
         format!("Release to resume {:?}", s.tool)
     } else {
         format!(
-            "Hold    {}   Rotate       {}   Pan       {}   Pick",
+            "Hold   {} Zoom    {} Rotate    {} Pan    {} Pick",
+            key(HoldZoom),
             key(HoldRotate),
             key(HoldPan),
             key(HoldPick)

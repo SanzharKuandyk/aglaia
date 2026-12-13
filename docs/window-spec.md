@@ -37,7 +37,7 @@ Files starts in the active project's folder or the last successfully opened or s
 
 - Drag across the track to set a value directly. Grabbing the thumb preserves the distance from its center. Drag the label horizontally for one step per three logical pixels. Hold Shift before dragging for one step per ten logical pixels, even on short tracks.
 - Click the number, right-click the slider or press Enter on a focused slider. The field selects the current digits. Type or paste an integer. Enter, Tab or moving focus to another control commits the value, rounded to a valid step and clamped to the range. Escape cancels. An empty field preserves the previous value. Until entry opens, number keys stay available for shortcuts.
-- Arrow keys move one step, Shift plus an arrow moves ten steps and Home or End goes to a limit. Layer opacity ranges from 0–100%, brush opacity from 1–100%, and size from 1–128 px.
+- Arrow keys move one step, Shift plus an arrow moves ten steps and Home or End goes to a limit. Layer opacity ranges from 0–100%, brush opacity from 1–100%, and size from 1–512 px. Size uses a cubic curve so half the rail covers 1–65 px. Label drags and numeric entry stay linear.
 
 ## Canvas state table
 
@@ -74,6 +74,9 @@ The shared modal frame uses 20 px insets, 12 px corners, a dimmed backdrop and 3
 | Add layer | Layer plus or comma then T | 310 | Raster, vector ink, shadows or lights. Insert above active. The two lighting presets start at Multiply 55% and Screen 65%. |
 | Rename layer | Comma then N | 210 | Trim, validate 1–96 UTF-8 bytes and record one undoable edit. |
 | History | Comma then H | 448 | Two columns, nearest edits first. Choosing a step travels through that step. A new edit clears the redo branch. |
+| Timelapse | History → Timelapse | Up to 920 wide | Play the retained edits at eight steps per second. Seek to an edit, choose Mark start, seek again and choose Skip range. Both endpoints are skipped. Reset skips restores all frames. Done discards preview settings. |
+| Delete project | Home → Delete | 490 wide | Confirm permanent deletion of one project or quick draft. The open canvas remains unsaved if its file was deleted. |
+| Clear recent | Home → Clear recent | 490 wide | Confirm moving all listed projects to Hidden. Restore individual rows from Hidden. No project files are removed. |
 | End practice or save copy | Training footer | 254 | Review marks and return, save an independent private project or discard the sheet. A failed save retains the temporary drawing. |
 
 ## Shortcuts and macros

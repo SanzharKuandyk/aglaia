@@ -5,7 +5,7 @@ mod selection;
 mod session;
 
 pub use selection::Selection;
-pub use session::{FillJob, FillResult, Session};
+pub use session::{FillJob, FillResult, Replay, Session};
 
 // Guard against pathological work in a single input event, including at extreme zoom.
 const MAX_SEGMENT_PX: f64 = 32_768.;
@@ -15,6 +15,7 @@ pub enum Tool {
     Brush,
     Object,
     Hand,
+    Zoom,
     Eraser,
     Picker,
     Fill,

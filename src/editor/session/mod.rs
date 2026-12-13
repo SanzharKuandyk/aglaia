@@ -17,6 +17,7 @@ mod picking;
 mod region;
 mod stroke;
 
+pub use history::Replay;
 use history::{Change, History};
 pub use region::{FillJob, FillResult};
 use stroke::Stroke;
@@ -141,7 +142,9 @@ impl Session {
                 self.tool = Tool::Brush;
                 return Ok(());
             }
-            Tool::Hand | Tool::Rotate | Tool::Select | Tool::Object | Tool::Lasso => return Ok(()),
+            Tool::Zoom | Tool::Hand | Tool::Rotate | Tool::Select | Tool::Object | Tool::Lasso => {
+                return Ok(());
+            }
             Tool::Fill => return Ok(()),
             Tool::Line | Tool::Rectangle | Tool::Ellipse => {}
             Tool::Eraser => {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use xilem::kurbo::{Point, Rect, Vec2};
 
-use crate::brush::over;
+use crate::{brush::over, config::TOOL_DIAMETER};
 
 use super::WORLD_LIMIT;
 
@@ -22,7 +22,7 @@ pub struct InkPath {
 
 impl InkPath {
     pub fn new(points: Vec<Point>, width: u32, color: [u8; 4]) -> Result<Self, &'static str> {
-        if !(1..=128).contains(&width) || points.is_empty() || points.len() > MAX_PATH_POINTS {
+        if !TOOL_DIAMETER.contains(&width) || points.is_empty() || points.len() > MAX_PATH_POINTS {
             return Err("Invalid path size");
         }
         let mut bounds = Rect::from_points(points[0], points[0]);

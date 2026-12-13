@@ -34,8 +34,23 @@ fn render_workspace_offscreen() {
         pump(&mut root, &mut app, true);
         app.dispatch(NewLayer);
         for name in [
-            "editor", "close", "layout", "pad", "pressure", "studio", "mixer", "slider", "entry",
-            "eraser", "keys", "record", "macro", "settings", "home", "project",
+            "editor",
+            "close",
+            "layout",
+            "pad",
+            "pressure",
+            "studio",
+            "mixer",
+            "slider",
+            "entry",
+            "eraser",
+            "keys",
+            "record",
+            "macro",
+            "settings",
+            "timelapse",
+            "home",
+            "project",
         ] {
             app.overlay = Overlay::None;
             match name {
@@ -79,6 +94,7 @@ fn render_workspace_offscreen() {
                 "project" => {
                     app.edit_project(Some(app.collection.catalog.entries[0].location.clone()))
                 }
+                "timelapse" => app.show_replay(),
                 "settings" => app.dispatch(Settings),
                 "studio" => app.dispatch(Studio),
                 "mixer" => app.dispatch(Colors),
@@ -101,7 +117,8 @@ fn render_workspace_offscreen() {
             }
             if name == "slider" {
                 let rect = geometry::first_track(root.get_subwindow_root(0));
-                let target = rect.origin() + (rect.width() * 52. / 127., rect.height() / 2.);
+                let target =
+                    rect.origin() + (rect.width() * (52_f64 / 511.).cbrt(), rect.height() / 2.);
                 let at = (target.to_vec2() * scale).to_point();
                 drag(&mut root, at, at);
                 pump(&mut root, &mut app, true);

@@ -9,6 +9,7 @@ use xilem::{
 
 use crate::{
     brush::{Brush, Category, Quality, Tip},
+    config::TOOL_DIAMETER,
     document::Document,
     editor::Session,
 };
@@ -206,7 +207,9 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                     .corner_radius(8.px())
                     .boxed()
             },
-            parameter("Size", brush.diameter, 1, 128, |b, v| b.diameter = v),
+            parameter("Size", brush.diameter, 1, *TOOL_DIAMETER.end(), |b, v| {
+                b.diameter = v
+            }),
             parameter("Opacity", brush.opacity as u32, 1, 100, |b, v| {
                 b.opacity = v as u8
             }),

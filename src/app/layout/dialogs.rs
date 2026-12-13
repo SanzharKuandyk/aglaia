@@ -60,6 +60,7 @@ pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
             flex_row((
                 label("History").text_size(19.).color(FG),
                 label(save_state(app)).text_size(13.).color(MUTED),
+                control("Timelapse", false, App::show_replay),
                 FlexSpacer::Flex(1.),
                 control("Done", false, cancel),
             )),

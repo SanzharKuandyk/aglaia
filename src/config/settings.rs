@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fmt::Display, ops::RangeInclusive, str::FromStr};
 
 pub const DOCK_WIDTH: RangeInclusive<u16> = 176..=240;
-pub const TOOL_DIAMETER: RangeInclusive<u32> = 1..=128;
+pub const TOOL_DIAMETER: RangeInclusive<u32> = 1..=512;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorValues {

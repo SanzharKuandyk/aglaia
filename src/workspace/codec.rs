@@ -202,7 +202,14 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
 fn write_paths(layer: &Layer, w: &mut impl Write) -> io::Result<()> {
     w.write_all(&(layer.paths().len() as u32).to_le_bytes())?;
     for path in layer.paths() {
-        w.write_all(&[path.width as u8])?;
+        // Width zero was invalid in INSOMN03. Use it as an escape only for
+        // wide strokes, so existing files keep their byte-for-byte layout.
+        if let Ok(width) = u8::try_from(path.width) {
+            w.write_all(&[width])?;
+        } else {
+            w.write_all(&[0])?;
+            w.write_all(&path.width.to_le_bytes())?;
+        }
         w.write_all(&path.color)?;
         w.write_all(&(path.points.len() as u32).to_le_bytes())?;
         for p in &path.points {
@@ -220,7 +227,10 @@ fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerCon
     }
     let mut paths = Vec::with_capacity(count);
     for _ in 0..count {
-        let width = byte(r)? as u32;
+        let width = match byte(r)? {
+            0 => number(r)?,
+            width => u32::from(width),
+        };
         let color = bytes(r)?;
         let size = number(r)? as usize;
         if size > MAX_PATH_POINTS {
@@ -262,6 +272,37 @@ mod tests {
         assert!(decode(&data[..]).is_err());
         s.document.layers[1].alpha_locked = true;
         assert!(encode(&s.document, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn wide_tools_reach_outer_tiles_and_vector_width_survives_save() {
+        let mut s = Session::new(Document::new("Wide".into(), 640, 640).unwrap());
+        s.set_tool_diameter(512);
+        let center = Point::new(320.25, 320.25);
+        s.begin(center).unwrap();
+        s.finish();
+        let edge = (524, 320);
+        assert!(
+            s.current_layer()
+                .pixel(edge.0, edge.1)
+                .is_some_and(|p| p[3] > 0)
+        );
+        s.tool = crate::editor::Tool::Eraser;
+        s.set_tool_diameter(512);
+        s.begin(center).unwrap();
+        s.finish();
+        assert!(
+            s.current_layer()
+                .pixel(edge.0, edge.1)
+                .is_none_or(|p| p[3] == 0)
+        );
+        s.tool = crate::editor::Tool::Brush;
+        s.create_layer(true, Blend::Normal).unwrap();
+        s.add_path(vec![center, center + (0., 1.)]).unwrap();
+        let mut data = Vec::new();
+        encode(&s.document, &mut data).unwrap();
+        let doc = decode(&data[..]).unwrap();
+        assert_eq!(doc.sample(524, 320), s.brush.ink);
     }
 
     #[test]

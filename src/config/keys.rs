@@ -47,7 +47,9 @@ impl Command {
             | LayerBelow | LayerMenu | Visibility | Rename | Duplicate | Delete | LockLayer
             | AlphaLock | CycleBlend | PickLayer | SelectOpaque | LayersOnly => Group::Layers,
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
-            | Rotate | HoldPan | HoldRotate | Hand | Reference | ToggleReference => Group::View,
+            | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | Reference | ToggleReference => {
+                Group::View
+            }
             Brush | Eraser | Fill | Picker | HoldPick | Lasso | Select | Object | Line
             | Rectangle | Ellipse | StylePath | Deselect | Clear | FillSource | Colors | Swap
             | Swatch(_) => Group::Tools,

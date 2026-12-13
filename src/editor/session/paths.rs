@@ -7,6 +7,7 @@ use crate::document::{InkPath, Layer, LayerContent, MAX_PATHS, MAX_POINTS};
 
 use super::{Change, Session};
 
+#[derive(Clone)]
 pub(super) enum PathEdit {
     Insert(usize, Arc<InkPath>),
     Remove(usize),

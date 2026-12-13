@@ -3,6 +3,8 @@ use std::f64::consts::FRAC_1_SQRT_2;
 
 use xilem::kurbo::{Point, Rect};
 
+use crate::config::TOOL_DIAMETER;
+
 use super::{Brush, Quality, Sample, Tip};
 
 /// Paper stays fixed under the tip. A fine tooth sits over a coarser fiber pattern.
@@ -130,7 +132,8 @@ impl Stamp {
         }
         let top = ((point.y - outer).floor() as i32).max(bounds.y0 as i32);
         let bottom = ((point.y + outer).ceil() as i32).min(bounds.y1 as i32);
-        let mut row = [0; 132];
+        // One extra pixel per side for edge filtering and outward rounding.
+        let mut row = [0; *TOOL_DIAMETER.end() as usize + 2];
         // The accumulator uses peak coverage. With unchanged pressure, the
         // solid core of the last circular stamp can never get darker, even
         // with grain (it is anchored to document coordinates).
@@ -200,7 +203,9 @@ impl Brush {
         } else {
             pressure
         };
-        (self.diameter.min(128) as f64 * 0.5 * (1. - self.sensitivity as f64 / 100. * (1. - curve)))
+        (self.diameter.min(*TOOL_DIAMETER.end()) as f64
+            * 0.5
+            * (1. - self.sensitivity as f64 / 100. * (1. - curve)))
             .max(0.4)
     }
 

@@ -232,6 +232,13 @@ fn projects(app: &App) -> impl WidgetView<App> + use<> {
         flex_row((
             label(title).text_size(18.).color(FG),
             FlexSpacer::Flex(1.),
+            (!hidden && !empty).then(|| {
+                control("Clear recent", false, |a| {
+                    if a.pending.is_none() {
+                        a.overlay = Overlay::RemoveProject(None);
+                    }
+                })
+            }),
             control(
                 if hidden { "Back to recent" } else { "Hidden" },
                 hidden,
@@ -240,7 +247,8 @@ fn projects(app: &App) -> impl WidgetView<App> + use<> {
                     a.collection.hidden = !hidden;
                 },
             ),
-        )),
+        ))
+        .gap(6.px()),
         filters,
         empty.then(|| {
             label(if hidden {
@@ -279,13 +287,14 @@ fn project_row(location: Location, hidden: bool) -> impl WidgetView<App> {
         Location::Named { name, folder, .. } => (name.as_str(), folder.as_str()),
     };
     let details = flex_col((
-        label(short(name, 26)).text_size(14.).color(FG),
-        label(short(folder, 26)).text_size(12.).color(MUTED),
+        label(short(name, 18)).text_size(14.).color(FG),
+        label(short(folder, 18)).text_size(12.).color(MUTED),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Start)
     .gap(3.px());
     let open = location.clone();
     let edit = location.clone();
+    let delete = location.clone();
     flex_row((
         button(
             flex_row((details, FlexSpacer::Flex(1.))),
@@ -294,12 +303,81 @@ fn project_row(location: Location, hidden: bool) -> impl WidgetView<App> {
         .background_color(RAISED)
         .border_width(0.px())
         .corner_radius(7.px())
-        .padding(10.px())
+        .height(PROJECT_HEIGHT.px())
+        .padding(8.px())
         .flex(1.),
-        control("Move", false, move |a| a.edit_project(Some(edit.clone()))),
-        control(if hidden { "Restore" } else { "Hide" }, false, move |a| {
+        row_button("Move", move |a| a.edit_project(Some(edit.clone()))),
+        row_button(if hidden { "Restore" } else { "Hide" }, move |a| {
             a.toggle_hidden(&location)
+        }),
+        row_button("Delete", move |a| {
+            if a.pending.is_none() {
+                a.notice.clear();
+                a.overlay = Overlay::RemoveProject(Some(delete.clone()));
+            }
         }),
     ))
     .gap(6.px())
+}
+
+const PROJECT_HEIGHT: f64 = 52.;
+
+fn row_button(
+    text: &'static str,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    button(label(text).text_size(12.5).color(FG), click)
+        .background_color(RAISED)
+        .border_width(0.px())
+        .corner_radius(7.px())
+        .height(PROJECT_HEIGHT.px())
+        .padding(8.px())
+}
+
+pub(super) fn remove_dialog(
+    app: &App,
+    location: Option<&Location>,
+) -> impl WidgetView<App> + use<> {
+    let busy = app.pending.is_some();
+    let title = match location {
+        Some(Location::Quick) => "Delete the quick draft?".into(),
+        Some(Location::Named { name, .. }) => format!("Delete “{}”?", short(name, 22)),
+        None => "Clear recent work?".into(),
+    };
+    let detail = if location.is_none() {
+        "Move all recent projects to Hidden. Restore them there at any time."
+    } else if location == app.target.as_ref() {
+        "The saved file will be deleted permanently. The canvas stays open."
+    } else {
+        "The saved file will be deleted permanently. This cannot be undone."
+    };
+    dialog(
+        flex_col((
+            label(title).text_size(18.).color(FG),
+            label(detail).text_size(12.).color(MUTED),
+            (!app.notice.is_empty())
+                .then(|| label(short(&app.notice, 54)).text_size(12.).color(accent())),
+            flex_row((
+                control(if busy { "Close" } else { "Cancel" }, false, cancel),
+                FlexSpacer::Flex(1.),
+                action(
+                    if location.is_some() {
+                        "Delete file"
+                    } else {
+                        "Clear recent"
+                    },
+                    if location.is_some() {
+                        Color::from_rgb8(122, 53, 59)
+                    } else {
+                        accent()
+                    },
+                    location.is_none(),
+                    busy,
+                    App::confirm_removal,
+                ),
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(16.px()),
+    )
 }
