@@ -301,12 +301,14 @@ fn match_visible_layers(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::{
         brush::over,
+        config::EditorConfig,
         document::{Blend, Document},
         editor::Tool,
     };
+
+    use super::*;
 
     #[test]
     fn alpha_locked_fill_preserves_partial_alpha_and_clear_is_blocked() {
@@ -398,6 +400,7 @@ mod tests {
     #[test]
     fn selection_clips_lines_flood_and_clear_across_tiles() {
         let mut s = Session::new(Document::new("Study".into(), 300, 180).unwrap());
+        s.configure(EditorConfig::parse("history_steps=5\nhistory_mib=8").unwrap());
         s.selection = Some(Rect::new(70., 50., 260., 151.).into());
         s.tool = Tool::Line;
         s.brush.diameter = 4;
@@ -439,6 +442,7 @@ mod tests {
     #[test]
     fn sparse_duplicate_remains_independent_and_undoable() {
         let mut s = Session::new(Document::new("Study".into(), 8192, 8192).unwrap());
+        s.configure(EditorConfig::parse("history_steps=5\nhistory_mib=8").unwrap());
         assert_eq!(s.document.tile_count(), 0);
         s.begin((88., 88.).into()).unwrap();
         s.finish();

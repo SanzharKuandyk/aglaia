@@ -239,9 +239,23 @@ The v03 draft starts with INSOMN03, dimensions, signed frame origin and infinite
 
 An empty sheet has zero occupied tiles. Infinite mode expands paint bounds to ±2²⁶ px while retaining a 1–8192 px per-side export frame. Resize repositions the frame without deleting outside pixels. Up to 32 layers, 4,096 tiles across the document, 16,384 paths per layer, 16,384 points per path and 1,048,576 points total. A fully expanded raster payload can occupy 256 MiB. History budgets 128 MiB across undo and redo and 256 transactions with a single large exchange allowed. These budgets exclude maps, the practice session, renderer copies, in-flight snapshots and transient masks. A maximal bucket operation can require a 64 MiB mask plus a queue and replacement tiles. Uniform fill compression occurs after painting. A true disk-backed canvas requires the next storage milestone.
 
+### Compiling a desktop profile
+
+Edit [config/desktop.txt](../config/desktop.txt) and run `cargo build --frozen`. Cargo tracks this file. All eight keys are required. Missing, repeated, unknown or out-of-range values fail the build. For example, a capacity of zero produces a diagnostic with the file, line, key and allowed range.
+
+| Build setting | Range | Effect |
+| --- | --- | --- |
+| `motion_capacity` | 4–1024 samples | Flush a burst when it reaches this count. A smaller limit can increase the number of UI updates. |
+| `motion_interval_us` | 100–16000 µs | Flush on the first sample at or beyond this interval during sustained motion. The first sample is immediate. Shorter intervals trade batching for more frequent dispatch. |
+| `quick_brush_slots` | 3–24 brushes | Size the Quick array. More slots preserve more brushes before replacement and may require more pages. |
+
+With the shipped profile, the pointer widget uses `MotionBatch<256, 2000>` and the shelf stores `[usize; 6]`. The packet payload stays variable length so a large capacity does not reserve a full batch in each widget. The other five keys set the defaults for the local preferences below.
+
+[build.rs](../build.rs) runs [the profile compiler](../src/config/compile.rs) on the build host. It writes a single `impl Profile for Desktop` to Cargo’s `OUT_DIR` using only parsed numeric values. [editor.rs](../src/config/editor.rs) includes that implementation and constructs `EditorConfig` in a const context. Build and runtime parsing share [settings.rs](../src/config/settings.rs). The executable needs no desktop profile file at startup. Changing the profile leaves saved artwork and file format limits intact.
+
 ### Local preferences
 
-The Windows app reads `%LOCALAPPDATA%\InsomniaPainter\editor.txt` at startup using the same directory as the shortcut file. There is no setup step for default behavior. Start with [editor.example.txt](editor.example.txt) to change values. Use one `key = value` per line and `#` for comments. Restart to apply. Unknown keys, invalid numbers or an oversized file (over 4 KiB) leave the defaults in effect. The app never overwrites this file.
+The Windows app reads `%LOCALAPPDATA%\InsomniaPainter\editor.txt` at startup using the same directory as the shortcut file. Start with [editor.example.txt](editor.example.txt) to override individual defaults. Use one `key = value` per line and `#` for comments. Restart to apply. Omitted keys inherit the compiled values. A build-only key, unknown key, duplicate, invalid number or oversized file (over 4 KiB) leaves all compiled defaults in effect. The app never overwrites this file.
 
 The combined history limits apply separately to each session. The newest exchange remains undoable even if it exceeds the memory target. Set `opacity_merge_ms` to zero for individual edits. A smaller `ellipse_error_px` generates more segments in newly drawn shapes. Existing vector geometry stays intact.
 

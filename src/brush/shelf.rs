@@ -1,5 +1,7 @@
 //! Brushes are named recipes. Ink belongs to the artist's current palette.
-use std::collections::BTreeMap;
+use std::{array, collections::BTreeMap};
+
+use crate::config::{Desktop, Profile};
 
 use super::{Brush, Category, catalog};
 
@@ -42,14 +44,15 @@ struct WorkingSettings {
     smoothing: u8,
 }
 
+type QuickSlots = [usize; Desktop::QUICK_BRUSH_SLOTS];
+
 pub struct Shelf {
     dock_category: Option<Category>,
     dock_anchor: usize,
     entries: Vec<Recipe>,
     // Size and stabilization belong to the session and never modify a stored recipe.
     working: BTreeMap<usize, WorkingSettings>,
-    // Keep the two dock configurations stable when the window is resized.
-    quick_slots: [Vec<usize>; 2],
+    quick_slots: QuickSlots,
     recent: Vec<usize>,
     pub active: usize,
     pub page: usize,
@@ -61,8 +64,7 @@ impl Default for Shelf {
     fn default() -> Self {
         let entries = catalog::starters();
         Self {
-            quick_slots: [3, Self::QUICK_SLOTS]
-                .map(|count| (0..count.min(entries.len())).collect()),
+            quick_slots: array::from_fn(|index| index),
             entries,
             dock_category: None,
             dock_anchor: 0,
@@ -77,7 +79,6 @@ impl Default for Shelf {
 }
 
 impl Shelf {
-    const QUICK_SLOTS: usize = 6;
     const MAX_CUSTOM_BRUSHES: usize = 256;
     pub const COLUMNS: usize = 3;
     pub const PAGE_SIZE: usize = Self::COLUMNS * 3;
@@ -100,7 +101,7 @@ impl Shelf {
                 .map(|(index, _)| index)
                 .collect()
         } else {
-            self.quick_indices(Self::QUICK_SLOTS)
+            self.quick_slots.to_vec()
         }
     }
 
@@ -183,22 +184,6 @@ impl Shelf {
             .find(|&index| index != self.active)
     }
 
-    pub fn quick_indices(&self, count: usize) -> Vec<usize> {
-        let count = count.min(self.entries.len());
-        let mut slots = self.quick_slots[usize::from(count > 3)].clone();
-        slots.truncate(count);
-        for index in 0..self.entries.len() {
-            if slots.len() == count {
-                break;
-            }
-            if !slots.contains(&index) {
-                slots.push(index);
-            }
-        }
-        Self::place_in_slots(&mut slots, self.active, &self.recent);
-        slots
-    }
-
     fn place_in_slots(slots: &mut [usize], selected: usize, recent: &[usize]) {
         if slots.contains(&selected) {
             return;
@@ -227,9 +212,7 @@ impl Shelf {
                     .retain(|&item| item != self.active && item != index);
                 self.recent.extend([self.active, index]);
             }
-            for slots in &mut self.quick_slots {
-                Self::place_in_slots(slots, index, &self.recent);
-            }
+            Self::place_in_slots(&mut self.quick_slots, index, &self.recent);
             self.active = index;
             self.browse(self.dock_category.map(|_| self.active().category));
             *working = Brush {
@@ -297,24 +280,36 @@ mod tests {
     }
 
     #[test]
+    fn compiled_slots_fit_the_catalog_and_retain_the_active_brush() {
+        let mut shelf = Shelf::default();
+        assert_eq!(shelf.quick_slots.len(), Desktop::QUICK_BRUSH_SLOTS);
+        assert!(shelf.quick_slots.len() <= shelf.entries.len());
+        let mut brush = shelf.active().brush;
+        shelf.choose(shelf.entries.len() - 1, &mut brush);
+        assert!(shelf.quick_slots.contains(&shelf.active));
+    }
+
+    #[test]
     fn quick_slots_stay_put_and_replace_the_least_recent_brush() {
         let mut shelf = Shelf::default();
         let mut brush = shelf.active().brush;
-        assert_eq!(shelf.quick_indices(3), [0, 1, 2]);
-        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 5]);
-        for index in [2, 1, 0, 2] {
+        let count = Desktop::QUICK_BRUSH_SLOTS;
+        let mut expected: Vec<_> = (0..count).collect();
+        assert_eq!(shelf.dock_page(count).2, expected);
+
+        for index in 0..count {
             shelf.choose(index, &mut brush);
         }
-        assert_eq!(shelf.quick_indices(3), [0, 1, 2]);
-        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 5]);
+        shelf.choose(0, &mut brush);
+        assert_eq!(shelf.dock_page(count).2, expected);
 
-        shelf.choose(7, &mut brush);
-        assert_eq!(shelf.quick_indices(3), [0, 7, 2]);
-        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 7]);
+        // Brush 1 is now the least recent. Only its slot should change.
+        let outside = count;
+        shelf.choose(outside, &mut brush);
+        expected[1] = outside;
+        assert_eq!(shelf.dock_page(count).2, expected);
         shelf.choose(2, &mut brush);
-        assert_eq!(shelf.quick_indices(3), [0, 7, 2]);
-        assert_eq!(shelf.quick_indices(6), [0, 1, 2, 3, 4, 7]);
-        assert!(shelf.quick_indices(0).is_empty());
+        assert_eq!(shelf.dock_page(count).2, expected);
     }
 
     #[test]

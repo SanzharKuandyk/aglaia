@@ -1,5 +1,7 @@
-//! Compile-time defaults and optional per-installation editor.txt overrides.
+//! Cargo specializes Desktop from config/desktop.txt. Personal overrides stay local.
 use std::time::Duration;
+
+use super::settings::{EditorValues, Settings};
 
 const MIB: usize = 1024 * 1024;
 
@@ -18,28 +20,15 @@ pub(crate) struct HistoryPolicy {
 }
 
 pub(crate) trait Profile {
-    const EDITOR: EditorConfig;
-    const MOTION_INTERVAL: Duration;
+    const EDITOR: EditorValues;
+    const MOTION_INTERVAL_US: u64;
     const MOTION_CAPACITY: usize;
+    const QUICK_BRUSH_SLOTS: usize;
 }
 
 pub(crate) struct Desktop;
 
-impl Profile for Desktop {
-    const EDITOR: EditorConfig = EditorConfig {
-        dock_width_px: 176,
-        history: HistoryPolicy {
-            steps: 256,
-            bytes: 128 * MIB,
-            opacity_merge: Duration::from_millis(400),
-        },
-        ellipse_error_px: 0.25,
-    };
-
-    // Bound latency during sustained input and memory during driver bursts.
-    const MOTION_INTERVAL: Duration = Duration::from_millis(2);
-    const MOTION_CAPACITY: usize = 256;
-}
+include!(concat!(env!("OUT_DIR"), "/desktop.rs"));
 
 impl Default for HistoryPolicy {
     fn default() -> Self {
@@ -49,55 +38,30 @@ impl Default for HistoryPolicy {
 
 impl Default for EditorConfig {
     fn default() -> Self {
-        Self::DEFAULT
+        Self::COMPILED
     }
 }
 
 impl EditorConfig {
-    const DEFAULT: Self = {
-        let config = Desktop::EDITOR;
-        assert!(config.valid());
-        config
-    };
+    const COMPILED: Self = Self::from_values(Desktop::EDITOR);
 
-    // Bounds keep allocations predictable, even on 32-bit builds. The
-    // smallest accepted ellipse has a half-pixel radius.
-    const fn valid(self) -> bool {
-        // Six 24 px layer actions, gaps and side insets must fit on one row.
-        self.dock_width_px >= 176
-            && self.dock_width_px <= 240
-            && self.history.steps > 0
-            && self.history.steps <= 4096
-            && self.history.bytes >= MIB
-            && self.history.bytes <= 1024 * MIB
-            && self.history.opacity_merge.as_millis() <= 5000
-            && self.ellipse_error_px >= 0.01
-            && self.ellipse_error_px <= 0.5
+    const fn from_values(values: EditorValues) -> Self {
+        Self {
+            dock_width_px: values.dock_width_px,
+            history: HistoryPolicy {
+                steps: values.history_steps,
+                bytes: values.history_mib * MIB,
+                opacity_merge: Duration::from_millis(values.opacity_merge_ms),
+            },
+            ellipse_error_px: values.ellipse_error_px,
+        }
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let mut config = Self::default();
-        for line in text.lines() {
-            let line = line.split('#').next()?.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let (key, value) = line.split_once('=')?;
-            let value = value.trim();
-            match key.trim() {
-                "dock_width_px" => config.dock_width_px = value.parse().ok()?,
-                "history_steps" => config.history.steps = value.parse().ok()?,
-                "history_mib" => {
-                    config.history.bytes = value.parse::<usize>().ok()?.checked_mul(MIB)?
-                }
-                "opacity_merge_ms" => {
-                    config.history.opacity_merge = Duration::from_millis(value.parse().ok()?)
-                }
-                "ellipse_error_px" => config.ellipse_error_px = value.parse().ok()?,
-                _ => return None,
-            }
-        }
-        config.valid().then_some(config)
+        let mut settings = Settings::parse(text).ok()?;
+        let values = settings.editor(Some(Desktop::EDITOR)).ok()?;
+        settings.finish().ok()?;
+        Some(Self::from_values(values))
     }
 }
 
@@ -105,9 +69,12 @@ impl EditorConfig {
 fn partial_settings_inherit_defaults_and_invalid_files_are_rejected() {
     let settings = EditorConfig::parse("# in MiB\nhistory_mib = 24\nellipse_error_px=0.1").unwrap();
     assert_eq!(settings.history.bytes, 24 * MIB);
-    assert_eq!(settings.history.steps, Desktop::EDITOR.history.steps);
+    assert_eq!(settings.history.steps, Desktop::EDITOR.history_steps);
     assert_eq!(settings.ellipse_error_px, 0.1);
     for invalid in [
+        "motion_interval_us=1000",
+        "quick_brush_slots=6",
+        "history_steps=2\nhistory_steps=3",
         "dock_width_px=175",
         "dock_width_px=241",
         "history_steps=0",

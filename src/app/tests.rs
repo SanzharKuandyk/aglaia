@@ -50,6 +50,7 @@ fn preset_waits_for_confirmation_before_replacing_dirty_session() {
 fn saving_during_layer_adjustment_preserves_exact_undo_point() {
     let mut app = App::new();
     let s = &mut app.editor.session;
+    s.configure(EditorConfig::parse("history_steps=8\nopacity_merge_ms=400").unwrap());
     s.begin((180., 130.).into()).unwrap();
     s.finish();
     s.layer_opacity(90);
@@ -207,7 +208,11 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     app.jobs = Some(tx);
     app.dispatch(Training);
     app.practice = Some(training::Practice::new(&training::LESSONS[0]));
-    app.drawing_editor().canvas.resize(Size::new(800., 600.));
+    let editor = app.drawing_editor();
+    editor
+        .session
+        .configure(EditorConfig::parse("history_steps=3\nhistory_mib=8").unwrap());
+    editor.canvas.resize(Size::new(800., 600.));
     let point = Point::new(400., 300.);
     for i in 0..3 {
         let point = point + (25. * i as f64, 0.);

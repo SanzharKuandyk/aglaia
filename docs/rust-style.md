@@ -35,6 +35,7 @@ Keep a blank line between types and their implementations. Group related items b
 
 - Put user choices in typed configuration with units and checked ranges. Supply one documented default. Load overrides once outside the input loop. Pass the resolved values to the code that owns the behavior.
 - Use a const constructor or a profile trait with an associated constant when a default must be valid at compile time. Use const generics when a value determines type shape or a compile-time invariant. Keep runtime preferences editable without recompiling.
+- Put desktop build values in [config/desktop.txt](../config/desktop.txt). Share the validator in `src/config/settings.rs` for settings with runtime overrides. Generate Rust only from typed, validated values.
 - Keep file format limits and safety bounds separate from preferences. Share each invariant across consumers. Name it and explain why it exists.
 - Use familiar mathematical constants. Give intermediate quantities descriptive names and document what the approximation guarantees. Keep ordinary arithmetic readable. A diameter divided by two is a radius.
 - A timing, capacity, size or quality threshold needs a reason. Record the units, tradeoff and a test that exercises a non-default value or the boundary.

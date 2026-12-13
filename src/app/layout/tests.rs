@@ -144,6 +144,13 @@ fn exercise_ui(timed: bool) {
     for (width, height) in [(1280, 800), (1160, 720), (850, 560), (680, 560), (520, 560)] {
         let mut ctx = ViewCtx::new(Arc::new(Local), runtime.clone());
         let mut app = App::new();
+        if !timed {
+            // Pixel assertions below exercise a specific dock width.
+            app.config =
+                EditorConfig::parse("dock_width_px=176\nhistory_steps=256\nhistory_mib=128")
+                    .unwrap();
+            app.editor.session.configure(app.config);
+        }
         let mut view = AppRootView(content(&app), App::event);
         let (pod, mut state) = view.build(&mut ctx, &mut app);
         let (tx, rx) = mpsc::channel();
@@ -429,7 +436,8 @@ fn verify_dock(
     drag(root, side.center(), side.center());
     pump(root, app);
     assert!(app.dock_left);
-    app.config = EditorConfig::parse("dock_width_px=196").unwrap();
+    let original_width = app.config.dock_width_px;
+    app.config.dock_width_px = 196;
     pump(root, app);
     controls.clear();
     inspect(root.get_subwindow_root(0), bounds, &mut controls);
@@ -440,7 +448,7 @@ fn verify_dock(
         .1;
     assert_eq!(wheel.center().x, 98.);
     assert_eq!(app.editor.canvas.viewport.view_rect().width(), 1042.);
-    app.config = EditorConfig::default();
+    app.config.dock_width_px = original_width;
     app.dispatch(Dock);
     for _ in original..9 {
         app.dispatch(Undo);

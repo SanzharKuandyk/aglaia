@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 
 use xilem::masonry::core::keyboard::{Key, KeyboardEvent, NamedKey};
 
+#[cfg(test)]
+mod compile;
 mod editor;
+mod settings;
 
 pub use editor::EditorConfig;
 pub(crate) use editor::{Desktop, HistoryPolicy, Profile};

@@ -1,6 +1,9 @@
 //! Limit how often high-rate input asks Xilem to rebuild. Each packet keeps
 //! its samples in order, including pressure changes at the same position.
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 use xilem::masonry::core::EventCtx;
 
@@ -8,18 +11,19 @@ use crate::config::{Desktop, Profile};
 
 use super::{PointerAreaAction, PointerPacket};
 
-// Masonry delivers animation actions after presentation. Also flush during
-// sustained input so the displayed stroke stays close to the cursor.
-const INTERVAL: Duration = Desktop::MOTION_INTERVAL;
-const CAPACITY: usize = Desktop::MOTION_CAPACITY;
+pub(super) type Motion = MotionBatch<{ Desktop::MOTION_CAPACITY }, { Desktop::MOTION_INTERVAL_US }>;
 
 #[derive(Default)]
-pub(super) struct Motion {
+pub(super) struct MotionBatch<const CAPACITY: usize, const INTERVAL_US: u64> {
     pending: Vec<PointerAreaAction>,
     last_send: Option<Instant>,
 }
 
-impl Motion {
+impl<const CAPACITY: usize, const INTERVAL_US: u64> MotionBatch<CAPACITY, INTERVAL_US> {
+    // Masonry delivers animation actions after presentation. Flush sustained
+    // input sooner to keep the displayed stroke close to the cursor.
+    const INTERVAL: Duration = Duration::from_micros(INTERVAL_US);
+
     pub(super) fn push(&mut self, ctx: &mut EventCtx<'_>, sample: PointerAreaAction) {
         if self.enqueue(sample, Instant::now()) {
             self.flush(ctx);
@@ -35,7 +39,7 @@ impl Motion {
         if self.pending.len() >= CAPACITY
             || self
                 .last_send
-                .is_none_or(|t| now.duration_since(t) >= INTERVAL)
+                .is_none_or(|t| now.duration_since(t) >= Self::INTERVAL)
         {
             self.last_send = Some(now);
             true
@@ -54,7 +58,7 @@ impl Motion {
         match self.pending.len() {
             0 => None,
             1 => self.pending.pop().map(PointerPacket::Single),
-            _ => Some(PointerPacket::Motion(std::mem::take(&mut self.pending))),
+            _ => Some(PointerPacket::Motion(mem::take(&mut self.pending))),
         }
     }
 
@@ -85,7 +89,7 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
     assert!(matches!(motion.take(), Some(PointerPacket::Single(_))));
     assert!(!motion.enqueue(sample(0.9), start));
     assert!(!motion.enqueue(sample(0.3), start));
-    assert!(motion.enqueue(sample(0.6), start + INTERVAL));
+    assert!(motion.enqueue(sample(0.6), start + Motion::INTERVAL));
     let Some(PointerPacket::Motion(packet)) = motion.take() else {
         panic!("missing pressure samples");
     };
@@ -99,7 +103,35 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
         })
         .collect();
     assert_eq!(pressures, [0.9, 0.3, 0.6]);
-    for n in 1..=CAPACITY {
-        assert_eq!(motion.enqueue(sample(0.5), start + INTERVAL), n == CAPACITY);
+    for n in 1..=Desktop::MOTION_CAPACITY {
+        assert_eq!(
+            motion.enqueue(sample(0.5), start + Motion::INTERVAL),
+            n == Desktop::MOTION_CAPACITY
+        );
     }
+}
+
+#[test]
+fn specialized_batches_flush_at_their_own_limits() {
+    use xilem::kurbo::Point;
+
+    let sample = PointerAreaAction::Moved {
+        point: Point::ORIGIN,
+        pressure: 0.5,
+    };
+    let mut tiny = MotionBatch::<2, 500>::default();
+    let mut larger = MotionBatch::<8, 1000>::default();
+    let start = Instant::now();
+    assert!(tiny.enqueue(sample, start));
+    assert!(larger.enqueue(sample, start));
+    tiny.take();
+    larger.take();
+    assert!(!tiny.enqueue(sample, start));
+    assert!(!larger.enqueue(sample, start));
+    assert!(tiny.enqueue(sample, start));
+    assert!(!larger.enqueue(sample, start));
+    tiny.take();
+    let later = start + Duration::from_micros(500);
+    assert!(tiny.enqueue(sample, later));
+    assert!(!larger.enqueue(sample, later));
 }

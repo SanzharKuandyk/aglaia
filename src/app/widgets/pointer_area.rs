@@ -20,6 +20,7 @@ use crate::{App, app::TouchMode};
 mod motion;
 mod touch;
 
+use motion::Motion;
 use touch::{Finger, Touch};
 
 const LOGICAL_PIXELS_PER_ZOOM_STEP: f64 = 40.0;
@@ -81,7 +82,7 @@ pub struct PointerArea {
     pressure: f64,
     touch_mode: Option<TouchMode>,
     touch: Touch,
-    motion: motion::Motion,
+    motion: Motion,
 }
 
 fn pressure(pointer: PointerInfo, raw: f32) -> f64 {
