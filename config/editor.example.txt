@@ -5,7 +5,7 @@
 dock_width_px = 208        # 176 to 240 logical pixels
 
 # Starting size and reset target. A remembered working size takes precedence.
-eraser_diameter_px = 32    # 1 to 128 document pixels
+eraser_diameter_px = 32    # 1 to 512 document pixels
 
 # Shared by undo and redo. One large edit can exceed the memory budget.
 history_steps = 256         # 1 to 4096 edits
