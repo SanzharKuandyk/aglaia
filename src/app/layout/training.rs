@@ -39,7 +39,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(10.px())
             .padding(14.px())
-            .background_color(PANEL)
+            .background_color(panel_bg())
             .corner_radius(12.px());
             card.flex(1.)
         })
@@ -79,7 +79,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         (!app.compact).then(|| label(p.lesson.title).text_size(15.).color(FG)),
         label(format!("{} / {}", task + 1, p.lesson.tasks.len()))
             .text_size(13.)
-            .color(MINT),
+            .color(accent()),
         label(p.lesson.tasks[task]).text_size(13.).color(FG),
         FlexSpacer::Flex(1.),
     ))
@@ -106,9 +106,9 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     };
     flex_col((
         bar.padding(9.px()).background_color(RAISED),
-        CanvasView::content(&p.editor, app.pen.settings.touch).flex(1.),
+        CanvasView::content(&p.editor, app.pen.settings.touch, app.display.current).flex(1.),
         flex_row((
-            (!app.compact).then(|| label("Temporary sheet").text_size(13.).color(MINT)),
+            (!app.compact).then(|| label("Temporary sheet").text_size(13.).color(accent())),
             label(format!("{} marks", p.marks))
                 .text_size(12.)
                 .color(MUTED),
@@ -131,7 +131,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         ))
         .gap(8.px())
         .padding(12.px())
-        .background_color(PANEL),
+        .background_color(panel_bg()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
@@ -140,7 +140,6 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
 pub(super) fn review(p: &Practice) -> impl WidgetView<App> + use<> {
     let complete = p.on_last_task() && p.marks > p.task_start;
     dialog(
-        254.,
         flex_col((
             label(if complete {
                 "Session complete"
@@ -151,7 +150,7 @@ pub(super) fn review(p: &Practice) -> impl WidgetView<App> + use<> {
             .color(FG),
             label(format!("{}    /    {} marks", p.lesson.title, p.marks))
                 .text_size(14.)
-                .color(MINT),
+                .color(accent()),
             label("Your activity counts even if you discard this sheet.")
                 .text_size(13.)
                 .color(FG),
@@ -186,12 +185,11 @@ pub(super) fn review(p: &Practice) -> impl WidgetView<App> + use<> {
 
 pub(super) fn save(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     dialog(
-        254.,
         flex_col((
             label("Save a practice copy").text_size(20.).color(FG),
             label("Private folder    /    Training")
                 .text_size(14.)
-                .color(MINT),
+                .color(accent()),
             text_input(p.name.clone(), |a: &mut App, name| {
                 if let Some(p) = &mut a.practice {
                     p.name = name

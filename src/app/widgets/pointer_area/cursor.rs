@@ -3,8 +3,6 @@ use xilem::kurbo::{Circle, Point, Rect, Stroke};
 use xilem::masonry::core::CursorIcon;
 use xilem::masonry::imaging::Painter;
 
-use crate::app::layout::MINT;
-
 // Below this radius the outline would cover the hotspot. Keep the crosshair.
 const MIN_RING_RADIUS: f64 = 2.;
 const OUTLINE_WIDTH: f64 = 2.5;
@@ -12,7 +10,7 @@ const OUTLINE_WIDTH: f64 = 2.5;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PointerCursor {
     Brush(f64),
-    Eraser(f64),
+    Eraser(f64, Color),
     Icon(CursorIcon),
 }
 
@@ -21,12 +19,12 @@ impl PointerCursor {
         match self {
             Self::Icon(CursorIcon::Grab) if pressed => CursorIcon::Grabbing,
             Self::Icon(icon) => icon,
-            Self::Brush(_) | Self::Eraser(_) => CursorIcon::Crosshair,
+            Self::Brush(_) | Self::Eraser(..) => CursorIcon::Crosshair,
         }
     }
 
     pub(super) fn has_footprint(self) -> bool {
-        matches!(self, Self::Brush(r) | Self::Eraser(r) if r >= MIN_RING_RADIUS)
+        matches!(self, Self::Brush(r) | Self::Eraser(r, _) if r >= MIN_RING_RADIUS)
     }
 
     pub(super) fn paint(self, painter: &mut Painter<'_>, bounds: Rect, center: Point) {
@@ -37,7 +35,7 @@ impl PointerCursor {
         // viewport without displacing the pointer or covering its center.
         let (radius, accent, width) = match self {
             Self::Brush(radius) => (radius, Color::WHITE, 1.),
-            Self::Eraser(radius) => (radius, MINT, 1.5),
+            Self::Eraser(radius, color) => (radius, color, 1.5),
             Self::Icon(_) => return,
         };
         let ring = Circle::new(center, radius);

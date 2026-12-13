@@ -4,7 +4,7 @@ use xilem::{
     AnyWidgetView, Color, WidgetView,
     core::lens,
     masonry::{
-        layout::{AsUnit, UnitPoint},
+        layout::{AsUnit, Dim, UnitPoint},
         properties::{Padding, types::CrossAxisAlignment},
     },
     style::Style,
@@ -33,7 +33,9 @@ mod icons;
 mod layouts;
 mod library;
 mod mixer;
+mod palette;
 mod scrub;
+mod settings;
 mod studio;
 mod tablet;
 #[cfg(test)]
@@ -44,15 +46,13 @@ mod workspace;
 
 pub(super) use frame::FrameForm;
 use icons::{Icon, icon};
+pub(super) use palette::{accent, panel_bg, selected_bg};
 use scrub::scrub;
 pub(super) use studio::PreviewCache;
 pub(super) use try_brush::TestPad;
 
-pub(super) const PANEL: Color = Color::from_rgb8(27, 30, 35);
 pub(super) const BASE: Color = Color::from_rgb8(20, 22, 25);
 pub(super) const RAISED: Color = Color::from_rgb8(39, 43, 49);
-pub(super) const MINT: Color = Color::from_rgb8(129, 231, 194);
-const ACTIVE: Color = Color::from_rgb8(33, 59, 53);
 pub(super) const FG: Color = Color::from_rgb8(241, 244, 246);
 pub(super) const MUTED: Color = Color::from_rgb8(175, 184, 195);
 pub(super) const PALETTE: [[u8; 3]; 7] = [
@@ -72,7 +72,7 @@ pub(super) fn control(
 ) -> impl WidgetView<App> {
     action(
         text,
-        if selected { MINT } else { RAISED },
+        if selected { accent() } else { RAISED },
         selected,
         false,
         click,
@@ -105,6 +105,10 @@ fn action(
 }
 
 pub fn content(app: &App) -> impl WidgetView<App> + use<> {
+    palette::build(app.display.current.scheme, || workspace_tree(app))
+}
+
+fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     let overlay = match &app.overlay {
         Overlay::None | Overlay::Layouts(_) => None,
         Overlay::ReviewPractice => app.practice.as_ref().map(|p| training::review(p).boxed()),
@@ -134,6 +138,8 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
         layouts::mode(app, draft).boxed()
     } else if drawing {
         workspace::content(app).boxed()
+    } else if app.page == Page::Settings {
+        settings::content(app).boxed()
     } else if app.page == Page::Training {
         training::content(app).boxed()
     } else if modal {
@@ -144,7 +150,8 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
     let shell = flex_col((
         (!editing).then(|| header(app)),
         primary.flex(1.),
-        (drawing && !editing && !app.focus_mode).then(|| workspace::footer(app)),
+        (drawing && !editing && !app.focus_mode && app.display.current.show_footer)
+            .then(|| workspace::footer(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
@@ -166,9 +173,9 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
     let toast = (!modal && !notice.is_empty()).then(|| {
         label(notice.chars().take(60).collect::<String>())
             .text_size(12.5)
-            .color(MINT)
+            .color(accent())
             .padding(10.px())
-            .background_color(PANEL)
+            .background_color(panel_bg())
             .corner_radius(8.px())
             .alignment(UnitPoint::new(0.5, 0.88))
     });
@@ -208,10 +215,10 @@ fn tab(text: impl Into<String>, selected: bool, command: Command) -> impl Widget
     button(
         label(text.into())
             .text_size(12.)
-            .color(if selected { MINT } else { FG }),
+            .color(if selected { accent() } else { FG }),
         move |s: &mut App| s.dispatch(command),
     )
-    .background_color(if selected { ACTIVE } else { PANEL })
+    .background_color(if selected { selected_bg() } else { panel_bg() })
     .corner_radius(6.px())
     .height(27.px())
     .padding(Padding::from_vh(4.px(), 8.px()))
@@ -258,6 +265,13 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         icon(Icon::Keyboard, "Quick keys", false, |a| {
             a.dispatch(QuickKeys)
         }),
+        (!drawing || !app.narrow).then(|| {
+            if drawing {
+                icon(Icon::Settings, "Settings", false, |a| a.dispatch(Settings)).boxed()
+            } else {
+                tab("Settings", app.page == Page::Settings, Settings).boxed()
+            }
+        }),
         drawing.then(|| {
             icon(Icon::Focus, "Focus mode", app.focus_mode, |a| {
                 a.dispatch(Focus)
@@ -271,7 +285,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .gap(4.px())
     .padding(Padding::from_vh(5.px(), 7.px()))
-    .background_color(PANEL)
+    .background_color(panel_bg())
 }
 
 pub(super) fn cancel(s: &mut App) {
@@ -279,22 +293,26 @@ pub(super) fn cancel(s: &mut App) {
     s.notice.clear()
 }
 
-pub(super) fn dialog(height: f64, view: impl WidgetView<App>) -> impl WidgetView<App> {
+pub(super) fn dialog(view: impl WidgetView<App>) -> impl WidgetView<App> {
+    modal(490., Dim::MaxContent, view)
+}
+
+// Fit forms to their rows. Only scrollable or paginated content needs a fixed height.
+fn modal(width: f64, height: Dim, view: impl WidgetView<App>) -> impl WidgetView<App> {
     sized_box(view)
-        .dims((490.px(), height.px()))
-        .padding(24.px())
-        .background_color(PANEL)
-        .corner_radius(16.px())
+        .dims((width.px(), height))
+        .padding(20.px())
+        .background_color(panel_bg())
+        .corner_radius(12.px())
         .border(RAISED, 1.px())
 }
 
 fn new_document(app: &App) -> impl WidgetView<App> + use<> {
     dialog(
-        390.,
         flex_col((
             label("New document").text_size(20.).color(FG),
             lens(NewDocumentForm::content, |app: &mut App| &mut app.form),
-            label(app.notice.clone()).text_size(12.5).color(MINT),
+            label(app.notice.clone()).text_size(12.5).color(accent()),
             flex_row((
                 control("Cancel", false, cancel),
                 control("Create", true, App::create),
@@ -341,7 +359,6 @@ fn quick_keys(app: &App, keys: &QuickKeysState) -> impl WidgetView<App> + use<> 
         format!("{}    ·    {count} matches", keys.query)
     };
     dialog(
-        460.,
         flex_col((
             flex_row((
                 label("Quick keys").text_size(20.).color(FG),
@@ -352,9 +369,9 @@ fn quick_keys(app: &App, keys: &QuickKeysState) -> impl WidgetView<App> + use<> 
                 }),
                 control("Esc", false, cancel),
             )),
-            label(prompt).text_size(16.).color(MINT),
+            label(prompt).text_size(16.).color(accent()),
             rows,
-            label(app.notice.clone()).text_size(12.5).color(MINT),
+            label(app.notice.clone()).text_size(12.5).color(accent()),
             label("Ctrl J / K   Move      Enter   Run      F2   Rebind      ,   Leader")
                 .text_size(12.5)
                 .color(MUTED),
@@ -372,9 +389,7 @@ pub(crate) fn theme() -> DefaultProperties {
     };
     let mut theme = xilem::masonry::theme::default_property_set();
     let focus = Selector::new().with_focused(true);
-    let accent = BorderColor {
-        color: Color::from_rgb8(78, 139, 124),
-    };
+    let accent = BorderColor { color: MUTED };
     let mut buttons = PropertyStack::new();
     buttons.push_layer(
         Selector::new().with_hovered(true),
@@ -383,7 +398,7 @@ pub(crate) fn theme() -> DefaultProperties {
         },
     );
     buttons.push_layer(focus.clone(), accent);
-    buttons.push_layer(Selector::new().with_active(true), Background::Color(ACTIVE));
+    buttons.push_layer(Selector::new().with_active(true), Background::Color(RAISED));
     buttons.push_layer(Selector::new().with_disabled(true), Background::Color(BASE));
     theme.insert_stack::<Button>(buttons);
     let mut fields = PropertyStack::new();

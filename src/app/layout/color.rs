@@ -205,7 +205,7 @@ pub(super) fn picker(
             .background_color(Color::from_rgb8(r, g, b))
             .dims(SWATCH.px())
             .padding(0.px())
-            .border(if selected { MINT } else { RAISED }, 1.px())
+            .border(if selected { accent() } else { RAISED }, 1.px())
             .corner_radius((SWATCH / 2.).px())
         })
         .collect::<Vec<_>>();

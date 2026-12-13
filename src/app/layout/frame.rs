@@ -61,7 +61,6 @@ fn preset(label: &'static str, w: u32, h: u32) -> impl WidgetView<App> {
 pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
     let f = &app.frame;
     dialog(
-        380.,
         flex_col((
             label("Canvas & export frame").text_size(19.).color(FG),
             flex_row((
@@ -107,7 +106,7 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
             })
             .text_size(13.)
             .color(MUTED),
-            label(app.notice.clone()).text_size(12.).color(MINT),
+            label(app.notice.clone()).text_size(12.).color(accent()),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),

@@ -369,7 +369,7 @@ fn exercise_ui(timed: bool) {
         for command in [
             Line, Rectangle, Ellipse, Fill, Object, PickLayer, Select, Lasso, Brush, LayerMenu,
             Reference, Tablet, Resize, Brushes, Studio, History, QuickKeys, Colors, Rename,
-            Library, Export, New, Layouts, Home, Training,
+            Library, Export, New, Layouts, Settings, Home, Training,
         ] {
             app.overlay = Overlay::None;
             app.dispatch(command);

@@ -29,8 +29,8 @@ use crate::{
 };
 
 use super::{
-    ACTIVE, App, BASE, FG, Icon, MINT, MUTED, Overlay, PANEL, RAISED, SLIDER_HEIGHT, color, icons,
-    locked, scrub, studio,
+    App, BASE, FG, Icon, MUTED, Overlay, RAISED, SLIDER_HEIGHT, accent, color, icons, locked,
+    panel_bg, scrub, selected_bg, studio,
 };
 
 const INSET: f64 = 6.;
@@ -202,13 +202,13 @@ fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl
     button(
         label(text.into())
             .text_size(12.)
-            .color(if active { MINT } else { FG }),
+            .color(if active { accent() } else { FG }),
         move |a: &mut App| a.dispatch(command),
     )
     .height(CONTROL.px())
     .padding(Padding::from_vh(3.px(), 5.px()))
     .corner_radius(5.px())
-    .background_color(if active { ACTIVE } else { PANEL })
+    .background_color(if active { selected_bg() } else { panel_bg() })
     .border_width(0.px())
 }
 
@@ -274,7 +274,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
         .disabled(pages == 1)
         .dims((44.px(), CONTROL.px()))
         .padding(0.px())
-        .background_color(PANEL)
+        .background_color(panel_bg())
         .border_width(0.px()),
     ))
     .gap(4.px());
@@ -290,7 +290,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             } else {
                 shelf.saved_brush(index)
             };
-            let ink = if selected { MINT } else { FG };
+            let ink = if selected { accent() } else { FG };
             button(
                 flex_row((
                     sized_box(studio::named_preview(settings, recipe.name.clone()))
@@ -302,7 +302,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                         .flex(1.),
                     label(settings.diameter.to_string())
                         .text_size(11.)
-                        .color(if selected { MINT } else { MUTED }),
+                        .color(if selected { accent() } else { MUTED }),
                 ))
                 .gap(6.px()),
                 move |a: &mut App| {
@@ -314,8 +314,8 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             .height(CONTROL.px())
             .padding(Padding::from_vh(2.px(), 6.px()))
             .corner_radius(6.px())
-            .border(if selected { MINT } else { RAISED }, 1.px())
-            .background_color(if selected { ACTIVE } else { RAISED })
+            .border(if selected { accent() } else { RAISED }, 1.px())
+            .background_color(if selected { selected_bg() } else { RAISED })
         })
         .collect::<Vec<_>>();
     flex_col((
@@ -327,7 +327,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
     .gap(ROW_GAP.px())
     .height((BRUSH_CHROME + rows as f64 * BRUSH_STRIDE).px())
     .padding(INSET.px())
-    .background_color(PANEL)
+    .background_color(panel_bg())
     .corner_radius(6.px())
 }
 
@@ -349,7 +349,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                 (Icon::Hidden, "Show layer")
             };
             let surface = if selected {
-                ACTIVE
+                selected_bg()
             } else {
                 Color::from_rgb8(31, 35, 41)
             };
@@ -368,7 +368,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                         label(format!("{vector}{}", layer.name))
                             .text_size(12.)
                             .color(if selected {
-                                MINT
+                                accent()
                             } else if layer.visible {
                                 FG
                             } else {
@@ -427,10 +427,10 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         sized_box(
             label(s.document.layers.len().to_string())
                 .text_size(11.)
-                .color(MINT),
+                .color(accent()),
         )
         .padding(Padding::from_vh(1.px(), 4.px()))
-        .background_color(ACTIVE)
+        .background_color(selected_bg())
         .corner_radius(5.px()),
         FlexSpacer::Flex(1.),
         dock_icon(Icon::Copy, "Duplicate layer", false, |a| {
@@ -524,7 +524,7 @@ fn panel_preview(
                 Color::from_rgba8(250, 182, 80, 33),
             )
         } else {
-            (MINT, Color::from_rgba8(129, 231, 194, 24))
+            (accent(), accent().with_alpha(0.1))
         };
         button(
             zstack((
@@ -565,7 +565,7 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
                 ))
                 .height((dimensions.wheel_height + color::PICKER_CHROME + 2. * INSET).px())
                 .padding(INSET.px())
-                .background_color(PANEL)
+                .background_color(panel_bg())
                 .corner_radius(6.px())
                 .boxed()
             }

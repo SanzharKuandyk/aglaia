@@ -1,5 +1,6 @@
-use xilem::kurbo::BezPath;
-use xilem::kurbo::{Point, Rect};
+use std::borrow::Cow;
+
+use xilem::kurbo::{BezPath, Point, Rect, Shape};
 
 use crate::{
     document::Document,
@@ -82,23 +83,16 @@ impl EditorScreen {
         }
     }
 
-    fn outline(&self) -> Option<BezPath> {
-        use xilem::kurbo::Shape;
-        if let Gesture::Lasso(points) = &self.gesture {
-            let mut path = BezPath::new();
-            path.move_to(points[0]);
-            for &point in &points[1..] {
-                path.line_to(point)
-            }
-            path.close_path();
-            return Some(path);
+    fn outline(&self) -> Option<Cow<'_, BezPath>> {
+        if let Gesture::Lasso(trace) = &self.gesture {
+            return Some(Cow::Borrowed(&trace.path));
         }
         if !matches!(self.gesture, Gesture::Select(..))
             && let Some(path) = self.session.selection.as_ref().and_then(|s| s.polygon())
         {
-            return Some(path.clone());
+            return Some(Cow::Borrowed(path));
         }
-        self.marquee().map(|rect| rect.to_path(0.5))
+        self.marquee().map(|rect| Cow::Owned(rect.to_path(0.5)))
     }
 
     fn outline_preview(&self) -> Option<Vec<Point>> {

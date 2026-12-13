@@ -156,6 +156,10 @@ impl TestPad {
 }
 
 pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
+    drawing_pad(brush, 80., false)
+}
+
+pub(super) fn drawing_pad(brush: Brush, height: f64, empty: bool) -> impl WidgetView<App> + use<> {
     sized_box(resize_observer(
         |app: &mut App, size| app.test_pad.size = size,
         zstack((
@@ -175,6 +179,7 @@ pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
                 );
             })
             .alt_text("Brush test area. Draw with your current brush settings."),
+            empty.then(|| label("Draw here with your pen").text_size(14.).color(MUTED)),
             PointerAreaView::new(move |app: &mut App, action| {
                 use PointerAreaAction::*;
                 if let Pressed { pressure, .. } | Moved { pressure, .. } = action {
@@ -199,7 +204,9 @@ pub(super) fn pad(brush: Brush) -> impl WidgetView<App> + use<> {
             .track_source(),
         )),
     ))
-    .height(80.px())
+    .height(height.px())
+    .border(RAISED, 1.px())
+    .corner_radius(6.px())
 }
 
 #[cfg(test)]

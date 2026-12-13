@@ -25,6 +25,7 @@ mod files;
 mod input;
 mod layout;
 mod layouts;
+mod preferences;
 mod reference;
 mod root;
 mod screens;
@@ -39,6 +40,7 @@ use components::NewDocumentForm;
 pub(crate) use layout::theme;
 use layout::{FrameForm, PreviewCache, TestPad};
 use layouts::{LayoutDraft, Layouts};
+use preferences::DisplaySettings;
 use reference::Reference;
 use root::AppRootView;
 use screens::EditorScreen;
@@ -57,6 +59,7 @@ enum Intent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
+    Settings,
     Home,
     Training,
     Canvas,
@@ -118,6 +121,7 @@ enum ColorDrag {
 }
 
 pub struct App {
+    display: DisplaySettings,
     activity: Activity,
     running: bool,
     window: WindowId,
@@ -196,6 +200,7 @@ impl App {
             editor,
             config: EditorConfig::default(),
             page: Page::Canvas,
+            display: DisplaySettings::default(),
             frame: Default::default(),
             form: NewDocumentForm {
                 name: "Untitled".into(),
@@ -251,6 +256,10 @@ impl App {
             layout::content(app),
             worker(
                 |proxy, mut rx| async move {
+                    let display = spawn_blocking(workspace::load_display)
+                        .await
+                        .unwrap_or_else(|_| Err(Error::other("Cannot load display settings")));
+                    let _ = proxy.message(Reply::DisplayLoaded(display));
                     if let Ok(settings) = spawn_blocking(workspace::load_editor_settings).await {
                         let _ = proxy.message(Reply::EditorSettings(settings));
                     }
@@ -301,7 +310,8 @@ impl App {
 
     fn canvas_keys(&self) -> bool {
         matches!(self.overlay, Overlay::Keys(_))
-            || (self.page != Page::Home && matches!(self.overlay, Overlay::None))
+            || (matches!(self.page, Page::Canvas | Page::Training)
+                && matches!(self.overlay, Overlay::None))
     }
 
     fn is_private(&self) -> bool {

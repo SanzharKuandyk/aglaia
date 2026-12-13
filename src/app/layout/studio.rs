@@ -174,7 +174,6 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         })
         .collect::<Vec<_>>();
     dialog(
-        532.,
         flex_col((
             flex_row((
                 label("Create brush").text_size(19.).color(FG),
@@ -220,11 +219,15 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
             parameter("Grain", brush.grain as u32, 0, 100, |b, v| {
                 b.grain = v as u8
             }),
-            parameter("Stabilize", brush.smoothing as u32, 0, 100, |b, v| {
-                b.smoothing = v as u8
-            }),
+            parameter(
+                "Stroke smoothing",
+                brush.smoothing as u32,
+                0,
+                100,
+                |b, v| b.smoothing = v as u8,
+            ),
             flex_row(quality).gap(6.px()),
-            label(app.notice.clone()).text_size(13.).color(MINT),
+            label(app.notice.clone()).text_size(13.).color(accent()),
             flex_row((
                 control("Library", false, |a| a.run_key(Brushes)),
                 FlexSpacer::Flex(1.),

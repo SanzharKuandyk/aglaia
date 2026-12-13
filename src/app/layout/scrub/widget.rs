@@ -1,6 +1,6 @@
 use xilem::{
     Color,
-    kurbo::{Axis, Point, Rect, Size},
+    kurbo::{Axis, Circle, Point, Rect, Size},
     masonry::{
         accesskit::{Action, ActionData, Node, Orientation, Role},
         core::{
@@ -17,12 +17,14 @@ use xilem::{
     },
 };
 
-use crate::app::layout::{ACTIVE, BASE, FG, MINT, MUTED, RAISED};
+use crate::app::layout::{BASE, FG, MUTED, RAISED};
 
 use super::Scale;
 
 const INSET: f64 = 8.;
 const VALUE_WIDTH: f64 = 48.;
+// Reserve the lower strip for direct track clicks, even below the readout.
+const TRACK_HEIGHT: f64 = 8.;
 const FINE_SPEED: f64 = 0.1;
 const LARGE_STEP: f64 = 10.;
 
@@ -109,7 +111,8 @@ impl Scrubber {
             }
             f64::from(drag.initial) + delta / width * span
         } else {
-            f64::from(self.scale.min) + x / width * span
+            let fraction = (x - INSET) / (width - 2. * INSET).max(1.);
+            f64::from(self.scale.min) + fraction * span
         };
         self.set(ctx, value);
     }
@@ -197,13 +200,15 @@ impl Widget for Scrubber {
                     if self.entry.take().is_some() {
                         self.refresh(ctx)
                     }
-                    let x = ctx.local_position(e.state.position).x;
+                    let point = ctx.local_position(e.state.position);
+                    let x = point.x;
                     let width = ctx.content_box().width();
                     self.drag = Some(Drag {
                         start: x,
                         initial: self.value,
                         fine: e.state.modifiers.shift(),
-                        on_value: x >= width - VALUE_WIDTH.min(width * 0.4),
+                        on_value: x >= width - VALUE_WIDTH.min(width * 0.4)
+                            && point.y < ctx.content_box().height() - TRACK_HEIGHT,
                         moved: false,
                     });
                     ctx.capture_pointer();
@@ -302,7 +307,7 @@ impl Widget for Scrubber {
             &mut self.readout,
             Point::new(
                 size.width - value.width - INSET,
-                (size.height - value.height) / 2.,
+                (size.height - TRACK_HEIGHT - value.height) / 2.,
             ),
         );
         let name = ctx.compute_size(&mut self.caption, SizeDef::fit(size), size.into());
@@ -312,7 +317,7 @@ impl Widget for Scrubber {
             ctx.run_layout(&mut self.caption, name);
             ctx.place_child(
                 &mut self.caption,
-                Point::new(INSET, (size.height - name.height) / 2.),
+                Point::new(INSET, (size.height - TRACK_HEIGHT - name.height) / 2.),
             );
         }
     }
@@ -320,44 +325,35 @@ impl Widget for Scrubber {
     fn paint(&mut self, ctx: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, painter: &mut Painter<'_>) {
         let bounds = ctx.border_box();
         let width = bounds.width();
-        let y = bounds.height();
-        let hot = ctx.is_hovered() || ctx.is_active();
-        let focused = ctx.is_focus_target();
-        let edge = width * self.scale.fraction(self.value);
+        let hot = ctx.is_active() || ctx.is_hovered() || ctx.is_focus_target();
+        let accent = self.scale.accent;
+        let y = bounds.height() - TRACK_HEIGHT / 2. - 1.;
+        let right = (width - INSET).max(INSET);
+        let thumb = INSET + (right - INSET) * self.scale.fraction(self.value);
+
         painter.push_fill_clip(bounds.to_rounded_rect(5.));
         painter.fill_rect(
             bounds,
             if hot {
-                Color::from_rgb8(51, 56, 62)
+                Color::from_rgb8(50, 55, 64)
             } else {
                 RAISED
             },
         );
-        if !ctx.is_disabled() && !self.scale.automatic {
-            painter.fill_rect(
-                Rect::new(0., 0., edge, y),
-                if hot || focused {
-                    Color::from_rgb8(46, 82, 73)
-                } else {
-                    ACTIVE
-                },
-            );
-            painter.fill_rect(
-                Rect::new(0., y - 2., edge, y),
-                if hot || focused {
-                    MINT
-                } else {
-                    MINT.with_alpha(0.65)
-                },
-            );
-            if hot || focused {
-                let x = edge.clamp(2., (width - 4.).max(2.));
-                painter.fill_rect(Rect::new(x, y - 6., x + 2., y), MINT);
-            }
+        // The tool locks during a stroke. Keep its value visible and stable.
+        let rail = |to| Rect::new(INSET, y - 1.5, to, y + 1.5).to_rounded_rect(1.5);
+        painter
+            .fill(rail(right), Color::from_rgb8(86, 94, 107))
+            .draw();
+        if !self.scale.automatic {
+            painter.fill(rail(thumb), accent).draw();
+            painter
+                .fill(Circle::new((thumb, y), 4.), if hot { FG } else { accent })
+                .draw();
         }
         if self.entry.is_some() {
-            painter.fill_rect(Rect::new(width - VALUE_WIDTH, 2., width - 2., y - 2.), BASE);
-            painter.fill_rect(Rect::new(width - VALUE_WIDTH, y - 2., width, y), MINT);
+            let field = Rect::new(width - VALUE_WIDTH, 1., width - 2., y - 5.);
+            painter.fill_rect(field, BASE);
         }
         painter.pop_clip();
     }

@@ -1,11 +1,48 @@
 use std::time::Instant;
 
-use xilem::kurbo::Point;
-use xilem::kurbo::Size;
+use xilem::kurbo::{Point, Size};
 
 use crate::editor::Tool;
 
 use super::*;
+
+#[test]
+fn batched_selection_preserves_the_lasso_bends_and_final_box_corner() {
+    use super::widgets::PointerAreaAction::*;
+
+    for tool in [Command::Lasso, Command::Select] {
+        let mut app = App::new();
+        app.editor.canvas.resize(Size::new(800., 600.));
+        app.dispatch(tool);
+        let center = Point::new(400., 300.);
+        let start = center - (40., 40.);
+        let finish = center + (40., 40.);
+        app.pointer(Pressed {
+            point: start,
+            pressure: 1.,
+        });
+        let moves = [center + (40., -40.), finish].map(|point| Moved {
+            point,
+            pressure: 1.,
+        });
+        assert!(app.paint_motion(&moves));
+        assert!(app.editor.session.selection.is_none());
+        let point = if tool == Command::Lasso {
+            center + (-40., 40.)
+        } else {
+            finish
+        };
+        app.pointer(Released {
+            point,
+            pressure: 1.,
+        });
+        let at = app.editor.canvas.document_point(center);
+        let selection = app.editor.session.selection.as_ref().unwrap();
+        assert!(selection.contains(at.x as i32, at.y as i32));
+        assert_eq!(app.editor.session.tool, Tool::Brush);
+        assert!(!app.dirty());
+    }
+}
 
 #[test]
 fn tabs_preserve_view_layer_and_history() {

@@ -27,7 +27,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
         zstack((
-            CanvasView::content(&app.editor, app.pen.settings.touch),
+            CanvasView::content(&app.editor, app.pen.settings.touch, app.display.current),
             reference,
         ))
         .flex(1.),
@@ -69,7 +69,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
         )
         .dims(32.px())
         .padding(7.px())
-        .background_color(if on { ACTIVE } else { PANEL })
+        .background_color(if on { selected_bg() } else { panel_bg() })
         .border_width(0.px())
         .corner_radius(6.px())
     };
@@ -91,7 +91,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
     )
     .padding(0.px())
     .border_width(0.px())
-    .background_color(PANEL);
+    .background_color(panel_bg());
     flex_col((
         vec![
             tool(Brush, Tool::Brush, Icon::Brush),
@@ -117,7 +117,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
     .gap(if app.short { 1.px() } else { 4.px() })
     .padding(5.px())
     .width(RAIL_WIDTH.px())
-    .background_color(PANEL)
+    .background_color(panel_bg())
 }
 
 fn locked(app: &App) -> bool {
@@ -140,7 +140,7 @@ fn history_button(
     .disabled(!enabled)
     .dims(28.px())
     .padding(5.px())
-    .background_color(PANEL)
+    .background_color(panel_bg())
     .border_width(0.px())
     .corner_radius(6.px())
 }
@@ -163,6 +163,8 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     let available = strip_width(app);
     let labels = available >= 650.;
     let spacious = available >= 970.;
+    let show_smoothing = app.editor.tool() == Tool::Brush && available >= 760.;
+    let smoothing_width = 164.;
     let erasing = app.editor.tool() == Tool::Eraser;
     let limit = if spacious { 13 } else { 8 };
     let name = if current.name.chars().count() > limit {
@@ -177,7 +179,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 .then(|| sized_box(studio::preview(brush)).dims((60.px(), 21.px()))),
             label(if erasing { "Eraser".into() } else { name })
                 .text_size(12.)
-                .color(if erasing { MINT } else { FG }),
+                .color(if erasing { accent() } else { FG }),
             sized_box(icons::symbol(Icon::Down, "Open brushes", false)).dims(12.px()),
         ))
         .gap(6.px()),
@@ -185,7 +187,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     )
     .height(26.px())
     .padding(Padding::from_vh(2.px(), 7.px()))
-    .background_color(if erasing { ACTIVE } else { RAISED })
+    .background_color(if erasing { selected_bg() } else { RAISED })
     .border_width(0.px())
     .corner_radius(6.px());
     let tool = app.editor.tool();
@@ -196,7 +198,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         flex_row((
             label("Click artwork to pick its layer")
                 .text_size(12.)
-                .color(MINT),
+                .color(accent()),
             tab("Cancel", false, PickLayer),
         ))
         .boxed()
@@ -223,9 +225,12 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     } else if size || tool == Tool::Fill {
         // Leave room for the tool selector, reset and three history buttons.
         let width = if labels {
-            // Split extra space evenly until both tracks reach their useful length.
-            let extra = (available - 800.).max(0.) / 2.;
-            (181. + extra).min(234.)
+            // Reserve space for history and the selected brush. Its sample
+            // and longer name are visible only in the spacious strip.
+            let controls = if spacious { 406. } else { 308. };
+            let remaining =
+                available - controls - if show_smoothing { smoothing_width } else { 0. };
+            (remaining / 2.).min(234.)
         } else if shape {
             92.
         } else {
@@ -280,8 +285,22 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 )
                 .width(width.px())
             }),
-            (tool == Tool::Brush && available >= 760.)
-                .then(|| tab(brush.stabilization_label(), brush.smoothing > 0, Stabilize)),
+            show_smoothing.then(|| {
+                sized_box(
+                    scrub(
+                        "Stroke smoothing",
+                        brush.smoothing.into(),
+                        0..=100,
+                        "%",
+                        |a, value| {
+                            a.editor.session.brush.smoothing = value as u8;
+                        },
+                    )
+                    .disabled(locked(app))
+                    .height(SLIDER_HEIGHT.px()),
+                )
+                .width(smoothing_width.px())
+            }),
             (tool == Tool::Fill).then(|| {
                 tab(
                     if s.fill_visible {
@@ -348,7 +367,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
     flex_row((
         label(format!("{:?}", app.editor.tool()))
             .text_size(12.)
-            .color(MINT),
+            .color(accent()),
         (!app.narrow).then(|| {
             label(format!(
                 " /   {}",
@@ -389,5 +408,5 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .gap(4.px())
     .padding(Padding::from_vh(0.px(), 9.px()))
-    .background_color(PANEL)
+    .background_color(panel_bg())
 }

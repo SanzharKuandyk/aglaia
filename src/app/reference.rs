@@ -16,7 +16,7 @@ use crate::{config::Command, workspace::Request};
 
 use super::{
     App, Overlay, Page,
-    layout::{BASE, FG, MINT, MUTED, PANEL, RAISED, cancel, control, dialog},
+    layout::{BASE, FG, MUTED, RAISED, accent, cancel, control, dialog, panel_bg},
     widgets::{PointerAreaAction, PointerAreaView},
 };
 
@@ -191,7 +191,7 @@ pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
     .padding(9.px())
     .border(RAISED, 1.px())
     .corner_radius(9.px())
-    .background_color(PANEL)
+    .background_color(panel_bg())
 }
 
 fn dialog_ready(app: &App) -> bool {
@@ -219,7 +219,6 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
         app.notice.clone()
     };
     dialog(
-        210.,
         flex_col((
             label("Reference image").text_size(19.).color(FG),
             label("Full path to a local PNG")
@@ -230,7 +229,7 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
                     a.reference.path = value;
                 }
             }),
-            label(notice).text_size(13.).color(MINT),
+            label(notice).text_size(13.).color(accent()),
             flex_row((
                 control("Cancel", false, |a| {
                     if dialog_ready(a) {

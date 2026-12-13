@@ -11,8 +11,8 @@ use xilem::{
 };
 
 use super::{
-    App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Studio, Tablet, drag, geometry,
-    mount, pen, replay,
+    App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Settings, Studio, Tablet, drag,
+    geometry, mount, pen, replay,
 };
 
 #[test]
@@ -32,13 +32,15 @@ fn render_workspace_offscreen() {
         pump(&mut root, &mut app, true);
         app.dispatch(NewLayer);
         for name in [
-            "editor", "close", "layout", "pressure", "studio", "mixer", "slider", "eraser",
+            "editor", "close", "layout", "pad", "pressure", "studio", "mixer", "slider", "eraser",
+            "settings",
         ] {
             app.overlay = Overlay::None;
             match name {
                 "close" => app.request(Intent::Close),
                 "layout" => app.dispatch(Layouts),
-                "pressure" => app.dispatch(Tablet),
+                "pressure" | "pad" => app.dispatch(Tablet),
+                "settings" => app.dispatch(Settings),
                 "studio" => app.dispatch(Studio),
                 "mixer" => app.dispatch(Colors),
                 "slider" => app.editor.session.brush.opacity = 49,
@@ -53,7 +55,8 @@ fn render_workspace_offscreen() {
             }
             if name == "slider" {
                 let rect = geometry::first_slider(root.get_subwindow_root(0));
-                let target = rect.origin() + (rect.width() * 52. / 127., rect.height() / 2.);
+                let target =
+                    rect.origin() + (8. + (rect.width() - 16.) * 52. / 127., rect.height() / 2.);
                 let at = (target.to_vec2() * scale).to_point();
                 drag(&mut root, at, at);
                 pump(&mut root, &mut app, true);
@@ -107,7 +110,7 @@ fn render_workspace_offscreen() {
                             (distance - radius).abs() <= 2.5 * scale,
                             "off-ring mark at {x},{y} for {width}"
                         );
-                        if pixel[1] > pixel[0].saturating_add(20) {
+                        if pixel[2] > pixel[0].saturating_add(20) {
                             quadrants[usize::from(x > 0) + 2 * usize::from(y > 0)] = true;
                         }
                     }

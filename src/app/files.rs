@@ -13,6 +13,7 @@ impl App {
             Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
             Request::WriteLayouts(_)
+            | Request::WriteDisplay(_)
             | Request::WriteTools(_)
             | Request::WriteTablet(_)
             | Request::WriteActivity(_)
@@ -74,6 +75,8 @@ impl App {
         if !matches!(
             reply,
             Reply::EditorSettings(_)
+                | Reply::DisplayLoaded(_)
+                | Reply::DisplayWritten(_)
                 | Reply::ToolsLoaded(_)
                 | Reply::ToolsWritten(_)
                 | Reply::LayoutsLoaded(_)
@@ -90,6 +93,8 @@ impl App {
             self.pending = None
         }
         match reply {
+            Reply::DisplayLoaded(result) => self.display_loaded(result),
+            Reply::DisplayWritten(result) => self.display_written(result),
             Reply::EditorSettings(result) => match result {
                 Ok(text) => match EditorConfig::parse(&text) {
                     Some(config) => {
@@ -247,7 +252,8 @@ impl App {
 
     pub(super) fn request(&mut self, intent: Intent) {
         if self.pending.is_some()
-            || ((self.brush_write || self.layouts.pending > 0) && intent == Intent::Close)
+            || ((self.brush_write || self.display.writing || self.layouts.pending > 0)
+                && intent == Intent::Close)
         {
             self.notice = "Wait for draft I/O to finish".into();
             return;

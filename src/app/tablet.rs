@@ -63,7 +63,7 @@ impl App {
             && !matches!(self.pending, Some(Command::Open | Command::Fill))
     }
 
-    /// Only consecutive moves within a live raster stroke can share stamp work.
+    /// Batch consecutive moves for selections and live raster strokes.
     /// Leave gesture changes, pen-up, touch taps and cancellation to pointer().
     pub(super) fn paint_motion(&mut self, events: &[PointerAreaAction]) -> bool {
         if !self.accepts_drawing_input()
@@ -77,7 +77,14 @@ impl App {
         let curve = self.pen.settings.curve;
         let editor = self.drawing_editor();
         if !editor.session.drawing() {
-            return false;
+            return match editor.selection_motion(events) {
+                Ok(handled) => handled,
+                Err(error) => {
+                    editor.cancel();
+                    self.notice = error.into();
+                    true
+                }
+            };
         }
         let samples = events.iter().map(|event| {
             let PointerAreaAction::Moved { point, pressure } = *event else {
@@ -130,6 +137,7 @@ impl App {
             self.restore_pen_tool();
         }
     }
+
     // A second contact cancels an in-progress stroke. Single-tap tools have
     // no live stroke to roll back, so only execute those after a clean lift.
     fn route_touch(

@@ -12,6 +12,7 @@ use xilem::{
 
 use crate::App;
 use crate::app::TouchMode;
+use crate::app::preferences::Preferences;
 use crate::app::widgets::{PointerAreaView, PointerCursor};
 use crate::document::Document;
 use crate::editor::Tool;
@@ -42,17 +43,26 @@ impl CanvasView {
         }
     }
 
-    pub fn content(editor: &EditorScreen, touch: TouchMode) -> impl WidgetView<App> + use<> {
+    pub fn content(
+        editor: &EditorScreen,
+        touch: TouchMode,
+        prefs: Preferences,
+    ) -> impl WidgetView<App> + use<> {
         let radius =
             f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
         let cursor = match editor.tool() {
+            Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
+                if !prefs.show_ring =>
+            {
+                PointerCursor::Icon(CursorIcon::Crosshair)
+            }
             Tool::Brush | Tool::Line | Tool::Rectangle | Tool::Ellipse => {
                 PointerCursor::Brush(radius)
             }
             Tool::Eraser if editor.session.current_layer().is_vector() => {
                 PointerCursor::Icon(CursorIcon::Crosshair)
             }
-            Tool::Eraser => PointerCursor::Eraser(radius),
+            Tool::Eraser => PointerCursor::Eraser(radius, prefs.scheme.palette().accent),
             Tool::Hand => PointerCursor::Icon(CursorIcon::Grab),
             Tool::Rotate => PointerCursor::Icon(CursorIcon::AllScroll),
             Tool::Object => PointerCursor::Icon(CursorIcon::Move),
@@ -63,21 +73,30 @@ impl CanvasView {
             |a: &mut App, size| a.drawing_editor().canvas.resize(size),
             zstack((
                 canvas(|app: &mut App, ctx, scene, size| {
+                    let prefs = app.display.current;
                     let editor = app.drawing_editor();
-                    editor
-                        .canvas
-                        .render(scene, size, &editor.session.document, ctx.scale_factor());
+                    editor.canvas.render(
+                        scene,
+                        size,
+                        &editor.session.document,
+                        ctx.scale_factor(),
+                        prefs.surround.color(),
+                    );
                     let mut painter = Painter::new(scene);
                     let transform = editor.canvas.transform();
                     let scale = editor.canvas.viewport.zoom();
                     painter.push_fill_clip(size.to_rect());
-                    if let Some(rect) = editor.outline() {
-                        for (color, width) in [(Color::BLACK, 2.5), (Color::WHITE, 1.)] {
-                            painter
-                                .stroke(&rect, &Stroke::new(width / scale), color)
-                                .transform(transform)
-                                .draw();
-                        }
+                    if let Some(path) = editor.outline() {
+                        let color = if prefs.light_selection {
+                            Color::WHITE
+                        } else {
+                            Color::BLACK
+                        };
+                        // Keep the outline one logical pixel wide at every camera zoom.
+                        painter
+                            .stroke(path.as_ref(), &Stroke::new(1. / scale), color)
+                            .transform(transform)
+                            .draw();
                     }
                     editor.draw_path_preview(&mut painter, transform, scale);
                     if let Some(points) = editor.outline_preview() {
@@ -112,7 +131,7 @@ impl CanvasView {
             * Affine::translate(-origin)
     }
 
-    fn transform(&self) -> Affine {
+    pub(super) fn transform(&self) -> Affine {
         self.orientation()
             * Affine::translate(self.viewport.world_to_view_point(Point::ORIGIN).to_vec2())
             * Affine::scale(self.viewport.zoom())
@@ -174,10 +193,17 @@ impl CanvasView {
         }
     }
 
-    fn render(&mut self, scene: &mut Scene, size: Size, document: &Document, device_scale: f64) {
+    fn render(
+        &mut self,
+        scene: &mut Scene,
+        size: Size,
+        document: &Document,
+        device_scale: f64,
+        surround: Color,
+    ) {
         let transform = self.transform();
         let mut painter = Painter::new(scene);
-        painter.fill_rect(size.to_rect(), Color::from_rgb8(20, 22, 25));
+        painter.fill_rect(size.to_rect(), surround);
         painter.push_fill_clip(size.to_rect());
         if document.frame.infinite {
             painter.fill_rect(size.to_rect(), Color::WHITE);

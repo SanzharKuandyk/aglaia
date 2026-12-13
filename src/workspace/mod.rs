@@ -23,6 +23,7 @@ mod reference;
 pub use location::Location;
 
 pub enum Request {
+    WriteDisplay(String),
     WriteTools(String),
     WriteLayouts(String),
     WriteTablet(String),
@@ -53,6 +54,8 @@ pub enum SaveMode {
 
 #[derive(Debug)]
 pub enum Reply {
+    DisplayLoaded(io::Result<String>),
+    DisplayWritten(io::Result<()>),
     ToolsLoaded(io::Result<String>),
     ToolsWritten(io::Result<()>),
     EditorSettings(io::Result<String>),
@@ -113,6 +116,7 @@ impl Request {
 
     fn execute(self) -> io::Result<Reply> {
         match self {
+            Self::WriteDisplay(text) => Ok(Reply::DisplayWritten(store_text("display.v1", &text))),
             Self::WriteTools(text) => Ok(Reply::ToolsWritten(store_text("tools.v1", &text))),
             Self::Reference(path) => Ok(Reply::Reference(reference::load(path))),
             Self::Export {
@@ -164,6 +168,10 @@ fn read_text(file: &str, limit: u64) -> io::Result<String> {
         return Err(io::Error::other("Settings file too large"));
     }
     Ok(text)
+}
+
+pub fn load_display() -> io::Result<String> {
+    read_text("display.v1", 256)
 }
 
 pub fn load_editor_settings() -> io::Result<String> {

@@ -52,7 +52,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .collect::<Vec<_>>();
 
     dialog(
-        460.,
         flex_col((
             label("Color mixer").text_size(21.).color(FG),
             flex_row((
@@ -80,8 +79,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 flex_row((
                     label("Session swatches").text_size(14.).color(FG),
                     FlexSpacer::Flex(1.),
-                    app.store_swatch
-                        .then(|| label("Choose a slot to replace").text_size(12.).color(MINT)),
+                    app.store_swatch.then(|| {
+                        label("Choose a slot to replace")
+                            .text_size(12.)
+                            .color(accent())
+                    }),
                     control("Store ink", app.store_swatch, |app| {
                         app.store_swatch = !app.store_swatch;
                     }),
@@ -139,7 +141,7 @@ fn swatch(
     .height(35.px())
     .padding(0.px())
     .background_color(Color::from_rgb8(r, g, b))
-    .border(if selected { MINT } else { RAISED }, 1.px())
+    .border(if selected { accent() } else { RAISED }, 1.px())
     .corner_radius(6.px())
 }
 

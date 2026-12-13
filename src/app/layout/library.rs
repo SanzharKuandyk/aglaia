@@ -6,7 +6,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let lib = &app.library;
     let template = lib.template;
     dialog(
-        446.,
         flex_col((
             flex_row((
                 label("Projects & templates").text_size(19.).color(FG),
@@ -36,7 +35,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             })
             .text_size(13.)
             .color(MUTED),
-            label(app.notice.clone()).text_size(13.).color(MINT),
+            label(app.notice.clone()).text_size(13.).color(accent()),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),
@@ -59,7 +58,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
     let busy = app.pending == Some(Export);
     dialog(
-        290.,
         flex_col((
             label("Export PNG").text_size(19.).color(FG),
             label("Full path in an existing folder")
@@ -96,7 +94,7 @@ pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
                 app.notice.chars().take(56).collect::<String>()
             })
             .text_size(13.)
-            .color(MINT),
+            .color(accent()),
             flex_row((
                 control(if busy { "Hide" } else { "Cancel" }, false, cancel),
                 FlexSpacer::Flex(1.),

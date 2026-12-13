@@ -1,7 +1,6 @@
 //! One active drag owns the pointer. A released override consumes the rest of
 //! that drag so a pan or rotation can never become an accidental pen stroke.
-use xilem::kurbo::Rect;
-use xilem::kurbo::{Point, Vec2};
+use xilem::kurbo::{BezPath, Point, Rect, Vec2};
 
 use crate::{
     app::widgets::PointerAreaAction,
@@ -20,7 +19,7 @@ pub(super) enum Gesture {
     Rotate(Point),
     Line(Tool, Point, Point),
     Select(Point, Point),
-    Lasso(Vec<Point>),
+    Lasso(LassoTrace),
     Ink(Vec<Point>),
     MovePath {
         start: Point,
@@ -29,7 +28,57 @@ pub(super) enum Gesture {
     Suppressed,
 }
 
+/// The preview grows with the pen. Only release closes the outline and
+/// computes the selected spans, so there is no moving chord across the art.
+pub(super) struct LassoTrace {
+    pub path: BezPath,
+    points: Vec<Point>,
+}
+
+impl LassoTrace {
+    fn new(start: Point) -> Self {
+        let mut path = BezPath::new();
+        path.move_to(start);
+        Self {
+            path,
+            points: vec![start],
+        }
+    }
+
+    fn extend(&mut self, point: Point, zoom: f64) -> Result<(), &'static str> {
+        let previous = self.points.len();
+        append(&mut self.points, point, 1. / zoom)?;
+        if self.points.len() != previous {
+            self.path.line_to(point);
+        }
+        Ok(())
+    }
+}
+
 impl EditorScreen {
+    /// An input packet shares a single camera transform. Keep all the bends
+    /// in a lasso, but a rectangle only needs the latest opposite corner.
+    pub fn selection_motion(&mut self, moves: &[PointerAreaAction]) -> Result<bool, &'static str> {
+        match &mut self.gesture {
+            Gesture::Lasso(trace) => {
+                let inverse = self.canvas.transform().inverse();
+                let zoom = self.canvas.viewport.zoom();
+                for event in moves {
+                    if let PointerAreaAction::Moved { point, .. } = event {
+                        trace.extend(inverse * *point, zoom)?;
+                    }
+                }
+            }
+            Gesture::Select(_, corner) => {
+                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                    *corner = self.canvas.document_point(*point);
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
     pub fn handle(&mut self, event: PointerAreaAction) -> Result<(), &'static str> {
         use PointerAreaAction::*;
         match event {
@@ -67,7 +116,7 @@ impl EditorScreen {
         match self.tool() {
             Tool::Hand => Ok(Gesture::Pan(point)),
             Tool::Rotate => Ok(Gesture::Rotate(point)),
-            Tool::Lasso => Ok(Gesture::Lasso(vec![at])),
+            Tool::Lasso => Ok(Gesture::Lasso(LassoTrace::new(at))),
             Tool::Select => Ok(Gesture::Select(at, at)),
             Tool::Fill => Ok(Gesture::Idle), // The worker accepts a snapshot in App::pointer.
             _ if !inside => Ok(Gesture::Idle),
@@ -150,10 +199,10 @@ impl EditorScreen {
                     self.session.commit_outline(*tool, *start, *p)?;
                 }
             }
-            Lasso(points) => {
-                append(points, at, 1. / zoom)?;
+            Lasso(trace) => {
+                trace.extend(at, zoom)?;
                 if end {
-                    self.session.selection = Some(Selection::lasso(points, bounds)?);
+                    self.session.selection = Some(Selection::lasso(&trace.points, bounds)?);
                     self.session.tool = Tool::Brush;
                 }
             }

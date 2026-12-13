@@ -14,12 +14,12 @@ use xilem::{
     tokio::runtime::Builder,
 };
 
-use crate::{config::DOCK_WIDTH, editor::Tool};
+use crate::{app::preferences::Scheme, config::DOCK_WIDTH, editor::Tool};
 
 use super::super::scrub::Scrubber;
 use super::{
-    App, Command, Eraser, Intent, Layouts, NewLayer, Overlay, PANEL, drag, drag_with_modifiers,
-    mount,
+    App, Command, Eraser, Intent, Layouts, NewLayer, Overlay, drag, drag_with_modifiers, mount,
+    panel_bg,
 };
 
 pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
@@ -104,7 +104,7 @@ fn fine_drag_preserves_the_origin_and_leaves_navigation_keys_available() {
 #[test]
 fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
-    for width in [520, 680, 850, 1160, 1280] {
+    for width in [520, 680, 850, 932, 1042, 1160, 1252, 1280] {
         let mut app = App::new();
         app.config.dock_width_px = *DOCK_WIDTH.end();
         let size = PhysicalSize::new(width, 800);
@@ -141,6 +141,23 @@ fn brush_controls_accept_off_center_drags_and_history_stays_reachable() {
         drag(&mut root, history.center(), history.center());
         pump(&mut root, &mut app, true);
         assert!(matches!(app.overlay, Overlay::Timeline));
+    }
+}
+
+#[test]
+fn display_changes_apply_without_editing_the_artwork() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(520, 560), 1., runtime);
+    pump(&mut root, &mut app, true);
+    app.dispatch(Command::Settings);
+    pump(&mut root, &mut app, true);
+    for (label, expected) in [("Iris", Scheme::Iris), ("Reset display", Scheme::Slate)] {
+        let target = action_bounds(root.get_subwindow_root(0), label).center();
+        drag(&mut root, target, target);
+        pump(&mut root, &mut app, true);
+        assert_eq!(app.display.current.scheme, expected);
+        assert!(!app.dirty());
     }
 }
 
@@ -214,6 +231,17 @@ fn overlay_cards_fit_their_content_at_native_window_sizes() {
         assert!(matches!(app.overlay, Overlay::None));
         assert_eq!(app.layout_spec(), saved);
         assert_eq!(app.editor.session.revision(), revision);
+
+        app.dispatch(Command::Tablet);
+        pump(&mut root, &mut app, true);
+        let pen = card(root.get_subwindow_root(0), "Pen & touch");
+        let surface = bounds(pen);
+        assert!(window.contains_rect(surface), "{surface:?} in {window:?}");
+        for label in ["Cancel", "Apply", "Clear"] {
+            let action = action_bounds(pen, label);
+            assert!(surface.contains_rect(action));
+            assert!(surface.y1 - action.y1 >= 19., "{action:?} in {surface:?}");
+        }
     }
 }
 
@@ -227,7 +255,7 @@ fn bounds(widget: WidgetRef<'_, dyn Widget>) -> Rect {
 fn card<'w>(tree: WidgetRef<'w, dyn Widget>, title: &str) -> WidgetRef<'w, dyn Widget> {
     find_widget(tree, &|widget| {
         widget.downcast::<SizedBox>().is_some()
-            && matches!(widget.get_prop::<Background>(), Background::Color(color) if *color == PANEL)
+            && matches!(widget.get_prop::<Background>(), Background::Color(color) if *color == panel_bg())
             && find_named(widget, title).is_some()
     })
     .unwrap_or_else(|| panic!("missing card {title}"))

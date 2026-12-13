@@ -8,13 +8,6 @@ const FIRST_YEAR: i16 = 1970;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
-const SCALE: [Color; 5] = [
-    RAISED,
-    Color::from_rgb8(39, 83, 69),
-    Color::from_rgb8(55, 129, 102),
-    Color::from_rgb8(87, 185, 148),
-    MINT,
-];
 
 fn intensity(marks: u64) -> usize {
     match marks {
@@ -39,6 +32,13 @@ fn year_button(text: &'static str, year: i16, disabled: bool) -> impl WidgetView
 }
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+    let scale = [
+        RAISED,
+        selected_bg(),
+        accent().with_alpha(0.5),
+        accent().with_alpha(0.75),
+        accent(),
+    ];
     let today = ZonedDateTime::now().date();
     let current_year = today.year();
     let year = app.activity.year;
@@ -63,7 +63,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         total += marks;
         training_total += u64::from(training);
         active_days += usize::from(marks != 0);
-        cells.push(Some(SCALE[intensity(marks)]));
+        cells.push(Some(scale[intensity(marks)]));
     }
 
     let summary =
@@ -94,7 +94,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .into_iter()
         .map(|month| label(month).text_size(11.).color(MUTED).flex(1.))
         .collect::<Vec<_>>();
-    let swatches = SCALE
+    let swatches = scale
         .map(|color| sized_box(label("")).dims(8.px()).background_color(color))
         .into_iter()
         .collect::<Vec<_>>();
@@ -129,6 +129,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     } else {
         14.px()
     })
-    .background_color(PANEL)
+    .background_color(panel_bg())
     .corner_radius(14.px())
 }

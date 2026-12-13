@@ -216,7 +216,10 @@ pub(super) fn measure(
             (Brush, 96),
             (Eraser, 32),
             (Eraser, 128),
+            (Lasso, 16),
+            (Select, 16),
         ] {
+            app.dispatch(Deselect);
             app.dispatch(Fit);
             app.dispatch(mode);
             app.editor.session.set_tool_diameter(diameter);

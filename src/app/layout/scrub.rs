@@ -3,12 +3,12 @@
 use std::ops::RangeInclusive;
 
 use xilem::{
-    Pod, ViewCtx,
+    Color, Pod, ViewCtx,
     core::{MessageCtx, MessageResult, Mut, View, ViewMarker},
     masonry::widgets::Label,
 };
 
-use super::App;
+use super::{App, accent};
 
 mod widget;
 
@@ -16,6 +16,7 @@ pub(super) use widget::Scrubber;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Scale {
+    accent: Color,
     name: &'static str,
     unit: &'static str,
     min: u32,
@@ -61,6 +62,7 @@ pub(super) fn scrub<F: Fn(&mut App, u32) + Send + Sync + 'static>(
     debug_assert!(min < max);
     ScrubView {
         scale: Scale {
+            accent: accent(),
             name,
             unit,
             min,

@@ -104,7 +104,9 @@ impl App {
                 return true;
             }
             if matches!(self.overlay, Overlay::None) && !self.drawing_editor().busy() {
-                if self.focus_mode {
+                if self.page == Page::Settings {
+                    self.page = Page::Canvas;
+                } else if self.focus_mode {
                     self.focus_mode = false
                 } else if self.compact {
                     self.show_inspector = false

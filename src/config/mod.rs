@@ -13,6 +13,7 @@ pub(crate) use settings::{DOCK_WIDTH, TOOL_DIAMETER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    Settings,
     Tablet,
     PreviousBrush,
     Stabilize,
@@ -87,13 +88,14 @@ pub enum Command {
 use Command::*;
 
 const DEFAULTS: &[(Command, &str, &str)] = &[
+    (Settings, "Editor settings", "Ctrl+,"),
     (Reference, "Set reference image", "Ctrl+I"),
     (ToggleReference, "Toggle reference", ", R"),
     (Resize, "Canvas size and infinite mode", "Ctrl+Shift+R"),
     (Lasso, "Lasso", "Q"),
     (Tablet, "Pen and touch", ", P"),
     (PreviousBrush, "Previous brush", "W"),
-    (Stabilize, "Cycle line stabilization", "Z"),
+    (Stabilize, "Cycle stroke smoothing", "Z"),
     (Brushes, "Brush library", "P"),
     (Rotate, "Rotate view", "Ctrl+R"),
     (HoldRotate, "Hold to rotate", "R"),

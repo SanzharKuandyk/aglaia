@@ -35,7 +35,7 @@ pub(super) fn mode(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
     let top = flex_row((
-        label("Edit layout").text_size(14.).color(MINT),
+        label("Edit layout").text_size(14.).color(accent()),
         (!app.narrow).then(|| {
             label("Select a panel to resize or move it")
                 .text_size(12.)
@@ -53,7 +53,7 @@ pub(super) fn mode(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use
             } else {
                 "Save & apply"
             },
-            if draft.deleting { AMBER } else { MINT },
+            if draft.deleting { AMBER } else { accent() },
             true,
             false,
             App::apply_layout,
@@ -61,14 +61,14 @@ pub(super) fn mode(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use
     ))
     .gap(10.px())
     .padding(Padding::from_vh(4.px(), 10.px()))
-    .background_color(PANEL);
+    .background_color(panel_bg());
     let foot = flex_row((
-        label("Layout preview").text_size(12.).color(MINT),
+        label("Layout preview").text_size(12.).color(accent()),
         FlexSpacer::Flex(1.),
         label("Esc   Cancel").text_size(12.).color(MUTED),
     ))
     .padding(Padding::from_vh(5.px(), 10.px()))
-    .background_color(PANEL);
+    .background_color(panel_bg());
     flex_col((top, content.flex(1.), foot))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(0.px())
@@ -150,7 +150,7 @@ fn controls(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
     sized_box(panel)
         .dims((266.px(), Dim::MaxContent))
         .padding(14.px())
-        .background_color(PANEL)
+        .background_color(panel_bg())
         .border(Color::from_rgb8(60, 102, 88), 1.px())
         .corner_radius(12.px())
 }
@@ -172,7 +172,7 @@ fn sections(draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
             flex_row((
                 action(
                     panel.label(),
-                    if selected { AMBER } else { ACTIVE },
+                    if selected { AMBER } else { selected_bg() },
                     selected,
                     false,
                     move |a| a.select_panel(panel),

@@ -106,7 +106,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .gap(14.px())
     .padding(16.px())
-    .background_color(PANEL)
+    .background_color(panel_bg())
     .corner_radius(14.px());
     let portrait = preset("Portrait", Some((1600, 2000)), compact).flex(1.);
     let square = preset("Square", Some((1600, 1600)), compact).flex(1.);

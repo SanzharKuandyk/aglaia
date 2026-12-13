@@ -8,7 +8,7 @@ use xilem::{
 
 use crate::{app::App, brush::Shelf, config::Command};
 
-use super::super::{ACTIVE, FG, MINT, MUTED, PANEL, RAISED, cancel, control};
+use super::super::{FG, MUTED, RAISED, accent, cancel, control, modal, panel_bg, selected_bg};
 use super::{CATEGORIES, preview};
 
 struct Layout {
@@ -50,7 +50,7 @@ fn rail(app: &App) -> impl WidgetView<App> + use<> {
             flex_row((
                 label(name)
                     .text_size(13.)
-                    .color(if selected { MINT } else { FG }),
+                    .color(if selected { accent() } else { FG }),
                 FlexSpacer::Flex(1.),
                 label(count.to_string()).text_size(12.).color(MUTED),
             )),
@@ -58,7 +58,7 @@ fn rail(app: &App) -> impl WidgetView<App> + use<> {
         )
         .height(36.px())
         .padding(9.px())
-        .background_color(if selected { ACTIVE } else { PANEL })
+        .background_color(if selected { selected_bg() } else { panel_bg() })
         .border_width(0.px())
         .corner_radius(7.px())
     });
@@ -91,9 +91,9 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
             flex_row((
                 label(name)
                     .text_size(13.)
-                    .color(if selected { MINT } else { FG })
+                    .color(if selected { accent() } else { FG })
                     .flex(1.),
-                selected.then(|| label("✓").text_size(14.).color(MINT)),
+                selected.then(|| label("✓").text_size(14.).color(accent())),
             )),
             label(caption).text_size(11.5).color(MUTED),
         ))
@@ -101,8 +101,8 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
         .gap(2.px()),
         move |a: &mut App| a.select_brush(index),
     )
-    .background_color(if selected { ACTIVE } else { RAISED })
-    .border(if selected { MINT } else { RAISED }, 1.px())
+    .background_color(if selected { selected_bg() } else { RAISED })
+    .border(if selected { accent() } else { RAISED }, 1.px())
     .corner_radius(9.px())
     .padding(9.px())
     .dims((layout.card_width.px(), layout.card_height.px()))
@@ -137,7 +137,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
     let body = flex_col((
         flex_row((
             label("Brush library").text_size(19.).color(FG),
-            label(title).text_size(12.5).color(MINT).flex(1.),
+            label(title).text_size(12.5).color(accent()).flex(1.),
             control("Close", false, cancel),
         ))
         .gap(16.px()),
@@ -147,14 +147,14 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
                 button(
                     label(name)
                         .text_size(12.)
-                        .color(if selected { MINT } else { FG }),
+                        .color(if selected { accent() } else { FG }),
                     move |a: &mut App| a.shelf.filter(category),
                 )
                 .height(28.px())
                 .padding(5.px())
                 .corner_radius(5.px())
                 .border_width(0.px())
-                .background_color(if selected { ACTIVE } else { RAISED })
+                .background_color(if selected { selected_bg() } else { RAISED })
                 .flex(1.)
             });
             flex_row(Vec::from(filters)).gap(4.px())
@@ -196,10 +196,5 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(if wide { 16.px() } else { 8.px() });
-    sized_box(body)
-        .dims((layout.width.px(), layout.height.px()))
-        .padding(24.px())
-        .background_color(PANEL)
-        .corner_radius(16.px())
-        .border(RAISED, 1.px())
+    modal(layout.width, layout.height.px().into(), body)
 }

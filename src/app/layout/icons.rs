@@ -8,10 +8,11 @@ use xilem::{
     view::{button, canvas, sized_box},
 };
 
-use super::{ACTIVE, App, FG, MINT, PANEL};
+use super::{App, FG, accent, panel_bg, selected_bg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
+    Settings,
     Brush,
     Pressure,
     Eraser,
@@ -53,6 +54,9 @@ pub(super) enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Self::Settings => {
+                "M3 6 H8 M12 6 H21 M3 12 H14 M18 12 H21 M3 18 H6 M10 18 H21 M8 4 H12 V8 H8 Z M14 10 H18 V14 H14 Z M6 16 H10 V20 H6 Z"
+            }
             Self::Pressure => {
                 "M3 18 H7 L19 6 L15 2 L3 14 Z M12 5 L16 9 M3 21 H15 Q20 21 21 15 M18 16 L21 13 L23 16"
             }
@@ -143,7 +147,7 @@ pub(super) fn icon_button(
 ) -> impl WidgetView<App> {
     const GLYPH: f64 = 17.;
     button(sized_box(symbol(glyph, name, on)).dims(GLYPH.px()), click)
-        .background_color(if on { ACTIVE } else { PANEL })
+        .background_color(if on { selected_bg() } else { panel_bg() })
         .dims(side.px())
         .padding(((side - GLYPH) / 2.).px())
         .corner_radius(6.px())
@@ -151,7 +155,7 @@ pub(super) fn icon_button(
 }
 
 pub(super) fn symbol(glyph: Icon, name: &'static str, on: bool) -> impl WidgetView<App> {
-    tinted(glyph, name, if on { MINT } else { FG })
+    tinted(glyph, name, if on { accent() } else { FG })
 }
 
 pub(super) fn tinted(glyph: Icon, name: &'static str, color: Color) -> impl WidgetView<App> {

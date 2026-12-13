@@ -1,5 +1,5 @@
 use xilem::{
-    kurbo::{BezPath, Line, Stroke},
+    kurbo::{BezPath, Circle, Line, Stroke},
     masonry::{core::PointerType, imaging::Painter},
     view::canvas,
 };
@@ -19,7 +19,7 @@ pub(super) fn status(app: &App) -> impl WidgetView<App> + use<> {
     let enabled = app.pen.settings.curve != Response::Fixed;
     let (caption, tint) = match (active, enabled) {
         (_, false) => ("Fixed", GOLD),
-        (true, _) => ("Stylus", MINT),
+        (true, _) => ("Stylus", accent()),
         _ => ("Pen", FG),
     };
     button(
@@ -43,14 +43,19 @@ pub(super) fn status(app: &App) -> impl WidgetView<App> + use<> {
     .padding(Padding::from_vh(4.px(), 5.px()))
     .corner_radius(6.px())
     .border_width(0.px())
-    .background_color(if active && enabled { ACTIVE } else { PANEL })
+    .background_color(if active && enabled {
+        selected_bg()
+    } else {
+        panel_bg()
+    })
 }
 
-fn graph(curve: bool) -> impl WidgetView<App> {
+fn graph(curve: bool, height: f64) -> impl WidgetView<App> {
+    let tint = accent();
     let title = if curve {
-        "Input → output"
+        "Pressure response   ·   In → Out"
     } else {
-        "Raw pressure by stroke"
+        "Pen pressure   ·   Last 3 strokes"
     };
     flex_col((
         label(title).text_size(12.).color(MUTED),
@@ -58,7 +63,7 @@ fn graph(curve: bool) -> impl WidgetView<App> {
             canvas(move |app: &mut App, _, scene, size| {
                 let mut painter = Painter::new(scene);
                 painter.fill_rect(size.to_rect(), BASE);
-                let bounds = size.to_rect().inset(-5.);
+                let bounds = size.to_rect().inset(-9.);
                 let at = |x: f64, y: f64| {
                     (
                         bounds.x0 + bounds.width() * x,
@@ -85,7 +90,11 @@ fn graph(curve: bool) -> impl WidgetView<App> {
                         let pressure = f64::from(n) / 100.;
                         path.line_to(at(pressure, response.map(pressure)));
                     }
-                    painter.stroke(path, &stroke, MINT).draw();
+                    painter.stroke(path, &stroke, tint).draw();
+                    let input = app.test_pad.pressure;
+                    painter
+                        .fill(Circle::new(at(input, response.map(input)), 4.), tint)
+                        .draw();
                 } else {
                     let history = &app.test_pad.calibration;
                     let count = history.traces().count().max(1) as f64;
@@ -107,7 +116,8 @@ fn graph(curve: bool) -> impl WidgetView<App> {
             })
             .alt_text(title),
         )
-        .height(72.px()),
+        .height(height.px())
+        .corner_radius(6.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(4.px())
@@ -133,7 +143,7 @@ fn response(app: &App) -> impl WidgetView<App> + use<> {
     let values = current.controls();
     let params = [
         ("Midpoint", values.midpoint, Curve::MIDPOINT),
-        ("Full at", values.full, Curve::FULL),
+        ("Full pressure at", values.full, Curve::FULL),
     ]
     .into_iter()
     .enumerate()
@@ -149,7 +159,7 @@ fn response(app: &App) -> impl WidgetView<App> + use<> {
             a.pen.draft.curve = Response::Custom(curve);
             a.notice.clear();
         })
-        .height(22.px())
+        .height(28.px())
         .flex(1.)
     })
     .collect::<Vec<_>>();
@@ -214,17 +224,27 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         Some(PointerType::Touch) => "Touch",
         _ => "No input yet",
     };
+    // Leave the footer and modal insets intact even at the minimum window height.
+    let width = (app.window_width - 32.).clamp(488., 792.);
+    let extra = (app.window_height - 560.).clamp(0., 280.);
+    let graph_height = 90. + extra * 0.35;
+    let pad_height = 82. + extra * 0.32;
     let hint = if !app.notice.is_empty() {
         app.notice.as_str()
+    } else if app.pen.source == Some(PointerType::Mouse) {
+        "Mouse previews ink only. Use a pressure pen to calibrate."
+    } else if count == Calibration::STROKES {
+        "Choose Fit curve, then draw again to check the response."
     } else if matches!(curve, Response::Fixed) {
         "Fixed sends full pressure. Choose Linear to restore pen response."
     } else if matches!(curve, Response::Custom(_)) {
         "Custom curve. Midpoint sets output at half of the full input range."
     } else {
-        "Draw three light-to-firm strokes with your pen, then choose Fit curve."
+        "Draw 3 strokes here. Start lightly and press harder on each stroke."
     };
-    dialog(
-        496.,
+    modal(
+        width,
+        Dim::MaxContent,
         flex_col((
             flex_row((
                 label("Pen & touch").text_size(18.).color(FG),
@@ -233,21 +253,33 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                     .text_size(12.)
                     .color(MUTED),
             )),
-            flex_row((graph(true).flex(1.), graph(false).flex(1.))).gap(12.px()),
+            flex_row((
+                graph(true, graph_height).flex(1.),
+                graph(false, graph_height).flex(1.),
+            ))
+            .gap(14.px()),
             response(app),
-            label(hint.to_owned()).text_size(12.).color(MUTED),
-            try_brush::pad(BrushSettings::default().preset(Tip::Nib)),
+            flex_row((
+                label("Test pad").text_size(13.).color(FG),
+                label(hint.to_owned()).text_size(12.).color(MUTED).flex(1.),
+            ))
+            .gap(10.px()),
+            try_brush::drawing_pad(
+                BrushSettings::default().preset(Tip::Nib),
+                pad_height,
+                count == 0 && pressure == 0.,
+            ),
             flex_row((
                 label(format!("{} / {} strokes", count, Calibration::STROKES))
                     .text_size(12.)
                     .color(FG),
                 label(format!(
-                    "{:.0}% → {:.0}%",
+                    "In {:.0}%   →   Out {:.0}%",
                     pressure * 100.,
                     curve.map(pressure) * 100.
                 ))
                 .text_size(12.)
-                .color(MINT),
+                .color(accent()),
                 FlexSpacer::Flex(1.),
                 control("Clear", false, |a| {
                     a.test_pad.clear();
@@ -255,8 +287,12 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 }),
                 action(
                     "Fit curve",
-                    RAISED,
-                    false,
+                    if count == Calibration::STROKES {
+                        accent()
+                    } else {
+                        RAISED
+                    },
+                    count == Calibration::STROKES,
                     count < Calibration::STROKES,
                     calibrate,
                 ),
@@ -270,7 +306,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             })
             .text_size(12.)
             .color(MUTED),
-            FlexSpacer::Flex(1.),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),
@@ -278,6 +313,6 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             )),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(9.px()),
+        .gap((6. + extra / 40.).px()),
     )
 }

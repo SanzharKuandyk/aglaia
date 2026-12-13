@@ -33,17 +33,23 @@ impl App {
             command == PickLayer && !self.picking_layer && self.page != Page::Training;
         self.notice.clear();
         self.leader = false;
-        if self.page == Page::Training && !matches!(command, Home | Training | Canvas | QuickKeys) {
+        if self.page == Page::Training
+            && !matches!(command, Home | Training | Canvas | QuickKeys | Settings)
+        {
             return self.training_command(command);
         }
         if !matches!(
             command,
-            Training | Home | Canvas | QuickKeys | Save | New | Open | Library
+            Training | Home | Canvas | QuickKeys | Save | New | Open | Library | Settings
         ) {
             self.page = Page::Canvas;
         }
         let s = &mut self.editor.session;
         match command {
+            Settings => {
+                self.flush_activity(false);
+                self.page = Page::Settings;
+            }
             Training => {
                 self.page = Page::Training;
                 self.home_preview = false;

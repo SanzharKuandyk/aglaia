@@ -1,14 +1,11 @@
-use xilem::masonry::layout::Dim;
-
 use super::*;
 
 pub(super) fn rename(app: &App) -> impl WidgetView<App> + use<> {
     dialog(
-        210.,
         flex_col((
             label("Rename layer").text_size(19.).color(FG),
             xilem::view::text_input(app.layer_name.clone(), |a: &mut App, s| a.layer_name = s),
-            label(app.notice.clone()).text_size(13.).color(MINT),
+            label(app.notice.clone()).text_size(13.).color(accent()),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),
@@ -38,7 +35,7 @@ fn stack(names: Vec<&'static str>, redo: bool) -> impl WidgetView<App> {
         })
         .collect::<Vec<_>>();
     flex_col((
-        label(title).text_size(15.).color(MINT),
+        label(title).text_size(15.).color(accent()),
         entries
             .is_empty()
             .then(|| label("No steps").text_size(13.).color(MUTED)),
@@ -56,8 +53,9 @@ fn stack(names: Vec<&'static str>, redo: bool) -> impl WidgetView<App> {
 
 pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
-    dialog(
-        448.,
+    modal(
+        490.,
+        448.px().into(),
         flex_col((
             flex_row((
                 label("History").text_size(19.).color(FG),
@@ -106,7 +104,6 @@ pub(super) fn layers() -> impl WidgetView<App> {
     })
     .collect::<Vec<_>>();
     dialog(
-        310.,
         flex_col((
             flex_row((
                 label("Add layer").text_size(19.).color(FG),
@@ -171,7 +168,9 @@ pub(super) fn confirm(app: &App, intent: Intent) -> impl WidgetView<App> + use<>
         false,
         move |s| s.proceed(intent),
     );
-    sized_box(
+    modal(
+        408.,
+        Dim::MaxContent,
         flex_col((
             label(title).text_size(17.).color(FG),
             label(detail).text_size(13.).color(MUTED),
@@ -186,9 +185,4 @@ pub(super) fn confirm(app: &App, intent: Intent) -> impl WidgetView<App> + use<>
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(8.px()),
     )
-    .dims((408.px(), Dim::MaxContent))
-    .padding(20.px())
-    .background_color(PANEL)
-    .corner_radius(12.px())
-    .border(RAISED, 1.px())
 }

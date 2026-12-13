@@ -81,8 +81,8 @@ impl Brush {
 
     pub fn stabilization_label(self) -> String {
         match self.smoothing {
-            0 => "Stabilize off".into(),
-            strength => format!("Stabilize {strength}"),
+            0 => "Stroke smoothing off · follows your pen directly".into(),
+            strength => format!("Stroke smoothing {strength}% · reduces hand wobble"),
         }
     }
 
