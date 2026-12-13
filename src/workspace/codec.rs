@@ -5,12 +5,15 @@ use std::{
     sync::Arc,
 };
 
-use xilem::kurbo::Point;
+use xilem::{
+    kurbo::Point,
+    peniko::{Blob, ImageAlphaType, ImageData, ImageFormat},
+};
 
 use crate::document::{
     Blend, Document, EDGE, Frame, InkPath, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME,
-    MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SIDE, MAX_TILES, TILE_BYTES, Tile, TileKey,
-    WORLD_LIMIT,
+    MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SIDE, MAX_TILES, PlacedImage, Placement,
+    TILE_BYTES, Tile, TileKey, WORLD_LIMIT, image::rgba_len,
 };
 
 const MAGIC: &[u8; 8] = b"INSOMN03";
@@ -29,7 +32,7 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
     name(&mut w, &doc.name)?;
     w.write_all(&[doc.layers.len() as u8])?;
     for layer in &doc.layers {
-        if layer.is_vector() && layer.alpha_locked {
+        if !layer.is_raster() && layer.alpha_locked {
             return Err(invalid());
         }
         name(&mut w, &layer.name)?;
@@ -39,6 +42,20 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
                 | (u8::from(layer.alpha_locked) << 2),
             layer.opacity,
         ])?;
+        if let Some(image) = layer.image() {
+            if !image.valid() {
+                return Err(invalid());
+            }
+            w.write_all(&[layer.blend as u8, 2])?;
+            w.write_all(&image.data.width.to_le_bytes())?;
+            w.write_all(&image.data.height.to_le_bytes())?;
+            let p = image.placement;
+            for value in [p.center.x, p.center.y, p.scale, p.angle] {
+                w.write_all(&value.to_le_bytes())?;
+            }
+            w.write_all(image.data.data.as_ref())?;
+            continue;
+        }
         w.write_all(&[layer.blend as u8, u8::from(layer.is_vector())])?;
         if layer.is_vector() {
             write_paths(layer, &mut w)?;
@@ -154,6 +171,11 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
             };
             match byte(&mut r)? {
                 0 => {}
+                2 if !layer.alpha_locked => {
+                    layer.content = read_image(&mut r, &mut remaining)?;
+                    doc.layers.push(layer);
+                    continue;
+                }
                 1 if !layer.alpha_locked => {
                     layer.content = read_paths(&mut r, &mut points_left)?;
                     doc.layers.push(layer);
@@ -197,6 +219,36 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         return Err(invalid());
     }
     Ok(doc)
+}
+
+fn read_image(r: &mut impl Read, remaining: &mut usize) -> io::Result<LayerContent> {
+    let (width, height) = (number(r)?, number(r)?);
+    let len = rgba_len(width, height).ok_or_else(invalid)?;
+    *remaining = remaining
+        .checked_sub(len.div_ceil(TILE_BYTES))
+        .ok_or_else(invalid)?;
+    let mut value = || bytes(r).map(f64::from_le_bytes);
+    let placement = Placement {
+        center: Point::new(value()?, value()?),
+        scale: value()?,
+        angle: value()?,
+    };
+    let mut pixels = vec![0; len];
+    r.read_exact(&mut pixels)?;
+    let image = PlacedImage {
+        data: ImageData {
+            width,
+            height,
+            data: Blob::new(Arc::new(pixels)),
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+        },
+        placement,
+    };
+    if !image.valid() {
+        return Err(invalid());
+    }
+    Ok(LayerContent::Image(image))
 }
 
 fn write_paths(layer: &Layer, w: &mut impl Write) -> io::Result<()> {
@@ -255,6 +307,55 @@ fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerCon
 mod tests {
     use super::*;
     use crate::editor::Session;
+
+    #[test]
+    fn placed_image_round_trip_export_undo_and_rasterize() {
+        use crate::workspace::{export, reference};
+
+        let mut s = Session::new(Document::new("Image".into(), 8, 8).unwrap());
+        let pixels = vec![255_u8, 0, 0, 255, 0, 0, 255, 128];
+        let data = ImageData {
+            width: 2,
+            height: 1,
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+            data: Blob::new(Arc::new(pixels.clone())),
+        };
+        s.paste_image(data).unwrap();
+        let original = s.current_layer().image().unwrap().placement;
+        let placement = Placement {
+            center: Point::new(2., 1.5),
+            ..original
+        };
+        s.transform_image(placement).unwrap();
+        let mut bytes = Vec::new();
+        encode(&s.document, &mut bytes).unwrap();
+        let doc = decode(&bytes[..]).unwrap();
+        let image = doc.layers[1].image().unwrap();
+        assert_eq!(image.placement, placement);
+        assert_eq!(image.data.data.as_ref(), pixels);
+        let mut png = Vec::new();
+        export::png(&doc, true, &mut png).unwrap();
+        let exported = reference::decode(&png).unwrap();
+        assert_eq!(&exported.data.as_ref()[36..44], pixels);
+        assert!(s.prepare_fill(Point::new(1., 1.)).is_err());
+        let tiles = s.prepare_rasterize().unwrap().run().unwrap();
+        s.install_raster(tiles).unwrap();
+        assert_eq!(s.current_layer().pixel(2, 1), Some([0, 0, 255, 128]));
+        s.undo();
+        assert_eq!(s.current_layer().image().unwrap().placement, placement);
+        s.undo();
+        assert_eq!(s.current_layer().image().unwrap().placement, original);
+        s.undo();
+        assert_eq!(s.document.layers.len(), 1);
+        s.redo();
+        s.redo();
+        s.redo();
+        assert_eq!(s.current_layer().pixel(2, 1), Some([0, 0, 255, 128]));
+        let scale = bytes.len() - pixels.len() - 16;
+        bytes[scale..scale + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(decode(&bytes[..]).is_err());
+    }
 
     #[test]
     fn alpha_lock_round_trips_for_raster_but_is_invalid_for_vector() {

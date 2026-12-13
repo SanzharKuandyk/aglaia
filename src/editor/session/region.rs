@@ -41,7 +41,7 @@ impl Session {
 
     pub fn prepare_fill(&self, seed: Point) -> Result<FillJob, &'static str> {
         let layer = self.current_layer();
-        if layer.is_vector() {
+        if !layer.is_raster() {
             return Err("Choose a raster layer for fill");
         }
         if !layer.visible {
@@ -98,7 +98,7 @@ impl Session {
             });
         let lasso = self.selection.as_ref().filter(|s| s.polygon().is_some());
         let layer = &self.document.layers[self.index()];
-        if layer.is_vector()
+        if !layer.is_raster()
             || !layer.visible
             || layer.locked
             || layer.alpha_locked

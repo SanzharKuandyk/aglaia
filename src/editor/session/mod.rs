@@ -9,6 +9,7 @@ use crate::{
 use super::{Selection, Tool};
 
 mod history;
+mod images;
 mod layers;
 #[cfg(test)]
 mod packet_tests;
@@ -19,6 +20,7 @@ mod stroke;
 
 use history::{Change, History};
 pub use history::{RecordingState, Replay};
+pub use images::RasterJob;
 pub use region::{FillJob, FillResult};
 use stroke::Stroke;
 
@@ -42,13 +44,19 @@ pub struct Session {
 
 impl Session {
     pub fn new(document: Document) -> Self {
-        let active = document.layers.last().expect("a document has a layer").id;
+        let top = document.layers.last().expect("a document has a layer");
+        let active = top.id;
+        let tool = if top.image().is_some() {
+            Tool::Object
+        } else {
+            Tool::Brush
+        };
         let next_id = document.layers.iter().map(|l| l.id.0).max().unwrap_or(0) + 1;
         Self {
             document,
             active,
             selected_path: None,
-            tool: Tool::Brush,
+            tool,
             fill_visible: false,
             brush: Brush::default(),
             default_eraser_px: EditorConfig::default().eraser_diameter_px,
@@ -159,7 +167,7 @@ impl Session {
             Tool::Brush => {}
         }
         self.require_editable()?;
-        if self.current_layer().is_vector() {
+        if !self.current_layer().is_raster() {
             return Err("Choose a raster layer to paint pixels");
         }
         if !self.current_layer().visible {
@@ -208,6 +216,9 @@ impl Session {
         }
         if !self.current_layer().visible {
             return Err("Show the selected layer before drawing");
+        }
+        if self.current_layer().image().is_some() {
+            return Err("Rasterize the image to paint on it");
         }
         let points = self.outline_points(tool, start, end)?;
         if self.current_layer().is_vector() {
@@ -373,7 +384,10 @@ impl Session {
     pub fn select(&mut self, id: LayerId) {
         if !self.drawing() && self.document.layer(id).is_some() {
             self.selected_path = None;
-            self.active = id
+            self.active = id;
+            if self.current_layer().image().is_some() {
+                self.tool = Tool::Object;
+            }
         }
     }
 

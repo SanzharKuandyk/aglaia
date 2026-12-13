@@ -3,12 +3,17 @@ use std::path::PathBuf;
 use xilem::{
     WidgetView,
     kurbo::{Affine, Point, Size, Vec2},
-    masonry::{imaging::Painter, layout::AsUnit, properties::types::CrossAxisAlignment},
+    masonry::{
+        core::CursorIcon,
+        imaging::Painter,
+        layout::{AsUnit, UnitPoint},
+        properties::types::CrossAxisAlignment,
+    },
     peniko::{ImageBrush, ImageData},
     style::Style,
     view::{
-        FlexSpacer, canvas, flex_col, flex_row, label, resize_observer, sized_box, text_input,
-        zstack,
+        FlexExt, FlexSpacer, canvas, flex_col, flex_row, label, resize_observer, sized_box,
+        text_input, zstack,
     },
 };
 
@@ -20,8 +25,9 @@ use super::{
     widgets::{PointerAreaAction, PointerAreaView},
 };
 
-const VIEW_WIDTH: f64 = 196.;
-const VIEW_HEIGHT: f64 = 158.;
+const MIN_CARD: Size = Size::new(248., 204.);
+const DEFAULT_CARD: Size = Size::new(290., 304.);
+const MARGIN: f64 = 8.;
 const DRAG_THRESHOLD: f64 = 4.;
 
 #[derive(Default)]
@@ -29,10 +35,21 @@ pub(super) struct Reference {
     pub(super) path: String,
     pub(super) image: Option<ImageData>,
     pub(super) visible: bool,
+    pinned: bool,
+    position: Option<Point>,
+    dimensions: Option<Size>,
+    panel_drag: Option<PanelDrag>,
     size: Size,
     offset: Vec2,
     zoom: f64,
     drag: Option<Drag>,
+}
+
+#[derive(Clone, Copy)]
+struct PanelDrag {
+    start: Point,
+    origin: Point,
+    size: Size,
 }
 
 struct Drag {
@@ -43,6 +60,7 @@ struct Drag {
 
 impl Reference {
     pub(super) fn install(&mut self, image: ImageData) {
+        self.panel_drag = None;
         self.image = Some(image);
         self.visible = true;
         self.fit();
@@ -106,7 +124,7 @@ fn interactive(app: &App) -> bool {
         && app.reference.visible
         && matches!(app.overlay, Overlay::None)
         && !app.editor.busy()
-        && !matches!(app.pending, Some(Command::Open | Command::Fill))
+        && !app.document_pending()
 }
 
 fn pointer(app: &mut App, event: PointerAreaAction) {
@@ -147,7 +165,88 @@ fn pointer(app: &mut App, event: PointerAreaAction) {
     }
 }
 
-pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
+fn geometry(app: &App) -> (Size, Point, Size) {
+    let view = app.editor.canvas.viewport.view_rect().size();
+    let available = Size::new(
+        (view.width - 2. * MARGIN).max(MIN_CARD.width),
+        (view.height - 2. * MARGIN).max(MIN_CARD.height),
+    );
+    let size = app
+        .reference
+        .dimensions
+        .unwrap_or(if app.compact { MIN_CARD } else { DEFAULT_CARD })
+        .clamp(MIN_CARD, available);
+    let free = available.to_vec2() - size.to_vec2();
+    let origin = app
+        .reference
+        .position
+        .unwrap_or_else(|| Point::new(if app.layout_spec().left { free.x } else { 0. }, 0.));
+    let origin = Point::new(origin.x.clamp(0., free.x), origin.y.clamp(0., free.y));
+    (available, origin, size)
+}
+
+pub(super) fn bounds(app: &App) -> (Size, UnitPoint) {
+    let (available, origin, size) = geometry(app);
+    let free = available.to_vec2() - size.to_vec2();
+    let alignment = UnitPoint::new(origin.x / free.x.max(1.), origin.y / free.y.max(1.));
+    (
+        Size::new(size.width + 2. * MARGIN, size.height + 2. * MARGIN),
+        alignment,
+    )
+}
+
+fn panel_pointer(app: &mut App, event: PointerAreaAction, resize: bool) {
+    if !interactive(app) || app.reference.pinned {
+        return;
+    }
+    let (available, origin, size) = geometry(app);
+    let panel = &mut app.reference;
+    match event {
+        PointerAreaAction::Pressed { point, .. }
+        | PointerAreaAction::TouchPressed { point, .. } => {
+            panel.panel_drag = Some(PanelDrag {
+                start: point,
+                origin,
+                size,
+            });
+        }
+        PointerAreaAction::Moved { point, .. } | PointerAreaAction::Released { point, .. } => {
+            let Some(drag) = panel.panel_drag else {
+                return;
+            };
+            let delta = point - drag.start;
+            if resize {
+                panel.position = Some(drag.origin);
+                let max = Size::new(
+                    available.width - drag.origin.x,
+                    available.height - drag.origin.y,
+                );
+                panel.dimensions = Some(
+                    Size::new(drag.size.width + delta.x, drag.size.height + delta.y)
+                        .clamp(MIN_CARD, max),
+                );
+            } else {
+                let next = drag.origin + delta;
+                panel.position = Some(Point::new(
+                    next.x.clamp(0., available.width - size.width),
+                    next.y.clamp(0., available.height - size.height),
+                ));
+            }
+            if matches!(event, PointerAreaAction::Released { .. }) {
+                panel.panel_drag = None;
+            }
+        }
+        PointerAreaAction::Cancelled => {
+            if let Some(drag) = panel.panel_drag.take() {
+                panel.position = Some(drag.origin);
+                panel.dimensions = Some(drag.size);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn card(app: &App) -> impl WidgetView<App> + use<> {
     let image = resize_observer(
         |a: &mut App, size| a.reference.size = size,
         zstack((
@@ -168,10 +267,36 @@ pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
         )),
     );
 
+    let pinned = app.reference.pinned;
+    let (_, _, size) = geometry(app);
+    let header = flex_row((
+        sized_box(zstack((
+            label(if pinned {
+                "Reference"
+            } else {
+                "⠿  Reference"
+            })
+            .text_size(14.)
+            .color(FG),
+            (!pinned).then(|| {
+                PointerAreaView::new(|a: &mut App, e| panel_pointer(a, e, false))
+                    .window_drag(CursorIcon::Move)
+            }),
+        )))
+        .height(32.px())
+        .flex(1.),
+        control(if pinned { "Unpin" } else { "Pin" }, pinned, |a| {
+            if interactive(a) {
+                a.reference.pinned = !a.reference.pinned;
+                a.reference.panel_drag = None;
+            }
+        }),
+    ))
+    .gap(6.px());
     sized_box(
         flex_col((
-            sized_box(label("Reference").text_size(14.).color(FG)).height(20.px()),
-            sized_box(image).dims((VIEW_WIDTH.px(), VIEW_HEIGHT.px())),
+            header,
+            sized_box(image).flex(1.),
             flex_row((
                 control("Fit", false, |a| {
                     if interactive(a) {
@@ -181,13 +306,21 @@ pub(super) fn card(_app: &App) -> impl WidgetView<App> + use<> {
                 FlexSpacer::Flex(1.),
                 control("Change", false, |a| a.dispatch(Command::Reference)),
                 control("Hide", false, |a| a.dispatch(Command::ToggleReference)),
+                (!pinned).then(|| {
+                    sized_box(zstack((
+                        label("◢").text_size(14.).color(MUTED),
+                        PointerAreaView::new(|a: &mut App, e| panel_pointer(a, e, true))
+                            .window_drag(CursorIcon::SeResize),
+                    )))
+                    .dims((24.px(), 30.px()))
+                }),
             ))
             .gap(4.px()),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(7.px()),
     )
-    .dims((216.px(), 244.px()))
+    .dims((size.width.px(), size.height.px()))
     .padding(9.px())
     .border(RAISED, 1.px())
     .corner_radius(9.px())
@@ -214,7 +347,7 @@ fn pin(app: &mut App) {
 pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
     let loading = app.pending == Some(Command::Reference);
     let notice = if loading {
-        "Opening reference PNG…".to_owned()
+        "Reading reference…".to_owned()
     } else {
         app.notice.clone()
     };
@@ -245,7 +378,12 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
                     })
                 }),
                 FlexSpacer::Flex(1.),
-                control("Pin", true, pin),
+                control("Paste image", false, |a| {
+                    if dialog_ready(a) {
+                        a.submit(Request::PasteReference);
+                    }
+                }),
+                control("Open PNG", true, pin),
             ))
             .gap(6.px()),
         ))

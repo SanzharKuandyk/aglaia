@@ -66,7 +66,7 @@ impl Session {
 
     pub fn toggle_alpha_lock(&mut self) -> Result<(), &'static str> {
         self.require_editable()?;
-        if self.current_layer().is_vector() {
+        if !self.current_layer().is_raster() {
             return Err("Choose a raster layer to lock transparency");
         }
         self.apply("Lock transparency", Change::AlphaLock(self.active));

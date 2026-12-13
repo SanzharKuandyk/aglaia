@@ -9,6 +9,7 @@ use crate::{
 
 mod canvas_view;
 mod gestures;
+mod transform;
 
 pub use canvas_view::CanvasView;
 use gestures::Gesture;

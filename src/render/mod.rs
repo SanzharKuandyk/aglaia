@@ -8,10 +8,10 @@ use xilem::{
     Color,
     kurbo::{Affine, Point, Rect},
     masonry::imaging::{ClipRef, Composite, GroupRef, Painter, record::Scene},
-    peniko::{Compose, Mix},
+    peniko::{Compose, ImageBrush, Mix},
 };
 
-use crate::document::{Blend, Document, EDGE, Layer, LayerId, Tile, TileKey};
+use crate::document::{Blend, Document, EDGE, Layer, LayerId, Placement, Tile, TileKey};
 
 mod sampling;
 #[cfg(test)]
@@ -21,6 +21,7 @@ use sampling::{Sampling, TileImage};
 
 #[derive(Default)]
 pub struct Images {
+    pub(crate) placement_preview: Option<(LayerId, Placement)>,
     visible: BTreeMap<(LayerId, TileKey), TileImage>,
 }
 
@@ -33,6 +34,7 @@ impl Images {
         clip: Rect,
         device_scale: f64,
     ) {
+        let preview = self.placement_preview.take();
         let sampling = Sampling::for_camera(transform, device_scale);
         let visible = transform.inverse().transform_rect_bbox(clip);
         self.visible.retain(|(id, key), _| {
@@ -40,12 +42,25 @@ impl Images {
                 && doc.layer(*id).is_some_and(|l| {
                     l.visible
                         && l.opacity > 0
-                        && !l.is_vector()
+                        && l.is_raster()
                         && matches!(l.raster().get(key), Some(Tile::Pixels(_)))
                 })
         });
         for layer in doc.layers.iter().filter(|l| l.visible && l.opacity > 0) {
-            if layer.is_vector() {
+            if let Some(image) = layer.image() {
+                painter.push_group(GroupRef::new().with_composite(layer_composite(layer)));
+                let mut placed = image.clone();
+                if let Some((id, placement)) = preview
+                    && id == layer.id
+                {
+                    placed.placement = placement;
+                }
+                painter.draw_image(
+                    &ImageBrush::new(placed.data.clone()),
+                    transform * placed.transform(),
+                );
+                painter.pop_group();
+            } else if layer.is_vector() {
                 let composite = layer_composite(layer);
                 let grouped = layer.blend != Blend::Normal || layer.opacity < 100;
                 if grouped {

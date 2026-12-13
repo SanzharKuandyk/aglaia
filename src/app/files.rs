@@ -10,7 +10,9 @@ use super::{
 impl App {
     pub(super) fn submit(&mut self, job: Request) {
         let command = match job {
-            Request::Reference(_) => Command::Reference,
+            Request::PasteLayer => Command::PasteLayer,
+            Request::Rasterize(_) => Command::Rasterize,
+            Request::PasteReference | Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
             Request::Relocate(..) | Request::DeleteProject(_) => Command::Save,
             Request::WriteCatalog(_)
@@ -182,9 +184,25 @@ impl App {
                     self.notice = "Brush available this session only".into()
                 }
             }
+            Reply::Pasted(result) => {
+                self.notice = match result
+                    .and_then(|image| self.editor.session.paste_image(image).map_err(String::from))
+                {
+                    Ok(()) => String::new(),
+                    Err(message) => message,
+                };
+            }
+            Reply::Rasterized(result) => {
+                if let Err(error) =
+                    result.and_then(|tiles| self.editor.session.install_raster(tiles))
+                {
+                    self.notice = error.into();
+                }
+            }
             Reply::Reference(result) => match result {
                 Ok(image) => {
                     self.reference.install(image);
+                    self.focus_mode = false;
                     if matches!(self.overlay, Overlay::Reference) {
                         self.overlay = Overlay::None
                     }

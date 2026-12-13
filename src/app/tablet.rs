@@ -5,7 +5,7 @@ use std::mem;
 use xilem::kurbo::Point;
 use xilem::masonry::core::PointerType;
 
-use crate::{brush::Sample, config::Command, editor::Tool};
+use crate::{brush::Sample, editor::Tool};
 
 use super::{App, Overlay, Page, widgets::PointerAreaAction};
 
@@ -60,7 +60,7 @@ impl App {
     fn accepts_drawing_input(&self) -> bool {
         (self.page == Page::Canvas || (self.page == Page::Training && self.practice.is_some()))
             && matches!(self.overlay, Overlay::None)
-            && !matches!(self.pending, Some(Command::Open | Command::Fill))
+            && !self.document_pending()
     }
 
     /// Batch consecutive moves for selections and live raster strokes.
@@ -339,7 +339,9 @@ mod tests {
 
     use crate::app::root::AppEvents;
 
-    use super::{App, Command, PointerAreaAction, Tool};
+    use crate::config::Command;
+
+    use super::{App, PointerAreaAction, Tool};
 
     #[test]
     fn pen_override_restores_tool_after_focus_loss_and_releases_outside_the_page() {

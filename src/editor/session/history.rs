@@ -8,7 +8,9 @@ use xilem::kurbo::Point;
 
 use crate::{
     config::HistoryPolicy,
-    document::{Blend, Document, Frame, Layer, LayerId, TILE_BYTES, Tile, TileKey},
+    document::{
+        Blend, Document, Frame, Layer, LayerContent, LayerId, Placement, TILE_BYTES, Tile, TileKey,
+    },
 };
 
 use super::paths::PathEdit;
@@ -22,6 +24,8 @@ pub(super) type Patch = BTreeMap<TileKey, Option<Tile>>;
 
 #[derive(Clone)]
 pub(super) enum Change {
+    Placement(LayerId, Placement),
+    Content(LayerId, LayerContent),
     Pixels(LayerId, Patch),
     Visibility(LayerId),
     Lock(LayerId),
@@ -43,6 +47,17 @@ impl Change {
     // Every exchange leaves the inverse in self. Undo and redo share this path.
     pub fn exchange(&mut self, doc: &mut Document, active: &mut LayerId) {
         match self {
+            Self::Placement(id, placement) => {
+                let LayerContent::Image(image) = &mut doc.layer_mut(*id).content else {
+                    unreachable!("placement requires an image layer")
+                };
+                swap(placement, &mut image.placement);
+                *active = *id;
+            }
+            Self::Content(id, content) => {
+                swap(content, &mut doc.layer_mut(*id).content);
+                *active = *id;
+            }
             Self::Pixels(id, patch) => {
                 let layer = doc.layer_mut(*id);
                 for (key, tile) in patch {
@@ -95,6 +110,8 @@ impl Change {
 
     fn bytes(&self) -> usize {
         match self {
+            Self::Content(_, LayerContent::Image(image)) => image.data.data.len(),
+            Self::Content(_, LayerContent::Raster(tiles)) => tiles.len() * TILE_BYTES,
             Self::Path(_, edit) => edit.bytes(),
             Self::Pixels(_, patch) => patch.len() * TILE_BYTES,
             Self::Layer {

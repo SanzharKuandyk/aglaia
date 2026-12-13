@@ -16,14 +16,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let docked = visible && !app.compact;
     let reference = (app.reference.visible && !app.focus_mode && app.reference.image.is_some())
         .then(|| {
+            let (size, at) = reference::bounds(app);
             sized_box(reference::card(app))
-                .dims((232.px(), 260.px()))
+                .dims((size.width.px(), size.height.px()))
                 .padding(8.px())
-                .alignment(if layout.left {
-                    UnitPoint::TOP_RIGHT
-                } else {
-                    UnitPoint::TOP_LEFT
-                })
+                .alignment(at)
         });
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
@@ -122,9 +119,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn locked(app: &App) -> bool {
-    !matches!(app.overlay, Overlay::None)
-        || matches!(app.pending, Some(Fill | Open))
-        || app.editor.busy()
+    !matches!(app.overlay, Overlay::None) || app.document_pending() || app.editor.busy()
 }
 
 fn history_button(
@@ -207,6 +202,20 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
             tab("Cancel", false, PickLayer),
         ))
         .boxed()
+    } else if s.current_layer().image().is_some()
+        && !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate | Tool::Picker)
+    {
+        flex_row((
+            tab("Transform", tool == Tool::Object, Object),
+            (available >= 610.).then(|| {
+                label("Drag to move  ·  Corners resize  ·  Top handle rotates")
+                    .text_size(12.)
+                    .color(MUTED)
+            }),
+            tab("Rasterize", false, Rasterize),
+        ))
+        .gap(8.px())
+        .boxed()
     } else if tool == Tool::Object {
         flex_row((
             (!app.narrow || s.selected_path().is_none())
@@ -214,7 +223,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
             label(if s.selected_path().is_some() {
                 "Drag to move"
             } else {
-                "Pick a vector path"
+                "Pick an image layer or vector path"
             })
             .text_size(12.)
             .color(MUTED),

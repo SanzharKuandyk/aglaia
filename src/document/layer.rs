@@ -1,4 +1,4 @@
-//! A layer stores either colored pixels or editable strokes. The layer stack
+//! A layer stores pixels, editable strokes or a placed image. The layer stack
 //! blends them in the same order, but edits operate on different things.
 //!
 //! Raster painting changes individual pixels. That preserves pencil grain and
@@ -12,9 +12,9 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use xilem::kurbo::Rect;
+use xilem::kurbo::{Point, Rect};
 
-use super::{Blend, InkPath, vector_row};
+use super::{Blend, InkPath, PlacedImage, vector_row};
 
 pub const EDGE: u32 = 128;
 pub const TILE_BYTES: usize = (EDGE * EDGE * 4) as usize;
@@ -102,6 +102,7 @@ pub enum LayerContent {
     Raster(BTreeMap<TileKey, Tile>),
     /// Later paths cover earlier ones. History can share unchanged paths.
     Vector(Vec<Arc<InkPath>>),
+    Image(PlacedImage),
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +131,18 @@ impl Layer {
         }
     }
 
+    pub fn image(&self) -> Option<&PlacedImage> {
+        if let LayerContent::Image(image) = &self.content {
+            Some(image)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_raster(&self) -> bool {
+        matches!(self.content, LayerContent::Raster(_))
+    }
+
     pub fn is_vector(&self) -> bool {
         matches!(self.content, LayerContent::Vector(_))
     }
@@ -138,6 +151,7 @@ impl Layer {
         match &self.content {
             LayerContent::Raster(t) => t.len(),
             LayerContent::Vector(_) => 0,
+            LayerContent::Image(image) => image.data.data.len().div_ceil(TILE_BYTES),
         }
     }
 
@@ -174,6 +188,11 @@ impl Layer {
     pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {
         let (key, offset) = TileKey::address(x, y);
         match &self.content {
+            LayerContent::Image(image) => {
+                Some(image.sample(
+                    image.transform().inverse() * Point::new(x as f64 + 0.5, y as f64 + 0.5),
+                ))
+            }
             LayerContent::Raster(tiles) => Some(tiles.get(&key)?.pixel(offset)),
             LayerContent::Vector(paths) => {
                 let mut pixel = [[0; 4]];

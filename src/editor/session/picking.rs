@@ -39,7 +39,7 @@ impl Session {
             return Err("Finish the stroke before selecting pixels");
         }
         let layer = self.current_layer();
-        if layer.is_vector() {
+        if !layer.is_raster() {
             return Err("Select a raster layer to select opaque pixels");
         }
         let frame = self.document.frame_rect();

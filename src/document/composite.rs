@@ -1,5 +1,7 @@
 //! The fill source and exporter share pixel coverage, compositing order and
 //! signed tile addressing. Allocate scratch once for the entire job.
+use xilem::kurbo::Point;
+
 use super::{EDGE, Layer, LayerContent, TileKey, vector_row};
 
 pub(crate) struct Scanline {
@@ -30,6 +32,16 @@ impl Scanline {
             .filter(|layer| layer.visible && layer.opacity > 0)
         {
             match &layer.content {
+                LayerContent::Image(image) => {
+                    let inverse = image.transform().inverse();
+                    for (i, out) in composite.iter_mut().enumerate() {
+                        let at = Point::new((x0 + i as i32) as f64 + 0.5, y as f64 + 0.5);
+                        let src = image.sample(inverse * at);
+                        if src[3] != 0 {
+                            *out = layer.composite(src, *out);
+                        }
+                    }
+                }
                 LayerContent::Vector(paths) => {
                     vector_row(paths, x0, y, vectors, coverage);
                     for (out, &src) in composite.iter_mut().zip(vectors.iter()) {

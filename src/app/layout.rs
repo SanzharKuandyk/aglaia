@@ -172,7 +172,11 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     } else if app.pending == Some(Open) {
         "Opening saved draft…"
     } else if app.pending == Some(Reference) {
-        "Reading PNG…"
+        "Reading reference…"
+    } else if app.pending == Some(PasteLayer) {
+        "Pasting image…"
+    } else if app.pending == Some(Rasterize) {
+        "Rasterizing image…"
     } else if app.pending == Some(Export) {
         "Exporting PNG…"
     } else if app.pending == Some(Fill) {

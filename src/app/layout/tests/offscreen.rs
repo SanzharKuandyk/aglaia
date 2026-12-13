@@ -11,6 +11,7 @@ use xilem::{
 };
 
 use crate::config::Command::{Opacity, Preset, QuickKeys, ShadowLayer};
+use crate::document::Document;
 
 use super::{
     App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Settings, Studio, Tablet, drag,
@@ -51,10 +52,20 @@ fn render_workspace_offscreen() {
             "timelapse",
             "home",
             "project",
+            "paste",
             "quick-home",
         ] {
             app.overlay = Overlay::None;
             match name {
+                "paste" => {
+                    // Replace the drawing without losing the measured window size.
+                    app.install(Document::new("Study".into(), 1600, 1000).unwrap(), None);
+                    app.editor
+                        .session
+                        .paste_image(super::paste::image())
+                        .unwrap();
+                    app.reference.install(super::paste::image());
+                }
                 "quick-home" => {
                     app = App::launch();
                     app.collection

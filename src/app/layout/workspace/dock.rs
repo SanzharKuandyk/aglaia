@@ -452,7 +452,9 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     flex_col((
         header,
         flex_row((
-            label(if layer.is_vector() {
+            label(if layer.image().is_some() {
+                "Image"
+            } else if layer.is_vector() {
                 "Vector"
             } else {
                 "Raster"
@@ -489,8 +491,11 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             dock_icon(Icon::Up, "Move layer up", false, |a| a.dispatch(Up)),
             dock_icon(Icon::Down, "Move layer down", false, |a| a.dispatch(Down)),
             dock_icon(Icon::Edit, "Rename layer", false, |a| a.dispatch(Rename)),
-            dock_icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear)),
-            (!layer.is_vector()).then(|| {
+            layer
+                .image()
+                .is_none()
+                .then(|| dock_icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear))),
+            layer.is_raster().then(|| {
                 dock_icon(
                     Icon::Alpha,
                     "Lock transparent pixels",

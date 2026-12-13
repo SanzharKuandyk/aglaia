@@ -1,9 +1,21 @@
-use crate::{config::Command, document::Blend, editor::Tool, workspace::SaveMode};
+use crate::{
+    config::Command,
+    document::Blend,
+    editor::Tool,
+    workspace::{Request, SaveMode},
+};
 
 use super::FrameForm;
 use super::{App, Intent, Overlay, Page, QuickKeys as QuickKeysState};
 
 impl App {
+    /// A worker may be preparing a change for the active document. Keep
+    /// pointer, keyboard and dock actions from changing its target meanwhile.
+    pub(super) fn document_pending(&self) -> bool {
+        use Command::{Fill, Open, PasteLayer, Rasterize};
+        matches!(self.pending, Some(Open | Fill | PasteLayer | Rasterize))
+    }
+
     fn add_layer(&mut self, vector: bool, blend: Blend) {
         let session = &mut self.editor.session;
         match session.create_layer(vector, blend) {
@@ -23,7 +35,9 @@ impl App {
             || self.pen.erasing()
             || !matches!(self.overlay, Overlay::None)
             || self.held_key.is_some()
-            || matches!(self.pending, Some(Open | Fill))
+            || self.document_pending()
+            || (matches!(command, PasteLayer | PasteReference | Rasterize)
+                && self.page != Page::Canvas)
         {
             return;
         }
@@ -133,6 +147,15 @@ impl App {
                 self.overlay = Overlay::Resize;
             }
             LayerMenu => self.overlay = Overlay::LayerMenu,
+            PasteLayer | PasteReference | Rasterize if self.pending.is_some() => {
+                self.notice = "Wait for the pending operation".into()
+            }
+            PasteLayer => self.submit(Request::PasteLayer),
+            PasteReference => self.submit(Request::PasteReference),
+            Rasterize => match s.prepare_rasterize() {
+                Ok(job) => self.submit(Request::Rasterize(job)),
+                Err(message) => self.notice = message.into(),
+            },
             Object => s.tool = Tool::Object,
             StylePath => {
                 if let Err(error) = s.adjust_path(None) {
@@ -213,6 +236,9 @@ impl App {
             Select => s.tool = Tool::Select,
             Deselect => s.selection = None,
             Clear if s.current_layer().locked => self.notice = "Unlock the layer first".into(),
+            Clear if s.current_layer().image().is_some() => {
+                self.notice = "Rasterize the image before clearing pixels".into()
+            }
             Clear if s.current_layer().is_vector() => {
                 if let Err(error) = s.remove_path() {
                     self.notice = error.into()

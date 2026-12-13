@@ -18,7 +18,7 @@ use crate::document::Document;
 use crate::editor::Tool;
 use crate::render::{Images, draw_ink};
 
-use super::EditorScreen;
+use super::{EditorScreen, Gesture, transform::draw_handles};
 
 pub struct CanvasView {
     pub(crate) page: Rect,
@@ -76,6 +76,10 @@ impl CanvasView {
                 canvas(|app: &mut App, ctx, scene, size| {
                     let prefs = app.display.current;
                     let editor = app.drawing_editor();
+                    if let Gesture::Image(drag) = &editor.gesture {
+                        editor.canvas.images.placement_preview =
+                            Some((editor.session.active(), drag.preview));
+                    }
                     editor.canvas.render(
                         scene,
                         size,
@@ -98,6 +102,24 @@ impl CanvasView {
                             .stroke(path.as_ref(), &Stroke::new(1. / scale), color)
                             .transform(transform)
                             .draw();
+                    }
+                    let layer = editor.session.current_layer();
+                    if editor.tool() == Tool::Object
+                        && layer.visible
+                        && !layer.locked
+                        && let Some(image) = layer.image()
+                    {
+                        let mut image = image.clone();
+                        if let Gesture::Image(drag) = &editor.gesture {
+                            image.placement = drag.preview;
+                        }
+                        draw_handles(
+                            &mut painter,
+                            &image,
+                            transform,
+                            scale,
+                            prefs.scheme.palette().accent,
+                        );
                     }
                     editor.draw_path_preview(&mut painter, transform, scale);
                     if let Some(points) = editor.outline_preview() {
@@ -257,7 +279,6 @@ impl CanvasView {
 
 impl EditorScreen {
     fn draw_path_preview(&self, painter: &mut Painter<'_, Scene>, transform: Affine, scale: f64) {
-        use super::Gesture;
         if let Gesture::Ink(points) = &self.gesture {
             draw_ink(
                 painter,

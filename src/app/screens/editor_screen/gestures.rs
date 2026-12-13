@@ -9,7 +9,7 @@ use crate::{
     editor::{Selection, Tool},
 };
 
-use super::EditorScreen;
+use super::{EditorScreen, transform::ImageDrag};
 
 #[derive(Default)]
 pub(super) enum Gesture {
@@ -25,6 +25,7 @@ pub(super) enum Gesture {
     Select(Point, Point),
     Lasso(LassoTrace),
     Ink(Vec<Point>),
+    Image(ImageDrag),
     MovePath {
         start: Point,
         offset: Vec2,
@@ -71,6 +72,11 @@ impl EditorScreen {
                     if let PointerAreaAction::Moved { point, .. } = event {
                         trace.extend(inverse * *point, zoom)?;
                     }
+                }
+            }
+            Gesture::Image(drag) => {
+                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                    drag.update(self.canvas.document_point(*point));
                 }
             }
             Gesture::Select(_, corner) => {
@@ -127,6 +133,13 @@ impl EditorScreen {
             Tool::Lasso => Ok(Gesture::Lasso(LassoTrace::new(at))),
             Tool::Select => Ok(Gesture::Select(at, at)),
             Tool::Fill => Ok(Gesture::Idle), // The worker accepts a snapshot in App::pointer.
+            Tool::Object if let Some(image) = layer.image() => {
+                if layer.locked || !layer.visible {
+                    return Err("Show and unlock the image first");
+                }
+                Ok(ImageDrag::begin(image, at, self.canvas.viewport.zoom())
+                    .map_or(Gesture::Idle, Gesture::Image))
+            }
             _ if !inside => Ok(Gesture::Idle),
             Tool::Picker => {
                 self.session.brush.ink = self
@@ -141,6 +154,7 @@ impl EditorScreen {
             _ if layer.locked => Err("Unlock the layer first"),
             _ if !layer.visible => Err("Show the selected layer first"),
             Tool::Object => self.pick_path(at),
+            _ if layer.image().is_some() => Err("Rasterize the image or paint on a new layer"),
             Tool::Eraser if layer.is_vector() => {
                 if self
                     .session
@@ -167,7 +181,7 @@ impl EditorScreen {
 
     fn pick_path(&mut self, at: Point) -> Result<Gesture, &'static str> {
         if !self.session.current_layer().is_vector() {
-            return Err("Pick a vector layer to edit paths");
+            return Err("Select an image or vector layer");
         }
         if self
             .session
@@ -250,6 +264,12 @@ impl EditorScreen {
                 append(points, target, if end { 0.001 } else { 0.45 / zoom })?;
                 if end {
                     self.session.add_path(std::mem::take(points))?
+                }
+            }
+            Image(drag) => {
+                drag.update(at);
+                if end {
+                    self.session.transform_image(drag.preview)?;
                 }
             }
             MovePath { start, offset } => {

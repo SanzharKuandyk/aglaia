@@ -116,6 +116,7 @@ pub struct PointerArea {
     pressure: f64,
     touch_mode: Option<TouchMode>,
     track_source: bool,
+    window_coordinates: bool,
     touch: Touch,
     motion: Motion,
 }
@@ -293,6 +294,14 @@ impl Widget for PointerArea {
         _: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
+        let window_coordinates = self.window_coordinates;
+        let position = |ctx: &EventCtx<'_>, point: Point| {
+            if window_coordinates {
+                ctx.to_window(point)
+            } else {
+                point
+            }
+        };
         let pen = self.translated_pen(event, device::is_pen);
         self.update_cursor_position(ctx, event, pen);
         if !pen
@@ -324,7 +333,7 @@ impl Widget for PointerArea {
                 self.pressure = pressure(*pointer, current.pressure);
                 for sample in coalesced.iter().chain(std::iter::once(current)) {
                     let action = PointerAreaAction::Moved {
-                        point: ctx.local_position(sample.position),
+                        point: position(ctx, ctx.local_position(sample.position)),
                         pressure: pressure(*pointer, sample.pressure),
                     };
                     self.motion.push(ctx, action);
@@ -382,7 +391,7 @@ impl Widget for PointerArea {
                 && self.contact.is_none()
                 && !self.touch.active() =>
             {
-                let point = ctx.local_position(state.position);
+                let point = position(ctx, ctx.local_position(state.position));
                 self.submit_down(
                     ctx,
                     PointerType::Pen,
@@ -425,7 +434,7 @@ impl Widget for PointerArea {
                 self.contact_button = *button;
                 self.capture_interrupted = false;
                 self.pressure = pressure(*pointer, state.pressure);
-                let point = ctx.local_position(state.position);
+                let point = position(ctx, ctx.local_position(state.position));
                 let action = if *button == Some(PointerButton::PenEraser) {
                     PointerAreaAction::EraserPressed {
                         point,
@@ -452,7 +461,7 @@ impl Widget for PointerArea {
                 self.contact = None;
                 self.contact_button = None;
                 self.capture_interrupted = false;
-                let point = ctx.local_position(state.position);
+                let point = position(ctx, ctx.local_position(state.position));
                 self.motion.finish(
                     ctx,
                     Some(PointerAreaAction::Released {
@@ -534,6 +543,7 @@ pub struct PointerAreaView<F> {
     cursor: Option<PointerCursor>,
     touch_mode: Option<TouchMode>,
     track_source: bool,
+    window_coordinates: bool,
 }
 
 impl<F> PointerAreaView<F> {
@@ -544,7 +554,16 @@ impl<F> PointerAreaView<F> {
             cursor: None,
             touch_mode: None,
             track_source: false,
+            window_coordinates: false,
         }
+    }
+
+    /// Dragging a panel moves its own coordinate system. Keep the pointer
+    /// in window coordinates throughout the drag to avoid feedback jitter.
+    pub fn window_drag(mut self, icon: CursorIcon) -> Self {
+        self.window_coordinates = true;
+        self.cursor = Some(PointerCursor::Icon(icon));
+        self
     }
 
     pub fn canvas(
@@ -559,6 +578,7 @@ impl<F> PointerAreaView<F> {
             cursor: Some(cursor),
             touch_mode: Some(touch_mode),
             track_source: true,
+            window_coordinates: false,
         }
     }
 
@@ -587,6 +607,7 @@ where
                     cursor: self.cursor,
                     touch_mode: self.touch_mode,
                     track_source: self.track_source,
+                    window_coordinates: self.window_coordinates,
                     ..Default::default()
                 })
             }),
@@ -604,6 +625,7 @@ where
     ) {
         element.widget.touch_mode = self.touch_mode;
         element.widget.track_source = self.track_source;
+        element.widget.window_coordinates = self.window_coordinates;
         if element.widget.cursor != self.cursor {
             let old_icon = element.widget.cursor_icon();
             element.widget.cursor = self.cursor;

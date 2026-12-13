@@ -28,6 +28,9 @@ pub enum Command {
     Brushes,
     Reference,
     ToggleReference,
+    PasteLayer,
+    PasteReference,
+    Rasterize,
     Resize,
     Lasso,
     ResetSize,
@@ -153,7 +156,10 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (ShadowLayer, "New shadow layer", ", S"),
     (LightLayer, "New light layer", ", I"),
     (CycleBlend, "Change blend mode", ", M"),
-    (Object, "Move vector path", "A"),
+    (Object, "Transform image or move path", "A"),
+    (PasteLayer, "Paste image layer", "Ctrl+V"),
+    (PasteReference, "Paste reference", "Ctrl+Shift+V"),
+    (Rasterize, "Rasterize image", ""),
     (StylePath, "Style selected path", ", A"),
     (NewLayer, "New layer", "Ctrl+Shift+N"),
     (LockLayer, "Lock layer content", ", K"),
@@ -200,6 +206,7 @@ pub fn chord(event: &KeyboardEvent) -> Option<String> {
     }
     match &event.key {
         Key::Character(s) if s == " " => result.push_str("Space"),
+        Key::Named(NamedKey::Paste) if m.ctrl() => result.push('V'),
         Key::Named(NamedKey::Backspace) => result.push_str("Backspace"),
         Key::Character(s) if s.len() == 1 && s.as_bytes()[0].is_ascii_graphic() => {
             result.push(char::from(s.as_bytes()[0].to_ascii_uppercase()));

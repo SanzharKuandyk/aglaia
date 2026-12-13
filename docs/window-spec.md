@@ -50,9 +50,17 @@ Files starts in the active project's folder or the last successfully opened or s
 | G fill | Switch Current layer or Visible layers in context, or use comma then G. Exact contiguous color matching includes alpha. | Click inside page or selection. The worker installs one undoable patch on the target. Use Visible layers to fill flats below closed ink paths. |
 | I picker, hold D to sample | Sample the visible composite on paper. X swaps ink and secondary. | Sticky picker returns to Brush after one sample. A held picker returns to the previous tool. |
 | F layer picker | Click painted artwork to choose the uppermost visible layer at the point. | A miss keeps the old layer. Esc or F cancels. A locked layer can be selected. |
+| Ctrl+V on Canvas or Layers → Add → Paste image | Adds an Image layer above the selection and activates [Transform](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=22-34201) (A). Drag the body to move, a corner to scale uniformly about the opposite corner, or the circular handle to rotate. | Release commits one edit. Esc cancels a drag. Rasterize converts the layer to paintable pixels and is undoable. |
+| Ctrl+Shift+V on Canvas | Replaces the floating reference. Drag its header to move it or its lower-right grip to resize. Pin locks the frame. | The reference belongs to the current workspace. It never enters artwork, edits, timelapse or exports. |
 | A path editor | Tap a vector stroke and drag its box. Apply ink uses the current color, size and opacity. | Comma then A restyles. Backspace removes one selected path. Undo clears the transient path selection. |
 | H hand, Ctrl+R rotate | Hold Space or R for temporary access. Wheel zooms at the pointer. | Release the key to restore the prior tool. M mirrors the view. 9 straightens. 0 fits. |
 | Ctrl+Z, Ctrl+Shift+Z | The two curved arrows undo and redo edits. | Comma then H opens step history. Camera changes have no history entry. |
+
+### Image storage and compatibility
+
+Windows paste accepts a copied PNG or a standard 24/32-bit DIB, up to 8192 px per side and 8 Mi pixels total. Copy the image itself. The worker reads only on request. A failed paste leaves existing content intact. Normal text paste remains available in text fields.
+
+New image layers fit within the export frame at up to original size. The native draft embeds straight-alpha RGBA8 pixels and the center, scale and rotation. Moving or scaling preserves the source. An older reader rejects the new layer tag. To share a draft with an older build, rasterize each image layer and save a copy. PNG exports flatten visible artwork with the current transforms.
 
 ## Dialog contract
 
@@ -70,8 +78,8 @@ The shared modal frame uses 20 px insets, 12 px corners, a dimmed backdrop and 3
 | [Quick keys](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=6-10157) | Ctrl+K | Content | Filter by command, shortcut or category. F2 or a keycap opens the recorder. Use + Macro to combine commands. |
 | Pen & touch | Pressure icon or comma then P | Content | Width grows from 488 to 792 px. The graphs and pad expand vertically with the window. Navigate, Draw, As pen or Ignore. Optional touch rotation. Soft, Linear, Firm, Fixed or custom response. Live curve, raw traces and test pad. Apply saves locally. Cancel discards changes. |
 | Color mixer | C or ink chip | 460 | Live RGB sliders and two hex readouts. Choose one of seven cool-to-warm variations. Store ink arms one replacement in the session palette. Swap exchanges the inks. Esc closes with live edits retained. |
-| Reference | Ctrl+I, reference icon or Change | 210 | Take a local still PNG, up to 32 MiB input, 8192 px per side and 8 Mi pixels. On failure retain the previous image. The 216 × 244 pin supports Fit, wheel zoom, pan and click-to-sample. Comma then R hides or restores. Remove drops it. |
-| Add layer | Layer plus or comma then T | 310 | Raster, vector ink, shadows or lights. Insert above active. The two lighting presets start at Multiply 55% and Screen 65%. |
+| [Reference](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=6-4099) | Ctrl+I, reference icon or Change | 210 | Open a local still PNG or paste a copied image. On failure retain the previous image. The card starts at 290 × 304 px or 248 × 204 px in compact mode. Use Fit, wheel zoom, drag to pan or click to sample. Comma then R hides or restores. Remove drops it. |
+| [Add layer](https://www.figma.com/design/DZ9BaWYpJ0yksaH9BJt7Zm/painter?node-id=6-10403) | Layer plus or comma then T | 347 | Raster, pasted image, vector ink, shadows or lights. Insert above active. The two lighting presets start at Multiply 55% and Screen 65%. |
 | Rename layer | Comma then N | 210 | Trim, validate 1–96 UTF-8 bytes and record one undoable edit. |
 | History | Comma then H | 448 | Two columns, nearest edits first. Choosing a step travels through that step. A new edit clears the redo branch. |
 | Timelapse | History → Timelapse | Up to 920 wide | Preview undo steps or choose Record to keep a separate chronological take for this canvas session. Stop freezes the take. Clear requires confirmation. Seek to an edit, choose Mark start, seek again and choose Skip range. Done discards preview settings and leaves a live recording running. |

@@ -173,9 +173,7 @@ impl Wheel {
 }
 
 fn locked(app: &App) -> bool {
-    app.editor.busy()
-        || !matches!(app.overlay, Overlay::None)
-        || matches!(app.pending, Some(Open | Fill))
+    app.editor.busy() || !matches!(app.overlay, Overlay::None) || app.document_pending()
 }
 
 pub(super) fn picker(

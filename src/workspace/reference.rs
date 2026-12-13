@@ -12,9 +12,9 @@ use png::Encoder;
 use png::{BitDepth, ColorType, Decoder, Limits, Transformations};
 use xilem::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 
-const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
-const MAX_SIDE: u32 = 8192;
-const MAX_PIXELS: u64 = 8 * 1024 * 1024;
+use crate::document::image::rgba_len;
+
+pub(super) const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 
 pub fn load(path: PathBuf) -> Result<ImageData, String> {
     if !path.is_absolute() {
@@ -62,7 +62,7 @@ pub fn load(path: PathBuf) -> Result<ImageData, String> {
     decode(&bytes)
 }
 
-fn decode(bytes: &[u8]) -> Result<ImageData, String> {
+pub(super) fn decode(bytes: &[u8]) -> Result<ImageData, String> {
     let mut decoder = Decoder::new_with_limits(
         Cursor::new(bytes),
         Limits {
@@ -77,11 +77,9 @@ fn decode(bytes: &[u8]) -> Result<ImageData, String> {
         .read_header_info()
         .map_err(|_| "Invalid reference PNG")?;
     let (width, height) = (info.width, info.height);
-    let pixels = u64::from(width) * u64::from(height);
-    if pixels == 0 || width > MAX_SIDE || height > MAX_SIDE || pixels > MAX_PIXELS {
-        return Err("Reference PNG exceeds 8192 pixels per side or 8 Mi pixels total".into());
-    }
-    let rgba_len = pixels as usize * 4;
+    let rgba_len =
+        rgba_len(width, height).ok_or("Image exceeds 8192 px per side or 8 Mi pixels total")?;
+    let pixels = rgba_len / 4;
     let mut reader = decoder.read_info().map_err(|_| "Invalid reference PNG")?;
     if reader.info().animation_control.is_some() {
         return Err("Choose a still PNG for the reference card".into());
@@ -103,7 +101,7 @@ fn decode(bytes: &[u8]) -> Result<ImageData, String> {
         return Err("Unsupported reference PNG format".into());
     }
     let channels = frame.color_type.samples();
-    if frame.buffer_size() != size || size != pixels as usize * channels {
+    if frame.buffer_size() != size || size != pixels * channels {
         return Err("Invalid reference PNG dimensions".into());
     }
 
@@ -113,7 +111,7 @@ fn decode(bytes: &[u8]) -> Result<ImageData, String> {
             .try_reserve_exact(rgba_len - size)
             .map_err(|_| "Reference PNG is too large")?;
         samples.resize(rgba_len, 0);
-        for index in (0..pixels as usize).rev() {
+        for index in (0..pixels).rev() {
             let at = index * channels;
             let pixel = match frame.color_type {
                 ColorType::Grayscale => [samples[at], samples[at], samples[at], 255],

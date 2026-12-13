@@ -8,11 +8,13 @@ use xilem::kurbo::Rect;
 
 mod blend;
 mod composite;
+pub mod image;
 mod layer;
 mod vector;
 
 pub use blend::Blend;
 pub(crate) use composite::Scanline;
+pub use image::{PlacedImage, Placement};
 pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
 pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
 

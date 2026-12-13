@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env,
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Write},
@@ -11,11 +12,12 @@ use uuid::Uuid;
 use xilem::peniko::ImageData;
 
 use crate::{
-    document::Document,
-    editor::{FillJob, FillResult},
+    document::{Document, Tile, TileKey},
+    editor::{FillJob, FillResult, RasterJob},
 };
 
 mod catalog;
+mod clipboard;
 mod codec;
 pub mod export;
 mod location;
@@ -35,6 +37,9 @@ pub enum Request {
     WriteActivity(String),
     WriteKeys(String),
     WriteBrushes(String),
+    PasteLayer,
+    PasteReference,
+    Rasterize(RasterJob),
     Fill(FillJob),
     Reference(PathBuf),
     Open(Location),
@@ -76,6 +81,8 @@ pub enum Reply {
     ActivityWritten(io::Result<()>),
     BrushesLoaded(io::Result<String>),
     BrushesWritten(io::Result<()>),
+    Pasted(Result<ImageData, String>),
+    Rasterized(Result<BTreeMap<TileKey, Tile>, &'static str>),
     Filled(Result<FillResult, &'static str>),
     KeysLoaded(io::Result<String>),
     KeysWritten(io::Result<()>),
@@ -139,6 +146,9 @@ impl Request {
             },
             Self::WriteDisplay(text) => Ok(Reply::DisplayWritten(store_text("display.v1", &text))),
             Self::WriteTools(text) => Ok(Reply::ToolsWritten(store_text("tools.v1", &text))),
+            Self::PasteLayer => Ok(Reply::Pasted(clipboard::read())),
+            Self::PasteReference => Ok(Reply::Reference(clipboard::read())),
+            Self::Rasterize(job) => Ok(Reply::Rasterized(job.run())),
             Self::Reference(path) => Ok(Reply::Reference(reference::load(path))),
             Self::Export {
                 doc,

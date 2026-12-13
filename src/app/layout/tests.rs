@@ -37,6 +37,7 @@ use super::*;
 
 mod geometry;
 mod offscreen;
+mod paste;
 mod pen;
 mod replay;
 
