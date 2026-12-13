@@ -5,6 +5,7 @@ use understory_view2d::Viewport2D;
 use xilem::masonry::core::CursorIcon;
 use xilem::{
     Color, WidgetView,
+    core::memoize,
     kurbo::{Affine, Point, Rect, Size, Stroke, Vec2},
     masonry::imaging::{Painter, record::Scene},
     view::{canvas, resize_observer, zstack},
@@ -26,6 +27,7 @@ pub struct CanvasView {
     pub mirrored: bool,
     pub viewport: Viewport2D,
     images: Images,
+    pub(crate) scene_builds: u64,
     pub(super) auto_fit: bool,
 }
 
@@ -39,6 +41,7 @@ impl CanvasView {
             page: doc.frame_rect(),
             viewport,
             images: Images::default(),
+            scene_builds: 0,
             auto_fit: true,
         }
     }
@@ -47,6 +50,7 @@ impl CanvasView {
         editor: &EditorScreen,
         touch: TouchMode,
         prefs: Preferences,
+        document_generation: Option<u64>,
     ) -> impl WidgetView<App> + use<> {
         let radius =
             f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
@@ -70,77 +74,100 @@ impl CanvasView {
             Tool::Picker => PointerCursor::Icon(CursorIcon::Cell),
             Tool::Fill | Tool::Select | Tool::Lasso => PointerCursor::Icon(CursorIcon::Crosshair),
         };
+        // Xilem runs a canvas's draw closure on every rebuild. A cursor
+        // change, toast or folder dialog doesn't change the artwork. Live
+        // gestures and selection previews can change without a history edit,
+        // so give those a fresh key after every scene we actually recorded.
+        let live =
+            editor.busy() || editor.session.selection.is_some() || document_generation.is_none();
+        let object = (editor.tool() == Tool::Object).then(|| {
+            (
+                editor.session.active(),
+                editor.session.selected_path().map(|path| path.bounds),
+            )
+        });
+        let key = (
+            document_generation,
+            editor.session.revision(),
+            editor.canvas.transform(),
+            editor.canvas.viewport.view_rect(),
+            prefs,
+            object,
+            live.then_some(editor.canvas.scene_builds),
+        );
         resize_observer(
             |a: &mut App, size| a.drawing_editor().canvas.resize(size),
             zstack((
-                canvas(|app: &mut App, ctx, scene, size| {
-                    let prefs = app.display.current;
-                    let editor = app.drawing_editor();
-                    if let Gesture::Image(drag) = &editor.gesture {
-                        editor.canvas.images.placement_preview =
-                            Some((editor.session.active(), drag.preview));
-                    }
-                    editor.canvas.render(
-                        scene,
-                        size,
-                        &editor.session.document,
-                        ctx.scale_factor(),
-                        prefs.surround.color(),
-                    );
-                    let mut painter = Painter::new(scene);
-                    let transform = editor.canvas.transform();
-                    let scale = editor.canvas.viewport.zoom();
-                    painter.push_fill_clip(size.to_rect());
-                    if let Some(path) = editor.outline() {
-                        let color = if prefs.light_selection {
-                            Color::WHITE
-                        } else {
-                            Color::BLACK
-                        };
-                        // Keep the outline one logical pixel wide at every camera zoom.
-                        painter
-                            .stroke(path.as_ref(), &Stroke::new(1. / scale), color)
-                            .transform(transform)
-                            .draw();
-                    }
-                    let layer = editor.session.current_layer();
-                    if editor.tool() == Tool::Object
-                        && layer.visible
-                        && !layer.locked
-                        && let Some(image) = layer.image()
-                    {
-                        let mut image = image.clone();
+                memoize(key, |_| {
+                    canvas(|app: &mut App, ctx, scene, size| {
+                        let prefs = app.display.current;
+                        let editor = app.drawing_editor();
+                        editor.canvas.scene_builds += 1;
                         if let Gesture::Image(drag) = &editor.gesture {
-                            image.placement = drag.preview;
+                            editor.canvas.images.placement_preview =
+                                Some((editor.session.active(), drag.preview));
                         }
-                        draw_handles(
-                            &mut painter,
-                            &image,
-                            transform,
-                            scale,
-                            prefs.scheme.palette().accent,
+                        editor.canvas.render(
+                            scene,
+                            size,
+                            &editor.session.document,
+                            ctx.scale_factor(),
+                            prefs.surround.color(),
                         );
-                    }
-                    editor.draw_path_preview(&mut painter, transform, scale);
-                    if let Some(points) = editor.outline_preview() {
-                        let clip = editor
-                            .session
-                            .document
-                            .paint_bounds()
-                            .intersect(transform.inverse().transform_rect_bbox(size.to_rect()));
-                        painter.push_fill_clip_transformed(clip, transform);
-                        draw_ink(
-                            &mut painter,
-                            &points,
-                            editor.session.brush.diameter,
-                            editor.session.vector_color(),
-                            transform,
-                        );
+                        let mut painter = Painter::new(scene);
+                        let transform = editor.canvas.transform();
+                        let scale = editor.canvas.viewport.zoom();
+                        painter.push_fill_clip(size.to_rect());
+                        if let Some(path) = editor.outline() {
+                            let color = if prefs.light_selection {
+                                Color::WHITE
+                            } else {
+                                Color::BLACK
+                            };
+                            // Keep the outline one logical pixel wide at every camera zoom.
+                            painter
+                                .stroke(path.as_ref(), &Stroke::new(1. / scale), color)
+                                .transform(transform)
+                                .draw();
+                        }
+                        let layer = editor.session.current_layer();
+                        if editor.tool() == Tool::Object
+                            && layer.visible
+                            && !layer.locked
+                            && let Some(image) = layer.image()
+                        {
+                            let mut image = image.clone();
+                            if let Gesture::Image(drag) = &editor.gesture {
+                                image.placement = drag.preview;
+                            }
+                            draw_handles(
+                                &mut painter,
+                                &image,
+                                transform,
+                                scale,
+                                prefs.scheme.palette().accent,
+                            );
+                        }
+                        editor.draw_path_preview(&mut painter, transform, scale);
+                        if let Some(points) = editor.outline_preview() {
+                            let clip =
+                                editor.session.document.paint_bounds().intersect(
+                                    transform.inverse().transform_rect_bbox(size.to_rect()),
+                                );
+                            painter.push_fill_clip_transformed(clip, transform);
+                            draw_ink(
+                                &mut painter,
+                                &points,
+                                editor.session.brush.diameter,
+                                editor.session.vector_color(),
+                                transform,
+                            );
+                            painter.pop_clip();
+                        }
                         painter.pop_clip();
-                    }
-                    painter.pop_clip();
-                })
-                .alt_text("Drawing surface"),
+                    })
+                    .alt_text("Drawing surface")
+                }),
                 PointerAreaView::canvas(App::pointer, App::paint_motion, cursor, touch),
             )),
         )

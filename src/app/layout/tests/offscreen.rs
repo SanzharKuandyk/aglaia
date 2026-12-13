@@ -53,10 +53,16 @@ fn render_workspace_offscreen() {
             "home",
             "project",
             "paste",
+            "save-project",
+            "library",
+            "export",
             "quick-home",
         ] {
             app.overlay = Overlay::None;
             match name {
+                "save-project" => app.dispatch(super::Save),
+                "library" => app.dispatch(super::Library),
+                "export" => app.dispatch(super::Export),
                 "paste" => {
                     // Replace the drawing without losing the measured window size.
                     app.install(Document::new("Study".into(), 1600, 1000).unwrap(), None);

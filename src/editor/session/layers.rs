@@ -104,7 +104,8 @@ impl Session {
 
     pub fn move_layer(&mut self, delta: isize) {
         let from = self.index();
-        if let Some(to) = from.checked_add_signed(delta)
+        if delta != 0
+            && let Some(to) = from.checked_add_signed(delta)
             && to < self.document.layers.len()
         {
             self.apply("Move layer", Change::Move(from, to));

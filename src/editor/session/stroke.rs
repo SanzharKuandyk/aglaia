@@ -237,7 +237,12 @@ impl Stroke {
             }
             tiles.get(key) != before.as_ref()
         });
-        (!self.before.is_empty()).then_some(Change::Pixels(self.layer, self.before))
+        if self.before.is_empty() {
+            return None;
+        }
+        // Live strokes have already written the pixels, bypassing Change::exchange.
+        doc.layer_mut(self.layer).content_epoch += 1;
+        Some(Change::Pixels(self.layer, self.before))
     }
 
     pub fn rollback(self, doc: &mut Document, active: &mut LayerId) {

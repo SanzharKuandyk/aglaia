@@ -1,6 +1,83 @@
 use xilem::view::text_input;
 
+use crate::workspace::Purpose;
+
 use super::*;
+
+fn folder(app: &App) -> impl WidgetView<App> + use<> {
+    flex_col((
+        label(if app.library.private {
+            "Private library folder"
+        } else {
+            "Insomnia library folder"
+        })
+        .text_size(13.)
+        .color(MUTED),
+        flex_row((
+            text_input(app.library.folder.clone(), |a: &mut App, name| {
+                a.library.folder = name
+            })
+            .placeholder("Type a new folder name")
+            .disabled(app.pending.is_some())
+            .flex(1.),
+            action(
+                "Choose…",
+                RAISED,
+                false,
+                app.pending.is_some(),
+                App::list_folders,
+            ),
+        ))
+        .gap(6.px()),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(5.px())
+}
+
+pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use<> {
+    let rows = names
+        .iter()
+        .map(|name| {
+            let selected = app.library.folder == *name;
+            let name = name.clone();
+            control(name.clone(), selected, move |a| {
+                a.library.folder = name.clone();
+                a.destinations.folders = None;
+            })
+        })
+        .collect::<Vec<_>>();
+    dialog(
+        flex_col((
+            label(if app.library.private {
+                "Private folders"
+            } else {
+                "Insomnia folders"
+            })
+            .text_size(18.)
+            .color(FG),
+            label("Type a new folder name in the save form to create it.")
+                .text_size(12.)
+                .color(MUTED),
+            names
+                .is_empty()
+                .then(|| label("No folders here yet.").text_size(13.).color(FG)),
+            (!names.is_empty()).then(|| {
+                sized_box(
+                    portal(
+                        flex_col(rows)
+                            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                            .gap(4.px()),
+                    )
+                    .constrain_horizontal(true),
+                )
+                .height((names.len().min(7) as f64 * 36.).px())
+            }),
+            control("Back", false, |a| a.destinations.folders = None),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(10.px()),
+    )
+}
 
 pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
     let new = matches!(app.overlay, Overlay::Project(None));
@@ -15,12 +92,9 @@ pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
             })
             .text_size(19.)
             .color(FG),
-            label("File name").text_size(13.).color(MUTED),
+            label("Project name").text_size(13.).color(MUTED),
             text_input(lib.name.clone(), |a: &mut App, s| a.library.name = s).disabled(busy),
-            label("Folder  ·  Type a new name to create a folder")
-                .text_size(13.)
-                .color(MUTED),
-            text_input(lib.folder.clone(), |a: &mut App, s| a.library.folder = s).disabled(busy),
+            folder(app),
             new.then(|| {
                 flex_row((
                     control("Standard", !lib.private, |a| a.library.private = false).flex(1.),
@@ -41,16 +115,22 @@ pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
                 .text_size(12.)
                 .color(accent()),
             flex_row((
-                control(if busy { "Hide" } else { "Cancel" }, false, cancel),
+                action("Cancel", RAISED, false, busy, cancel),
+                new.then(|| {
+                    action("Save to PC…", RAISED, false, busy, |a| {
+                        a.browse(Purpose::SaveProject)
+                    })
+                }),
                 FlexSpacer::Flex(1.),
                 action(
-                    if new { "Save" } else { "Apply" },
+                    if new { "Save in library" } else { "Apply" },
                     accent(),
                     true,
                     busy,
                     App::apply_project,
                 ),
-            )),
+            ))
+            .gap(6.px()),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(10.px()),
@@ -63,10 +143,23 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     dialog(
         flex_col((
             flex_row((
-                label("Projects & templates").text_size(19.).color(FG),
+                label("Files").text_size(19.).color(FG),
                 FlexSpacer::Flex(1.),
                 control("Export PNG", false, |a| a.run_key(Export)),
             )),
+            flex_row((
+                label("This PC").text_size(14.).color(FG),
+                FlexSpacer::Flex(1.),
+                control("Open .insomnia…", false, |a| {
+                    a.browse(Purpose::OpenProject)
+                }),
+                control("Save to PC…", false, |a| a.browse(Purpose::SaveProject)),
+            ))
+            .gap(6.px())
+            .padding(8.px())
+            .background_color(BASE)
+            .corner_radius(8.px()),
+            label("Insomnia library").text_size(15.).color(FG),
             flex_row((
                 control("Project", !template, |a| a.library.template = false).flex(1.),
                 control("Template", template, |a| a.library.template = true).flex(1.),
@@ -77,9 +170,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 control("Standard", !lib.private, |a| a.library.private = false).flex(1.),
             ))
             .gap(6.px()),
-            label("Folder").text_size(13.).color(MUTED),
-            text_input(lib.folder.clone(), |a: &mut App, s| a.library.folder = s)
-                .placeholder("Sketches"),
+            folder(app),
             label("Name").text_size(13.).color(MUTED),
             text_input(lib.name.clone(), |a: &mut App, s| a.library.name = s)
                 .placeholder("Character study"),
@@ -90,7 +181,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             })
             .text_size(13.)
             .color(MUTED),
-            label(app.notice.clone()).text_size(13.).color(accent()),
+            label(app.notice.chars().take(58).collect::<String>())
+                .text_size(12.)
+                .color(accent()),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),
@@ -98,7 +191,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                     a.named_file(false)
                 }),
                 control(
-                    if template { "Save template" } else { "Save as" },
+                    if template {
+                        "Save template"
+                    } else {
+                        "Save in library"
+                    },
                     true,
                     |a| a.named_file(true),
                 ),
@@ -106,25 +203,32 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .gap(8.px()),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(10.px()),
+        .gap(7.px()),
     )
 }
 
 pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
-    let busy = app.pending == Some(Export);
+    let busy = app.pending.is_some();
     dialog(
         flex_col((
             label("Export PNG").text_size(19.).color(FG),
-            label("Full path in an existing folder")
+            label("This PC   ·   PNG file location")
                 .text_size(13.)
                 .color(MUTED),
-            text_input(app.export_path.clone(), |a: &mut App, s| a.export_path = s)
-                .placeholder(if cfg!(windows) {
-                    r"C:\Art\study.png"
-                } else {
-                    "/home/artist/study.png"
-                })
-                .disabled(busy),
+            flex_row((
+                text_input(app.export_path.clone(), |a: &mut App, s| a.export_path = s)
+                    .placeholder(if cfg!(windows) {
+                        r"C:\Art\study.png"
+                    } else {
+                        "/home/artist/study.png"
+                    })
+                    .disabled(busy)
+                    .flex(1.),
+                action("Browse…", RAISED, false, busy, |a| {
+                    a.browse(Purpose::ExportPng)
+                }),
+            ))
+            .gap(6.px()),
             flex_row((
                 control("White paper", !app.transparent, move |a| {
                     if !busy {

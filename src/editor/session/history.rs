@@ -46,6 +46,13 @@ pub(super) enum Change {
 impl Change {
     // Every exchange leaves the inverse in self. Undo and redo share this path.
     pub fn exchange(&mut self, doc: &mut Document, active: &mut LayerId) {
+        if let Self::Placement(id, _)
+        | Self::Content(id, _)
+        | Self::Pixels(id, _)
+        | Self::Path(id, _) = self
+        {
+            doc.layer_mut(*id).content_epoch += 1;
+        }
         match self {
             Self::Placement(id, placement) => {
                 let LayerContent::Image(image) = &mut doc.layer_mut(*id).content else {
@@ -104,7 +111,12 @@ impl Change {
                 }
                 swap(active, previous);
             }
-            Self::Move(a, b) => doc.layers.swap(*a, *b),
+            Self::Move(from, to) => {
+                // A drop inserts between neighbors. Leave intervening layers in order.
+                let layer = doc.layers.remove(*from);
+                doc.layers.insert(*to, layer);
+                swap(from, to);
+            }
         }
     }
 
@@ -196,6 +208,8 @@ pub(super) struct History {
     recorder: Recorder,
     undo: VecDeque<Entry>,
     redo: VecDeque<Entry>,
+    // The payload can change sides on undo. Count both queues together.
+    retained_bytes: usize,
     current: u64,
     next: u64,
     opacity_drag: Option<Instant>,
@@ -213,7 +227,9 @@ impl History {
     }
 
     pub fn record(&mut self, label: &'static str, change: Change, doc: &Document) {
-        self.redo.clear();
+        for entry in self.redo.drain(..) {
+            self.retained_bytes -= entry.change.bytes();
+        }
         self.next += 1;
         // Slider changes close in time share one inverse. A snapshot or history
         // traversal always seals that entry so a saved revision cannot be lost.
@@ -233,6 +249,7 @@ impl History {
         }
         self.recorder
             .capture(label, &change, doc, self.policy.timelapse_bytes);
+        self.retained_bytes += change.bytes();
         self.undo.push_back(Entry {
             label,
             change,
@@ -247,16 +264,18 @@ impl History {
         self.opacity_drag = None;
     }
 
+    fn exchange(&mut self, entry: &mut Entry, doc: &mut Document, active: &mut LayerId) {
+        // For example, undoing a layer insertion detaches its entire image.
+        // Only this entry needs to be remeasured, even in a long session.
+        self.retained_bytes -= entry.change.bytes();
+        entry.change.exchange(doc, active);
+        self.retained_bytes += entry.change.bytes();
+    }
+
     fn trim(&mut self) {
-        let mut bytes = self
-            .undo
-            .iter()
-            .chain(&self.redo)
-            .map(|entry| entry.change.bytes())
-            .sum::<usize>();
         // Drop the farthest edits, preserving at least the most recent exchange.
         let mut count = self.undo.len() + self.redo.len();
-        while count > 1 && (count > self.policy.steps || bytes > self.policy.bytes) {
+        while count > 1 && (count > self.policy.steps || self.retained_bytes > self.policy.bytes) {
             let queue = if self.undo.len() > self.redo.len() {
                 &mut self.undo
             } else {
@@ -264,7 +283,7 @@ impl History {
             };
             if let Some(old) = queue.pop_front() {
                 count -= 1;
-                bytes -= old.change.bytes()
+                self.retained_bytes -= old.change.bytes()
             }
         }
     }
@@ -280,7 +299,7 @@ impl History {
     pub fn undo(&mut self, doc: &mut Document, active: &mut LayerId) {
         self.seal();
         if let Some(mut entry) = self.undo.pop_back() {
-            entry.change.exchange(doc, active);
+            self.exchange(&mut entry, doc, active);
             // After exchange the patch points back to the pre-undo artwork.
             self.recorder
                 .capture("Undo", &entry.change, doc, self.policy.timelapse_bytes);
@@ -293,7 +312,7 @@ impl History {
     pub fn redo(&mut self, doc: &mut Document, active: &mut LayerId) {
         self.seal();
         if let Some(mut entry) = self.redo.pop_back() {
-            entry.change.exchange(doc, active);
+            self.exchange(&mut entry, doc, active);
             self.recorder
                 .capture("Redo", &entry.change, doc, self.policy.timelapse_bytes);
             self.current = entry.after;
@@ -319,4 +338,39 @@ fn history_respects_step_and_merge_preferences() {
     }
     assert_eq!(history.past().len(), 2);
     assert!(matches!(history.undo[0].change, Change::Opacity(_, 80)));
+}
+
+#[test]
+fn retained_bytes_follow_detached_layers_branching_and_eviction() {
+    use crate::editor::Session;
+
+    let mut session = Session::new(Document::new("Test".into(), 32, 32).unwrap());
+    let check = |h: &History| {
+        let total: usize = h
+            .undo
+            .iter()
+            .chain(&h.redo)
+            .map(|entry| entry.change.bytes())
+            .sum();
+        assert_eq!(total, h.retained_bytes);
+    };
+    session.add_layer().unwrap();
+    session.begin(Point::new(10., 10.)).unwrap();
+    session.finish();
+    session.delete_layer().unwrap();
+    check(&session.history);
+    let detached = session.history.retained_bytes;
+    session.undo();
+    check(&session.history);
+    assert!(session.history.retained_bytes < detached);
+    session.redo();
+    check(&session.history);
+    session.undo();
+    session.layer_opacity(80);
+    assert!(session.history.redo.is_empty());
+    check(&session.history);
+    session.history.policy.steps = 1;
+    session.history.trim();
+    check(&session.history);
+    assert_eq!(session.history.retained_bytes, 0);
 }

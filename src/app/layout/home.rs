@@ -99,6 +99,7 @@ fn resume_row(app: &App) -> impl WidgetView<App> + use<> {
         let title = match location {
             Location::Named { name, .. } => name.as_str(),
             Location::Quick => "Quick draft",
+            Location::Disk(_) => "PC project",
         };
         ("CONTINUE DRAWING", title, "Resume")
     } else {
@@ -238,7 +239,7 @@ fn projects(app: &App) -> impl WidgetView<App> + use<> {
         .clone()
         .filter_map(|e| match &e.location {
             Location::Named { folder, .. } => Some(folder.clone()),
-            Location::Quick => None,
+            Location::Quick | Location::Disk(_) => None,
         })
         .collect::<BTreeSet<_>>();
     let folder = view.folder.as_ref().filter(|f| folders.contains(*f));
@@ -254,6 +255,7 @@ fn projects(app: &App) -> impl WidgetView<App> + use<> {
         .collect::<Vec<_>>();
     let mut matches = visible.filter(|e| match &e.location {
         Location::Quick => folder.is_none(),
+        Location::Disk(_) => false,
         Location::Named { folder: group, .. } => folder.is_none_or(|f| f == group),
     });
     let rows = matches
@@ -332,6 +334,7 @@ fn short(text: &str, limit: usize) -> String {
 fn project_row(location: Location, hidden: bool) -> impl WidgetView<App> {
     let (name, folder) = match &location {
         Location::Quick => ("Quick draft", "Quick save"),
+        Location::Disk(_) => ("PC project", "This PC"),
         Location::Named { name, folder, .. } => (name.as_str(), folder.as_str()),
     };
     let details = flex_col((
@@ -408,6 +411,7 @@ pub(super) fn remove_dialog(
 ) -> impl WidgetView<App> + use<> {
     let busy = app.pending.is_some();
     let title = match location {
+        Some(Location::Disk(_)) => "Manage this file on your PC".into(),
         Some(Location::Quick) => "Delete the quick draft?".into(),
         Some(Location::Named { name, .. }) => format!("Delete “{}”?", short(name, 22)),
         None => "Clear recent work?".into(),

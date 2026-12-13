@@ -62,6 +62,7 @@ impl App {
     pub(super) fn event(&mut self, event: AppEvents) -> bool {
         match event {
             AppEvents::FocusChanged(false) => {
+                self.layer_drag = None;
                 self.prefix.clear();
                 self.picking_layer = false;
                 self.held_key = None;
@@ -88,9 +89,21 @@ impl App {
             return false;
         }
         self.pen.cancel_tap();
+        if self.layer_drag.is_some() {
+            if e.key == Key::Named(NamedKey::Escape) {
+                self.layer_drag = None;
+            }
+            return true;
+        }
         if e.key == Key::Named(NamedKey::Escape) {
             if !self.prefix.is_empty() {
                 self.prefix.clear();
+                return true;
+            }
+            if self.pending == Some(Command::Library) {
+                return false;
+            }
+            if self.destinations.folders.take().is_some() {
                 return true;
             }
             if self.pending == Some(Command::Reference)

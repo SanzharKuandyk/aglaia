@@ -1,12 +1,15 @@
 //! Edit a draft alongside an inert view of the artwork. The live dock is the
 //! preview, so moving a section uses exactly the same geometry as drawing.
 use xilem::{
-    masonry::layout::Dim,
+    masonry::{core::CursorIcon, layout::Dim},
     view::{canvas, text_input},
 };
 
 use crate::{
-    app::layouts::{LayoutDraft, LayoutSpec, Panel},
+    app::{
+        layouts::{LayoutDraft, LayoutSpec, Panel},
+        widgets::PointerAreaView,
+    },
     config::DOCK_WIDTH,
 };
 
@@ -37,7 +40,7 @@ pub(super) fn mode(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use
     let top = flex_row((
         label("Edit layout").text_size(14.).color(accent()),
         (!app.narrow).then(|| {
-            label("Select a panel to resize or move it")
+            label("Drag panels to swap them or select one to resize")
                 .text_size(12.)
                 .color(FG)
         }),
@@ -156,6 +159,8 @@ fn controls(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
 }
 
 fn sections(draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
+    const ROW: f64 = 32.;
+    const GAP: f64 = 4.;
     let rows = draft
         .spec
         .order
@@ -163,6 +168,7 @@ fn sections(draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
         .enumerate()
         .map(|(index, panel)| {
             let selected = draft.selected == panel;
+            let target = draft.drop_target == Some(panel);
             let move_to = move |a: &mut App, to| {
                 a.edit_layout(|d| {
                     d.selected = panel;
@@ -170,13 +176,29 @@ fn sections(draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
                 });
             };
             flex_row((
-                action(
-                    panel.label(),
-                    if selected { AMBER } else { selected_bg() },
-                    selected,
-                    false,
-                    move |a| a.select_panel(panel),
-                )
+                zstack((
+                    button(
+                        label(panel.label())
+                            .text_size(12.5)
+                            .color(if selected || target { BASE } else { FG }),
+                        move |a: &mut App| a.select_panel(panel),
+                    )
+                    .background_color(if selected {
+                        AMBER
+                    } else if target {
+                        accent()
+                    } else {
+                        selected_bg()
+                    })
+                    .dims(Dim::Stretch)
+                    .border_width(0.px())
+                    .corner_radius(7.px()),
+                    PointerAreaView::new(move |a: &mut App, event| {
+                        panel_drag::pointer(a, panel, [ROW; 3], GAP, event)
+                    })
+                    .with_icon(CursorIcon::Grab),
+                ))
+                .height(ROW.px())
                 .flex(1.),
                 action("Up", RAISED, false, index == 0, move |a| {
                     move_to(a, index.saturating_sub(1))
@@ -194,7 +216,7 @@ fn sections(draft: &LayoutDraft) -> impl WidgetView<App> + use<> {
         .collect::<Vec<_>>();
     flex_col(rows)
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(4.px())
+        .gap(GAP.px())
 }
 
 fn panel_size(draft: &LayoutDraft) -> Box<AnyWidgetView<App>> {

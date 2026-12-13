@@ -21,12 +21,16 @@ mod clipboard;
 mod codec;
 pub mod export;
 mod location;
+mod picker;
 mod reference;
 
 pub use catalog::Catalog;
 pub use location::Location;
+pub use picker::{Picker, Purpose};
 
 pub enum Request {
+    Browse(Picker),
+    ListFolders(bool),
     WriteCatalog(String),
     Relocate(Location, Location),
     DeleteProject(Location),
@@ -64,6 +68,8 @@ pub enum SaveMode {
 
 #[derive(Debug)]
 pub enum Reply {
+    Picked(Purpose, Result<Option<PathBuf>, String>),
+    Folders(io::Result<Vec<String>>),
     CatalogLoaded(io::Result<Catalog>),
     CatalogWritten(io::Result<()>),
     Relocated(Location, Location),
@@ -132,6 +138,15 @@ impl Request {
 
     fn execute(self) -> io::Result<Reply> {
         match self {
+            Self::Browse(picker) => Ok(Reply::Picked(picker.purpose, picker.choose())),
+            Self::ListFolders(private) => {
+                Ok(Reply::Folders(location::folders(&directory()?, private)))
+            }
+            Self::DeleteProject(Location::Disk(_))
+            | Self::Relocate(Location::Disk(_), _)
+            | Self::Relocate(_, Location::Disk(_)) => {
+                Ok(Reply::Failed("Manage PC files in your file manager".into()))
+            }
             Self::WriteCatalog(text) => Ok(Reply::CatalogWritten(Catalog::write(&text))),
             Self::DeleteProject(location) => {
                 fs::remove_file(location.path(&directory()?))?;
@@ -279,6 +294,64 @@ fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_picker_separates_library_roots() {
+        let root = env::temp_dir().join(format!("insomnia-{}", Uuid::new_v4()));
+        assert!(location::folders(&root, false).unwrap().is_empty());
+        let public = root.join("projects");
+        let private = root.join("private");
+        let dirs = [
+            public.join("folder_Ink"),
+            public.join("unrelated"),
+            private.join("folder_Study"),
+        ];
+        for dir in &dirs {
+            fs::create_dir_all(dir).unwrap();
+        }
+        assert_eq!(location::folders(&root, false).unwrap(), ["Ink"]);
+        assert_eq!(location::folders(&root, true).unwrap(), ["Study"]);
+        for dir in dirs.into_iter().chain([public, private, root]) {
+            fs::remove_dir(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn disk_project_round_trip_preserves_existing_file_on_collision() {
+        let path = env::temp_dir().join(format!("insomnia-{}.insomnia", Uuid::new_v4()));
+        let location = Location::Disk(path.clone());
+        let save = |mode, title: &str| {
+            Request::Save {
+                doc: Document::new(title.into(), 32, 32).unwrap(),
+                revision: 0,
+                mode,
+                location: location.clone(),
+            }
+            .run()
+        };
+        let read_title = || {
+            let Reply::Opened(doc, _) = Request::Open(location.clone()).run() else {
+                panic!("could not reopen temporary project");
+            };
+            doc.name
+        };
+        assert!(matches!(
+            save(SaveMode::Create, "Original"),
+            Reply::Saved(..)
+        ));
+        assert!(matches!(
+            save(SaveMode::Create, "Collision"),
+            Reply::Failed(_)
+        ));
+        assert_eq!(read_title(), "Original");
+        assert!(matches!(
+            save(SaveMode::Replace, "Updated"),
+            Reply::Saved(..)
+        ));
+        assert_eq!(read_title(), "Updated");
+        fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn failed_write_preserves_existing_slot() {
         let path = env::temp_dir().join(format!("insomnia-{}", Uuid::new_v4()));

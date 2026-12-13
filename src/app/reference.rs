@@ -17,7 +17,10 @@ use xilem::{
     },
 };
 
-use crate::{config::Command, workspace::Request};
+use crate::{
+    config::Command,
+    workspace::{Purpose, Request},
+};
 
 use super::{
     App, Overlay, Page,
@@ -263,7 +266,7 @@ pub(super) fn card(app: &App) -> impl WidgetView<App> + use<> {
                 }
             })
             .alt_text("Reference image. Click to sample a color, drag to pan, scroll to zoom."),
-            PointerAreaView::new(pointer),
+            PointerAreaView::new(pointer).wheel_zoom(),
         )),
     );
 
@@ -345,7 +348,7 @@ fn pin(app: &mut App) {
 }
 
 pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
-    let loading = app.pending == Some(Command::Reference);
+    let loading = app.pending.is_some();
     let notice = if loading {
         "Reading reference…".to_owned()
     } else {
@@ -354,14 +357,20 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
     dialog(
         flex_col((
             label("Reference image").text_size(19.).color(FG),
-            label("Full path to a local PNG")
+            label("This PC   ·   PNG file location")
                 .text_size(13.)
                 .color(MUTED),
-            text_input(app.reference.path.clone(), |a: &mut App, value| {
-                if dialog_ready(a) {
-                    a.reference.path = value;
-                }
-            }),
+            flex_row((
+                text_input(app.reference.path.clone(), |a: &mut App, value| {
+                    if dialog_ready(a) {
+                        a.reference.path = value;
+                    }
+                })
+                .disabled(loading)
+                .flex(1.),
+                control("Browse…", false, |a| a.browse(Purpose::ReferencePng)),
+            ))
+            .gap(6.px()),
             label(notice).text_size(13.).color(accent()),
             flex_row((
                 control("Cancel", false, |a| {

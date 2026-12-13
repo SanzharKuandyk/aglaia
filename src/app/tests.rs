@@ -628,3 +628,26 @@ fn removing_recents_is_reversible_and_deleting_detaches_the_open_target() {
     app.receive(Reply::DeletedProject(Location::Quick));
     assert!(app.target.is_none() && app.dirty() && app.collection.catalog.entries.is_empty());
 }
+
+#[test]
+fn thumbnails_follow_layer_content_through_history() {
+    let mut app = App::new();
+    app.dispatch(Command::NewLayer);
+    let session = &mut app.editor.session;
+    let first = session.document.layers[0].content_epoch;
+    let initial = session.current_layer().content_epoch;
+    session.begin(Point::new(130., 120.)).unwrap();
+    session.finish();
+    let painted = session.current_layer().content_epoch;
+    assert_ne!(painted, initial);
+    session.undo();
+    let undone = session.current_layer().content_epoch;
+    assert_ne!(undone, painted);
+    session.redo();
+    let restored = session.current_layer().content_epoch;
+    assert_ne!(restored, undone);
+    session.layer_opacity(80);
+    session.move_layer(-1);
+    assert_eq!(session.current_layer().content_epoch, restored);
+    assert_eq!(session.document.layers[1].content_epoch, first);
+}

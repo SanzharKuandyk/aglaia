@@ -1,9 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use crate::document::MAX_NAME;
 
 /// Private locations are never listed on Home. This is display privacy only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     Quick,
+    /// Explicitly chosen local file. Never indexed or deleted by Home.
+    Disk(PathBuf),
     Named {
         folder: String,
         name: String,
@@ -37,6 +44,16 @@ impl Location {
         })
     }
 
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::Quick => None,
+            Self::Named { name, .. } => Some(name),
+            Self::Disk(path) => path.file_stem()?.to_str().filter(|s| {
+                !s.trim().is_empty() && s.len() <= MAX_NAME && !s.chars().any(char::is_control)
+            }),
+        }
+    }
+
     pub fn private(&self) -> bool {
         matches!(self, Self::Named { private: true, .. })
     }
@@ -47,6 +64,7 @@ impl Location {
 
     pub(super) fn path(&self, dir: &Path) -> PathBuf {
         match self {
+            Self::Disk(path) => path.clone(),
             Self::Quick => dir.join("quick.insomnia"),
             Self::Named { folder, name, .. } => dir
                 .join(if self.private() {
@@ -65,6 +83,30 @@ impl Location {
                 )),
         }
     }
+}
+
+/// Enumerate only the requested library, including template-only folders.
+/// The private tree is read only when the user explicitly requests it.
+pub(super) fn folders(root: &Path, private: bool) -> io::Result<Vec<String>> {
+    let dir = root.join(if private { "private" } else { "projects" });
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_dir()
+            && let Some(folder) = name.to_str().and_then(|name| name.strip_prefix("folder_"))
+            && Location::named(folder, "x", private, false).is_ok()
+        {
+            names.push(folder.to_owned());
+        }
+    }
+    names.sort_by_cached_key(|s| s.to_lowercase());
+    Ok(names)
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::kurbo::{Axis, Point, Size, Vec2};
 use xilem::masonry::accesskit::{Node, Role};
@@ -109,7 +111,8 @@ impl PointerPacket {
 #[derive(Default)]
 pub struct PointerArea {
     cursor: Option<PointerCursor>,
-    cursor_at: Option<Point>,
+    cursor_at: Cell<Option<Point>>,
+    mouse_hover: bool,
     contact: Option<PointerInfo>,
     contact_button: Option<PointerButton>,
     capture_interrupted: bool,
@@ -117,6 +120,7 @@ pub struct PointerArea {
     touch_mode: Option<TouchMode>,
     track_source: bool,
     window_coordinates: bool,
+    wheel_zoom: bool,
     touch: Touch,
     motion: Motion,
 }
@@ -169,6 +173,13 @@ impl PointerArea {
         ctx.submit_action::<PointerPacket>(packet);
     }
 
+    #[cfg(test)]
+    pub(crate) fn footprint_position(&self) -> Option<Point> {
+        self.cursor
+            .filter(|c| c.has_footprint())
+            .and(self.cursor_at.get())
+    }
+
     fn cursor_icon(&self) -> CursorIcon {
         self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
             cursor.icon(self.contact.is_some())
@@ -199,6 +210,16 @@ impl PointerArea {
         let Some(cursor) = self.cursor else {
             return;
         };
+        match event {
+            PointerEvent::Move(e) => {
+                self.mouse_hover = e.pointer.pointer_type == PointerType::Mouse
+            }
+            PointerEvent::Down(e) | PointerEvent::Up(e) => {
+                self.mouse_hover = e.pointer.pointer_type == PointerType::Mouse
+            }
+            PointerEvent::Cancel(_) => self.mouse_hover = false,
+            _ => {}
+        }
         let at = match event {
             PointerEvent::Move(event)
                 if pen || event.pointer.pointer_type != PointerType::Touch =>
@@ -218,8 +239,7 @@ impl PointerArea {
             _ => return,
         };
         // Keep the last position for tool changes without sending an App action for hover.
-        if self.cursor_at != at {
-            self.cursor_at = at;
+        if self.cursor_at.replace(at) != at {
             if cursor.has_footprint() {
                 ctx.request_paint_only();
             }
@@ -284,7 +304,12 @@ impl Widget for PointerArea {
     where
         Self: Sized;
 
-    fn get_cursor(&self, _: &QueryCtx<'_>, _: Point) -> CursorIcon {
+    fn get_cursor(&self, ctx: &QueryCtx<'_>, position: Point) -> CursorIcon {
+        // Dismissing a modal retargets hover without a mouse move. Masonry
+        // queries the cursor with the current window point on that same pass.
+        if self.mouse_hover && self.cursor.is_some() && ctx.is_hovered() {
+            self.cursor_at.set(Some(ctx.to_local(position)));
+        }
         self.cursor_icon()
     }
 
@@ -340,7 +365,7 @@ impl Widget for PointerArea {
                 }
             }
             PointerEvent::Gesture(PointerGestureEvent { state, gesture, .. })
-                if self.contact.is_none() && !self.touch.active() =>
+                if self.wheel_zoom && self.contact.is_none() && !self.touch.active() =>
             {
                 let (factor, radians) = match *gesture {
                     PointerGesture::Pinch(delta) if delta.is_finite() => {
@@ -363,7 +388,7 @@ impl Widget for PointerArea {
                 );
                 ctx.set_handled();
             }
-            PointerEvent::Scroll(PointerScrollEvent { state, delta, .. }) => {
+            PointerEvent::Scroll(PointerScrollEvent { state, delta, .. }) if self.wheel_zoom => {
                 let steps = match delta {
                     ScrollDelta::LineDelta(_, y) => f64::from(*y),
                     ScrollDelta::PixelDelta(pixels) => {
@@ -517,13 +542,19 @@ impl Widget for PointerArea {
     fn layout(&mut self, _: &mut LayoutCtx<'_>, _: &PropertiesRef<'_>, _: Size) {}
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _: &mut PropertiesMut<'_>, event: &Update) {
-        if matches!(event, Update::HoveredChanged(false)) && self.cursor_at.take().is_some() {
-            ctx.request_paint_only()
+        if let Update::HoveredChanged(hovered) = event
+            && self.cursor.is_some()
+        {
+            if !hovered {
+                self.cursor_at.set(None);
+            }
+            ctx.request_cursor_icon_change();
+            ctx.request_paint_only();
         }
     }
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, painter: &mut Painter<'_>) {
-        if let (Some(cursor), Some(center)) = (self.cursor, self.cursor_at) {
+        if let (Some(cursor), Some(center)) = (self.cursor, self.cursor_at.get()) {
             cursor.paint(painter, ctx.border_box(), center);
         }
     }
@@ -544,6 +575,7 @@ pub struct PointerAreaView<F> {
     touch_mode: Option<TouchMode>,
     track_source: bool,
     window_coordinates: bool,
+    wheel_zoom: bool,
 }
 
 impl<F> PointerAreaView<F> {
@@ -555,6 +587,7 @@ impl<F> PointerAreaView<F> {
             touch_mode: None,
             track_source: false,
             window_coordinates: false,
+            wheel_zoom: false,
         }
     }
 
@@ -562,6 +595,17 @@ impl<F> PointerAreaView<F> {
     /// in window coordinates throughout the drag to avoid feedback jitter.
     pub fn window_drag(mut self, icon: CursorIcon) -> Self {
         self.window_coordinates = true;
+        self.with_icon(icon)
+    }
+
+    /// Only zoomable surfaces should intercept the wheel. Handles and rows
+    /// must let scroll events reach the enclosing list.
+    pub fn wheel_zoom(mut self) -> Self {
+        self.wheel_zoom = true;
+        self
+    }
+
+    pub fn with_icon(mut self, icon: CursorIcon) -> Self {
         self.cursor = Some(PointerCursor::Icon(icon));
         self
     }
@@ -578,6 +622,7 @@ impl<F> PointerAreaView<F> {
             cursor: Some(cursor),
             touch_mode: Some(touch_mode),
             track_source: true,
+            wheel_zoom: true,
             window_coordinates: false,
         }
     }
@@ -608,6 +653,7 @@ where
                     touch_mode: self.touch_mode,
                     track_source: self.track_source,
                     window_coordinates: self.window_coordinates,
+                    wheel_zoom: self.wheel_zoom,
                     ..Default::default()
                 })
             }),
@@ -626,6 +672,7 @@ where
         element.widget.touch_mode = self.touch_mode;
         element.widget.track_source = self.track_source;
         element.widget.window_coordinates = self.window_coordinates;
+        element.widget.wheel_zoom = self.wheel_zoom;
         if element.widget.cursor != self.cursor {
             let old_icon = element.widget.cursor_icon();
             element.widget.cursor = self.cursor;

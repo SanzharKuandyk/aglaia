@@ -5,7 +5,7 @@ use xilem::{
     kurbo::{Point, Rect},
     masonry::{
         core::{
-            TextEvent, Widget, WidgetRef,
+            PointerEvent, PointerScrollEvent, ScrollDelta, TextEvent, Widget, WidgetRef,
             keyboard::{Key, Modifiers, NamedKey},
         },
         widgets::{Button, SizedBox},
@@ -14,12 +14,16 @@ use xilem::{
     tokio::runtime::Builder,
 };
 
-use crate::{app::preferences::Scheme, config::DOCK_WIDTH, editor::Tool};
+use crate::{
+    app::{layouts::Panel, preferences::Scheme, widgets::PointerArea},
+    config::DOCK_WIDTH,
+    editor::Tool,
+};
 
 use super::super::scrub::Scrubber;
 use super::{
     App, Command, Eraser, Intent, Layouts, NewLayer, Overlay, drag, drag_with_modifiers, mount,
-    panel_bg,
+    panel_bg, replay,
 };
 
 pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
@@ -382,4 +386,136 @@ fn find_widget<'w>(
             .into_iter()
             .find_map(|child| find_widget(child, matches))
     }
+}
+
+#[test]
+fn hover_survives_library_and_status_changes_without_rebuilding_artwork() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), 1.5, runtime);
+    pump(&mut root, &mut app, true);
+    let area = bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+    let physical = |p: Point| (p.to_vec2() * 1.5).to_point();
+    let builds = app.editor.canvas.scene_builds;
+    app.dispatch(Eraser);
+    pump(&mut root, &mut app, true);
+    replay::hover(&mut root, physical(area.center()));
+    root.handle_text_event(TextEvent::key_down(Key::Character("p".into())));
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Brushes));
+    let under_dialog = area.center() + (40., 20.);
+    replay::hover(&mut root, physical(under_dialog));
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.tool(), Tool::Eraser);
+    let cursor = find_widget(root.get_subwindow_root(0), &|w| {
+        w.downcast::<PointerArea>().is_some() && bounds(w) == area
+    })
+    .unwrap();
+    let local = cursor
+        .downcast::<PointerArea>()
+        .unwrap()
+        .inner()
+        .footprint_position()
+        .expect("hover restored without moving the mouse");
+    assert!(local.distance((under_dialog - area.origin()).to_point()) < 0.01);
+    app.notice = "Project updated".into();
+    pump(&mut root, &mut app, true);
+    let status = bounds(find_named(root.get_subwindow_root(0), "Project updated").unwrap());
+    assert!(status.y0 >= area.y1);
+    app.notice.clear();
+    app.dispatch(Command::Brush);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.canvas.scene_builds, builds);
+    let center = physical(area.center());
+    drag(&mut root, center, center + (40., 20.));
+    pump(&mut root, &mut app, true);
+    assert!(app.editor.canvas.scene_builds > builds);
+}
+
+#[test]
+fn drag_across_layers_and_layout_panels() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    app.dispatch(NewLayer);
+    app.dispatch(NewLayer);
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    let start = action_bounds(tree, "Layer 1").center();
+    let end = action_bounds(tree, "Layer 3").center();
+    let order = |a: &App| {
+        a.editor
+            .session
+            .document
+            .layers
+            .iter()
+            .map(|l| l.id.0)
+            .collect::<Vec<_>>()
+    };
+    let edits = app.editor.session.past().len();
+    drag(&mut root, start, end);
+    pump(&mut root, &mut app, true);
+    assert_eq!(order(&app), [2, 3, 1]);
+    assert_eq!(app.editor.session.past().len(), edits + 1);
+    app.dispatch(Command::Undo);
+    assert_eq!(order(&app), [1, 2, 3]);
+    app.dispatch(Command::Redo);
+    assert_eq!(order(&app), [2, 3, 1]);
+    let before = app.editor.session.revision();
+    app.dispatch(Layouts);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    let start = action_bounds(tree, "Color").center();
+    let end = action_bounds(tree, "Brushes").center();
+    drag(&mut root, start, end);
+    pump(&mut root, &mut app, true);
+    assert_eq!(
+        app.layout_spec().order,
+        [Panel::Brushes, Panel::Color, Panel::Layers]
+    );
+    let tree = root.get_subwindow_root(0);
+    let panel = |name| {
+        bounds(
+            find_widget(tree, &|widget| {
+                widget.downcast::<Button>().is_some()
+                    && bounds(widget).height() > 60.
+                    && find_named(widget, name).is_some()
+            })
+            .unwrap(),
+        )
+        .center()
+    };
+    let start = panel("Brushes");
+    let end = panel("Color");
+    drag(&mut root, start, end);
+    pump(&mut root, &mut app, true);
+    assert_eq!(
+        app.layout_spec().order,
+        [Panel::Color, Panel::Brushes, Panel::Layers]
+    );
+    assert_eq!(app.editor.session.revision(), before);
+}
+
+#[test]
+fn layer_drag_handles_pass_wheel_events_to_the_list() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    for _ in 0..15 {
+        app.dispatch(NewLayer);
+    }
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+    let top = action_bounds(root.get_subwindow_root(0), "Layer 16");
+    let PointerEvent::Move(mut update) = replay::event(top.center(), None) else {
+        unreachable!()
+    };
+    update.current.buttons.clear();
+    root.handle_pointer_event(PointerEvent::Scroll(PointerScrollEvent {
+        pointer: update.pointer,
+        state: update.current,
+        delta: ScrollDelta::LineDelta(0., -2.),
+    }));
+    pump(&mut root, &mut app, true);
+    assert!(action_bounds(root.get_subwindow_root(0), "Layer 16").y0 < top.y0);
 }

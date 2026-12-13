@@ -1,3 +1,5 @@
+use xilem::masonry::properties::LineBreaking;
+
 use crate::app::reference;
 use crate::config::TOOL_DIAMETER;
 use crate::editor::RecordingState;
@@ -25,7 +27,12 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
         zstack((
-            CanvasView::content(&app.editor, app.pen.settings.touch, app.display.current),
+            CanvasView::content(
+                &app.editor,
+                app.pen.settings.touch,
+                app.display.current,
+                Some(app.document_generation),
+            ),
             reference,
         ))
         .flex(1.),
@@ -372,7 +379,13 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
     let camera = &app.editor.canvas;
     let key = |cmd| app.keys.binding(cmd).chord.as_str();
-    let hint = if app.held_key.is_some() {
+    let notice = feedback(app);
+    let message = !notice.is_empty();
+    let hint = if message {
+        notice
+    } else if app.compact || s.selection.is_some() {
+        String::new()
+    } else if app.held_key.is_some() {
         format!("Release to resume {:?}", s.tool)
     } else {
         format!(
@@ -403,12 +416,14 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
             .text_size(12.)
             .color(MUTED)
         }),
-        FlexSpacer::Flex(1.),
         s.selection
             .is_some()
             .then(|| tab("Deselect", true, Deselect)),
-        (!app.compact && s.selection.is_none()).then(|| label(hint).text_size(12.).color(MUTED)),
-        FlexSpacer::Flex(1.),
+        label(hint)
+            .text_size(12.)
+            .color(if message { accent() } else { MUTED })
+            .line_break_mode(LineBreaking::Clip)
+            .flex(1.),
         tab(
             if s.document.frame.infinite {
                 "∞ Frame".to_owned()

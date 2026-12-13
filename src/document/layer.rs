@@ -113,6 +113,9 @@ pub struct Layer {
     pub locked: bool,
     pub alpha_locked: bool,
     pub opacity: u8,
+    /// Changes only when the raw layer image changes. UI caches can ignore
+    /// opacity, ordering and edits to other layers. Never serialized.
+    pub(crate) content_epoch: u64,
     pub content: LayerContent,
     pub blend: Blend,
 }
@@ -126,6 +129,7 @@ impl Layer {
             locked: false,
             alpha_locked: false,
             opacity: 100,
+            content_epoch: 0,
             content: LayerContent::Raster(BTreeMap::new()),
             blend: Blend::Normal,
         }

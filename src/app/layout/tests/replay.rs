@@ -10,7 +10,7 @@ use crate::document::Tile;
 
 use super::*;
 
-fn event(point: Point, edge: Option<bool>) -> PointerEvent {
+pub(super) fn event(point: Point, edge: Option<bool>) -> PointerEvent {
     let pointer = PointerInfo {
         pointer_id: Some(PointerId::PRIMARY),
         persistent_device_id: None,

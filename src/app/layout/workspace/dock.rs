@@ -3,10 +3,10 @@ use std::sync::Arc;
 use xilem::{
     Color, WidgetView,
     core::memoize,
-    kurbo::{Affine, BezPath, Rect, Stroke},
+    kurbo::{Affine, BezPath, Point, Rect, Stroke},
     masonry::{
         imaging::Painter,
-        layout::{AsUnit, Dim, UnitPoint},
+        layout::{AsUnit, UnitPoint},
         properties::{LineBreaking, Padding, types::CrossAxisAlignment},
     },
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
@@ -28,6 +28,7 @@ use crate::{
     render::draw_paths,
 };
 
+use super::super::{layer_drag, panel_drag};
 use super::{
     App, BASE, FG, Icon, MUTED, Overlay, RAISED, SLIDER_HEIGHT, accent, color, icons, locked,
     panel_bg, scrub, selected_bg, studio,
@@ -108,7 +109,10 @@ impl DockDimensions {
 fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
     let key = (
         app.document_generation,
-        app.editor.session.revision(),
+        (
+            app.editor.session.document.frame_rect(),
+            layer.content_epoch,
+        ),
         layer.id,
         layer.name.clone(),
     );
@@ -133,6 +137,9 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
             }
             let (w, h) = (72, 48);
             let scale = (doc.width as f64 / w as f64).max(doc.height as f64 / h as f64);
+            let placed = layer
+                .image()
+                .map(|image| (image, image.transform().inverse()));
             let mut pixels = Vec::with_capacity((w * h * 4) as usize);
             for y in 0..h {
                 for x in 0..w {
@@ -140,9 +147,12 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
                     let v = (y as f64 + 0.5 - h as f64 / 2.) * scale + doc.height as f64 / 2.;
                     let color =
                         if u >= 0. && v >= 0. && u < doc.width as f64 && v < doc.height as f64 {
-                            layer
-                                .pixel(doc.frame.x + u as i32, doc.frame.y + v as i32)
-                                .unwrap_or_default()
+                            let (x, y) = (doc.frame.x + u as i32, doc.frame.y + v as i32);
+                            if let Some((image, inverse)) = placed {
+                                image.sample(inverse * Point::new(x as f64 + 0.5, y as f64 + 0.5))
+                            } else {
+                                layer.pixel(x, y).unwrap_or_default()
+                            }
                         } else {
                             [0; 4]
                         };
@@ -334,6 +344,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
 fn layers(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
     let is_locked = locked(app);
+    let destination = layer_drag::destination(app);
     let rows = s
         .document
         .layers
@@ -342,13 +353,18 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         .map(|layer| {
             let id = layer.id;
             let selected = s.active() == id;
+            let insertion = destination
+                .filter(|(target, _)| *target == id)
+                .map(|(_, above)| above);
             let vector = if layer.is_vector() { "◇ " } else { "" };
             let (glyph, name) = if layer.visible {
                 (Icon::Visible, "Hide layer")
             } else {
                 (Icon::Hidden, "Show layer")
             };
-            let surface = if selected {
+            let surface = if insertion.is_some() {
+                accent().with_alpha(0.22)
+            } else if selected {
                 selected_bg()
             } else {
                 Color::from_rgb8(31, 35, 41)
@@ -359,38 +375,51 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                         a.editor.session.toggle(id)
                     }
                 }),
-                button(
-                    flex_row((
-                        sized_box(thumbnail(app, layer))
-                            .dims((30.px(), 20.px()))
-                            .background_color(MUTED)
-                            .corner_radius(4.px()),
-                        label(format!("{vector}{}", layer.name))
-                            .text_size(12.)
-                            .color(if selected {
-                                accent()
-                            } else if layer.visible {
-                                FG
+                zstack((
+                    button(
+                        flex_row((
+                            sized_box(thumbnail(app, layer))
+                                .dims((30.px(), 20.px()))
+                                .background_color(MUTED)
+                                .corner_radius(4.px()),
+                            label(format!("{vector}{}", layer.name))
+                                .text_size(12.)
+                                .color(if selected {
+                                    accent()
+                                } else if layer.visible {
+                                    FG
+                                } else {
+                                    MUTED
+                                })
+                                .line_break_mode(LineBreaking::Clip)
+                                .flex(1.),
+                            layer.locked.then(lock_mark),
+                        ))
+                        .gap(6.px()),
+                        move |a: &mut App| {
+                            if !locked(a) {
+                                a.editor.session.select(id);
+                            }
+                        },
+                    )
+                    .disabled(is_locked)
+                    .background_color(surface)
+                    .height((LAYER_ROW - 2.).px())
+                    .corner_radius(8.px())
+                    .border_width(0.px())
+                    .padding(Padding::from_vh(2.px(), 3.px())),
+                    insertion.map(|above| {
+                        sized_box(label(""))
+                            .height(2.px())
+                            .background_color(accent())
+                            .alignment(if above {
+                                UnitPoint::TOP
                             } else {
-                                MUTED
+                                UnitPoint::BOTTOM
                             })
-                            .line_break_mode(LineBreaking::Clip)
-                            .flex(1.),
-                        layer.locked.then(lock_mark),
-                    ))
-                    .gap(6.px()),
-                    move |a: &mut App| {
-                        if !locked(a) {
-                            a.editor.session.select(id);
-                        }
-                    },
-                )
-                .disabled(is_locked)
-                .background_color(surface)
-                .height((LAYER_ROW - 2.).px())
-                .corner_radius(8.px())
-                .border_width(0.px())
-                .padding(Padding::from_vh(2.px(), 3.px()))
+                    }),
+                    layer_drag::handle(id, LAYER_ROW + ROW_GAP),
+                ))
                 .flex(1.),
             ))
             .gap(4.px())
@@ -399,7 +428,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             .corner_radius(6.px())
             .border(
                 if selected {
-                    Color::from_rgb8(55, 99, 84)
+                    accent().with_alpha(0.55)
                 } else {
                     surface
                 },
@@ -517,40 +546,6 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     .corner_radius(8.px())
 }
 
-fn panel_preview(
-    view: impl WidgetView<App>,
-    panel: Panel,
-    selection: Option<Panel>,
-) -> impl WidgetView<App> {
-    let target = selection.map(|selected| {
-        let (outline, tint) = if panel == selected {
-            (
-                Color::from_rgb8(250, 182, 80),
-                Color::from_rgba8(250, 182, 80, 33),
-            )
-        } else {
-            (accent(), accent().with_alpha(0.1))
-        };
-        button(
-            zstack((
-                sized_box(label(panel.label()).text_size(11.).color(outline))
-                    .background_color(BASE)
-                    .padding(Padding::from_vh(2.px(), 5.px()))
-                    .corner_radius(4.px())
-                    .alignment(UnitPoint::BOTTOM_RIGHT),
-            ))
-            .dims(Dim::Stretch),
-            move |a: &mut App| a.select_panel(panel),
-        )
-        .dims(Dim::Stretch)
-        .padding(4.px())
-        .background_color(tint)
-        .border(outline, 1.px())
-        .corner_radius(6.px())
-    });
-    zstack((sized_box(view).dims(Dim::Stretch), target))
-}
-
 pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
     let spec = app.layout_spec();
     let selection = app.layout_selection();
@@ -582,7 +577,12 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
             }
             Panel::Layers => layers(app).boxed(),
         };
-        let section = panel_preview(view, panel, selection);
+        let drop_target = if let Overlay::Layouts(draft) = &app.overlay {
+            draft.drop_target
+        } else {
+            None
+        };
+        let section = panel_drag::preview(view, panel, selection, drop_target, PANEL_GAP);
         Some(if panel == Panel::Layers {
             section.flex(1.)
         } else {

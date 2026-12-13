@@ -1,7 +1,7 @@
 //! Navigation state belongs to the window. Only the catalog survives a restart.
 use std::io;
 
-use crate::workspace::{Catalog, Location, Request, SaveMode};
+use crate::workspace::{Catalog, Location, Purpose, Request, SaveMode};
 
 use super::{App, Intent, Library, Overlay, Page, preferences::Startup};
 
@@ -70,6 +70,9 @@ impl App {
     }
 
     pub(super) fn remember(&mut self, location: &Location, old: Option<&Location>) {
+        if matches!(location, Location::Disk(_)) {
+            return;
+        }
         self.collection.catalog.visit(location, old);
         self.store_catalog();
     }
@@ -160,6 +163,7 @@ impl App {
     }
 
     pub(super) fn prepare_library(&mut self) {
+        self.destinations.folders = None;
         self.library = Library::default();
         if let Some((folder, private)) = &self.collection.catalog.last_folder {
             self.library.folder = folder.clone();
@@ -186,6 +190,10 @@ impl App {
             return;
         }
         self.notice.clear();
+        if matches!(source, Some(Location::Disk(_))) {
+            self.browse(Purpose::SaveProject);
+            return;
+        }
         self.prepare_library();
         match &source {
             Some(Location::Named {

@@ -138,7 +138,7 @@ pub(super) fn confirm(app: &App, intent: Intent) -> impl WidgetView<App> + use<>
             "The existing quick-save draft will be overwritten.",
             "Replace draft",
         ),
-        Intent::LoadNamed => (
+        Intent::LoadNamed | Intent::LoadDisk => (
             "Open another file?",
             "Unsaved changes to this canvas will be lost.",
             "Open file",

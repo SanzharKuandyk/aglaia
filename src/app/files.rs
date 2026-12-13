@@ -10,6 +10,7 @@ use super::{
 impl App {
     pub(super) fn submit(&mut self, job: Request) {
         let command = match job {
+            Request::Browse(_) | Request::ListFolders(_) => Command::Library,
             Request::PasteLayer => Command::PasteLayer,
             Request::Rasterize(_) => Command::Rasterize,
             Request::PasteReference | Request::Reference(_) => Command::Reference,
@@ -42,8 +43,8 @@ impl App {
 
     pub(super) fn save_to(&mut self, location: Location, mode: SaveMode) {
         let mut doc = self.editor.session.snapshot();
-        if let Location::Named { name, .. } = &location {
-            doc.name = name.clone();
+        if let Some(name) = location.title() {
+            doc.name = name.to_owned();
         }
         self.submit(Request::Save {
             doc,
@@ -99,6 +100,14 @@ impl App {
             self.pending = None
         }
         match reply {
+            Reply::Picked(purpose, result) => self.picked(purpose, result),
+            Reply::Folders(result) => match result {
+                Ok(names) => {
+                    self.destinations.folders = Some(names);
+                    self.notice.clear();
+                }
+                Err(_) => self.notice = "Could not read library folders".into(),
+            },
             Reply::CatalogLoaded(result) => self.catalog_loaded(result),
             Reply::CatalogWritten(result) => {
                 self.collection.writes = self.collection.writes.saturating_sub(1);
@@ -168,6 +177,7 @@ impl App {
                             )
                             .is_some()
                 });
+                self.previews.prepare(&self.shelf);
                 if self.saved_tools.is_none() {
                     self.notice = "Tool adjustments available this session only".into();
                 }
@@ -256,8 +266,8 @@ impl App {
                     self.private_origin = location.private();
                 } else {
                     // A filesystem rename leaves the original embedded title intact.
-                    if let Location::Named { name, .. } = &location {
-                        doc.name = name.clone();
+                    if let Some(name) = location.title() {
+                        doc.name = name.to_owned();
                     }
                     self.install(doc, Some(location.clone()));
                     self.remember(&location, None);
@@ -277,13 +287,13 @@ impl App {
             }
             Reply::Saved(revision, location) => {
                 self.saved_revision = Some(revision);
-                if let Location::Named { name, .. } = &location {
-                    self.editor.session.document.name = name.clone();
+                if let Some(name) = location.title() {
+                    self.editor.session.document.name = name.to_owned();
                     self.home_preview = false;
                 }
                 self.private_origin = false;
                 self.remember(&location, None);
-                if matches!(self.overlay, Overlay::Project(_)) {
+                if matches!(self.overlay, Overlay::Project(_) | Overlay::Library) {
                     self.overlay = Overlay::None;
                 }
                 self.target = Some(location);
@@ -332,6 +342,11 @@ impl App {
             }
             Intent::Open => self.submit(Request::Open(Location::Quick)),
             Intent::LoadNamed => self.named_file(false),
+            Intent::LoadDisk => {
+                if let Some(path) = self.destinations.open.take() {
+                    self.submit(Request::Open(Location::Disk(path)));
+                }
+            }
             Intent::Close => self.close_with_tools(),
             Intent::Overwrite => self.save(SaveMode::Replace),
         }
@@ -370,6 +385,9 @@ impl App {
     }
 
     pub(super) fn named_file(&mut self, save: bool) {
+        if self.pending.is_some() {
+            return;
+        }
         let input = &self.library;
         match Location::named(&input.folder, &input.name, input.private, input.template) {
             Err(msg) => self.notice = msg.into(),

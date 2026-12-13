@@ -17,6 +17,7 @@ use xilem::{
 use crate::{
     config::Command::{self, *},
     editor::Tool,
+    workspace::Location,
 };
 
 use super::{App, Intent, Overlay, Page, components::NewDocumentForm, screens::CanvasView};
@@ -27,10 +28,12 @@ mod dialogs;
 mod frame;
 mod home;
 mod icons;
+mod layer_drag;
 mod layouts;
 mod library;
 mod mixer;
 mod palette;
+mod panel_drag;
 mod playback;
 mod quick_keys;
 mod scrub;
@@ -45,6 +48,7 @@ mod workspace;
 
 pub(super) use frame::FrameForm;
 use icons::{Icon, icon};
+pub(super) use layer_drag::LayerDrag;
 pub(super) use palette::{accent, panel_bg, selected_bg};
 use scrub::scrub;
 pub(super) use studio::PreviewCache;
@@ -107,8 +111,44 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
     palette::build(app.display.current.scheme, || workspace_tree(app))
 }
 
+// Keep editor feedback in a reserved status slot. Inserting a toast over
+// the canvas changes the hover target and can interrupt the first pen-down.
+fn feedback(app: &App) -> String {
+    let hint;
+    let notice = if !app.prefix.is_empty() {
+        hint = format!(
+            "{}    →    Next key or Esc",
+            app.prefix.replace(' ', "  →  ")
+        );
+        &hint
+    } else if app.pending == Some(Library) {
+        "Choosing a file…"
+    } else if app.pending == Some(Open) {
+        "Opening saved draft…"
+    } else if app.pending == Some(Reference) {
+        "Reading reference…"
+    } else if app.pending == Some(PasteLayer) {
+        "Pasting image…"
+    } else if app.pending == Some(Rasterize) {
+        "Rasterizing image…"
+    } else if app.pending == Some(Export) {
+        "Exporting PNG…"
+    } else if app.pending == Some(Fill) {
+        "Filling…"
+    } else {
+        &app.notice
+    };
+    notice.chars().take(60).collect()
+}
+
 fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     let overlay = match &app.overlay {
+        Overlay::Project(_) | Overlay::Library if app.pending == Some(Library) => {
+            Some(dialog(label("Opening picker…").text_size(14.).color(FG)).boxed())
+        }
+        Overlay::Project(_) | Overlay::Library if app.destinations.folders.is_some() => Some(
+            library::folders(app, app.destinations.folders.as_deref().unwrap_or_default()).boxed(),
+        ),
         Overlay::None | Overlay::Layouts(_) => None,
         Overlay::ReviewPractice => app.practice.as_ref().map(|p| training::review(p).boxed()),
         Overlay::SavePractice => app
@@ -162,30 +202,14 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     .gap(0.px())
     .background_color(BASE);
 
-    let hint;
-    let notice = if !app.prefix.is_empty() {
-        hint = format!(
-            "{}    →    Next key or Esc",
-            app.prefix.replace(' ', "  →  ")
-        );
-        &hint
-    } else if app.pending == Some(Open) {
-        "Opening saved draft…"
-    } else if app.pending == Some(Reference) {
-        "Reading reference…"
-    } else if app.pending == Some(PasteLayer) {
-        "Pasting image…"
-    } else if app.pending == Some(Rasterize) {
-        "Rasterizing image…"
-    } else if app.pending == Some(Export) {
-        "Exporting PNG…"
-    } else if app.pending == Some(Fill) {
-        "Filling…"
+    let in_footer = drawing && !editing && !app.focus_mode && app.display.current.show_footer;
+    let notice = if modal || in_footer {
+        String::new()
     } else {
-        &app.notice
+        feedback(app)
     };
     let toast = (!modal && !notice.is_empty()).then(|| {
-        label(notice.chars().take(60).collect::<String>())
+        label(notice)
             .text_size(12.5)
             .color(accent())
             .padding(10.px())
@@ -220,6 +244,10 @@ fn save_state(app: &App) -> &'static str {
     match app.pending {
         Some(Save) => "Saving…",
         _ if app.dirty() => "Unsaved",
+        _ if !app.compact && matches!(app.target, Some(Location::Disk(_))) => "Saved on PC",
+        _ if !app.compact && matches!(app.target, Some(Location::Named { .. })) => {
+            "Saved in library"
+        }
         _ if app.target.is_some() => "Saved",
         _ => "New draft",
     }
@@ -320,6 +348,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn cancel(s: &mut App) {
+    s.destinations.folders = None;
     s.overlay = Overlay::None;
     s.notice.clear()
 }

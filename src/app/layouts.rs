@@ -81,6 +81,7 @@ pub(super) struct LayoutDraft {
     pub selected: Panel,
     pub error: &'static str,
     pub deleting: bool,
+    pub drop_target: Option<Panel>,
 }
 
 impl LayoutDraft {
@@ -136,6 +137,7 @@ impl Layouts {
             selected: Panel::Brushes,
             error: "",
             deleting: false,
+            drop_target: None,
         }
     }
 

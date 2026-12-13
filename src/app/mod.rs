@@ -22,6 +22,7 @@ mod activity;
 mod collection;
 mod commands;
 mod components;
+mod destinations;
 mod files;
 mod input;
 mod layout;
@@ -41,6 +42,7 @@ mod widgets;
 use activity::Activity;
 use collection::Collection;
 use components::NewDocumentForm;
+use destinations::Destinations;
 pub(crate) use layout::theme;
 use layout::{FrameForm, PreviewCache, TestPad};
 use layouts::{LayoutDraft, Layouts};
@@ -58,6 +60,7 @@ enum Intent {
     Preset(u32, u32),
     Open,
     LoadNamed,
+    LoadDisk,
     Close,
     Overwrite,
 }
@@ -150,6 +153,8 @@ pub struct App {
     home_preview: bool,
     private_origin: bool,
     picking_layer: bool,
+    layer_drag: Option<layout::LayerDrag>,
+    panel_heights: [f64; 3],
     layers_only: bool,
     layouts: Layouts,
     window_width: f64,
@@ -164,6 +169,7 @@ pub struct App {
     previews: PreviewCache,
     test_pad: TestPad,
     pen: PenInput,
+    destinations: Destinations,
     export_path: String,
     transparent: bool,
     layer_name: String,
@@ -238,6 +244,8 @@ impl App {
             home_preview: false,
             private_origin: false,
             picking_layer: false,
+            layer_drag: None,
+            panel_heights: [0.; 3],
             layers_only: false,
             layouts: Layouts::default(),
             window_width: 1280.,
@@ -252,6 +260,7 @@ impl App {
             previews: Default::default(),
             test_pad: Default::default(),
             pen: Default::default(),
+            destinations: Destinations::default(),
             export_path: String::new(),
             transparent: false,
             layer_name: String::new(),

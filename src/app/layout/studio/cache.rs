@@ -53,7 +53,7 @@ impl PreviewCache {
         )
     }
 
-    // Start once on first open. The worker cannot retain evicted entries or
+    // Warm the shelf after saved tool settings arrive. The worker cannot retain evicted entries or
     // access renderer handles. A missing preview is always usable on demand.
     pub(in crate::app) fn prepare(&mut self, shelf: &Shelf) {
         if self.started {
@@ -75,7 +75,11 @@ impl PreviewCache {
             let _ = Builder::new().name("brush previews".into()).spawn(move || {
                 for (brush, slot) in jobs {
                     if let Some(doc) = slot.upgrade() {
-                        doc.get_or_init(|| sample(brush));
+                        // Never hold the initialization lock while rendering in the
+                        // background. A visible card can win this race without waiting.
+                        if doc.get().is_none() {
+                            let _ = doc.set(sample(brush));
+                        }
                     }
                 }
             });

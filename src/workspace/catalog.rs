@@ -122,8 +122,12 @@ impl Catalog {
             text.push('\n');
         }
         for entry in &self.entries {
+            if matches!(entry.location, Location::Disk(_)) {
+                continue;
+            }
             text.push_str(if entry.hidden { "hide\t" } else { "show\t" });
             match &entry.location {
+                Location::Disk(_) => unreachable!("PC files have no library entry"),
                 Location::Quick => text.push_str("quick"),
                 Location::Named { folder, name, .. } => {
                     text.push_str(folder);
@@ -144,7 +148,7 @@ impl Catalog {
     }
 
     pub fn visit(&mut self, location: &Location, previous: Option<&Location>) {
-        if location.template() {
+        if location.template() || matches!(location, Location::Disk(_)) {
             return;
         }
         if let Location::Named {

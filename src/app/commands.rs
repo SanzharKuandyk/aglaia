@@ -2,7 +2,7 @@ use crate::{
     config::Command,
     document::Blend,
     editor::Tool,
-    workspace::{Request, SaveMode},
+    workspace::{Purpose, Request, SaveMode},
 };
 
 use super::FrameForm;
@@ -31,7 +31,9 @@ impl App {
 
     pub(super) fn dispatch(&mut self, command: Command) {
         use Command::*;
-        if self.drawing_editor().busy()
+        if self.pending == Some(Library)
+            || self.layer_drag.is_some()
+            || self.drawing_editor().busy()
             || self.pen.erasing()
             || !matches!(self.overlay, Overlay::None)
             || self.held_key.is_some()
@@ -110,7 +112,10 @@ impl App {
             }
             Canvas => self.page = Page::Canvas,
             Export if self.pending.is_none() => {
-                self.export_path.clear();
+                self.export_path = self
+                    .suggested_path(Purpose::ExportPng)
+                    .to_string_lossy()
+                    .into_owned();
                 self.overlay = Overlay::Export;
             }
             Export => {}
@@ -284,16 +289,13 @@ impl App {
             }
             New => self.request(Intent::New),
             Open => self.request(Intent::Open),
+            Save if self.pending.is_some() => {}
             Save if self.private_origin => {
                 self.prepare_library();
                 self.overlay = Overlay::Library
             }
-            Save if self.pending.is_none() => self.save(if self.target.is_some() {
-                SaveMode::Replace
-            } else {
-                SaveMode::Create
-            }),
-            Save => {}
+            Save if self.target.is_none() => self.edit_project(None),
+            Save => self.save(SaveMode::Replace),
             Focus => self.focus_mode = !self.focus_mode,
             QuickKeys if self.keys_loading => self.notice = "Loading shortcuts…".into(),
             QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
