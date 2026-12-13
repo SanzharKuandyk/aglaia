@@ -69,9 +69,11 @@ impl Selection {
             polygon: Some(Arc::new(Mask { outline, rows })),
         })
     }
+
     pub fn polygon(&self) -> Option<&BezPath> {
         self.polygon.as_ref().map(|p| &p.outline)
     }
+
     pub fn contains(&self, x: i32, y: i32) -> bool {
         if !self.bounds.contains(Point::new(x as f64, y as f64)) {
             return false;

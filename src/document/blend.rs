@@ -7,6 +7,7 @@ pub enum Blend {
     Multiply = 1,
     Screen = 2,
 }
+
 impl Blend {
     pub fn apply(self, mut src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
         if self != Self::Normal && dst[3] != 0 {

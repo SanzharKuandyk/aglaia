@@ -56,6 +56,7 @@ impl Document {
             (self.width as f64, self.height as f64),
         )
     }
+
     pub fn paint_bounds(&self) -> Rect {
         if self.frame.infinite {
             let n = f64::from(WORLD_LIMIT);
@@ -64,6 +65,7 @@ impl Document {
             self.frame_rect()
         }
     }
+
     pub fn tile_count(&self) -> usize {
         self.layers.iter().map(|l| l.tile_count()).sum()
     }

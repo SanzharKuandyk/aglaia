@@ -12,11 +12,13 @@ pub enum Tile {
     Solid([u8; 4]),
     Pixels(Arc<Vec<u8>>),
 }
+
 impl Default for Tile {
     fn default() -> Self {
         Self::Solid([0; 4])
     }
 }
+
 impl Tile {
     pub fn pixel(&self, offset: usize) -> [u8; 4] {
         match self {
@@ -24,6 +26,7 @@ impl Tile {
             Self::Pixels(data) => data[offset..offset + 4].try_into().unwrap(),
         }
     }
+
     pub fn edit(&mut self) -> &mut [u8] {
         if let Self::Solid(color) = self {
             *self = Self::Pixels(Arc::new(color.repeat(TILE_BYTES / 4)));
@@ -33,6 +36,7 @@ impl Tile {
         };
         Arc::make_mut(data).as_mut_slice()
     }
+
     pub fn compact(&mut self) {
         if let Self::Pixels(data) = self {
             let color: [u8; 4] = data[..4].try_into().unwrap();
@@ -41,6 +45,7 @@ impl Tile {
             }
         }
     }
+
     pub fn is_blank(&self) -> bool {
         matches!(self, Self::Solid([0, 0, 0, 0]))
     }
@@ -65,6 +70,7 @@ impl TileKey {
         let offset = (y.rem_euclid(edge) * edge + x.rem_euclid(edge)) * 4;
         (key, offset as usize)
     }
+
     pub fn rect(self) -> Rect {
         Rect::from_origin_size(
             (self.x as f64 * EDGE as f64, self.y as f64 * EDGE as f64),
@@ -104,40 +110,48 @@ impl Layer {
             blend: Blend::Normal,
         }
     }
+
     pub fn is_vector(&self) -> bool {
         matches!(self.content, LayerContent::Vector(_))
     }
+
     pub fn tile_count(&self) -> usize {
         match &self.content {
             LayerContent::Raster(t) => t.len(),
             LayerContent::Vector(_) => 0,
         }
     }
+
     pub fn point_count(&self) -> usize {
         self.paths().iter().map(|p| p.points.len()).sum()
     }
+
     pub fn paths(&self) -> &[Arc<InkPath>] {
         match &self.content {
             LayerContent::Vector(paths) => paths,
             _ => &[],
         }
     }
+
     pub fn raster(&self) -> &BTreeMap<TileKey, Tile> {
         let LayerContent::Raster(map) = &self.content else {
             unreachable!("raster operation on paths")
         };
         map
     }
+
     pub fn raster_mut(&mut self) -> &mut BTreeMap<TileKey, Tile> {
         let LayerContent::Raster(map) = &mut self.content else {
             unreachable!("raster operation on paths")
         };
         map
     }
+
     pub fn composite(&self, mut pixel: [u8; 4], backdrop: [u8; 4]) -> [u8; 4] {
         pixel[3] = ((pixel[3] as u16 * self.opacity as u16 + 50) / 100) as u8;
         self.blend.apply(pixel, backdrop)
     }
+
     pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {
         let (key, offset) = TileKey::address(x, y);
         match &self.content {

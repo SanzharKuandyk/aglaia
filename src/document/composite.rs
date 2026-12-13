@@ -7,6 +7,7 @@ pub(crate) struct Scanline {
     vectors: Vec<[u8; 4]>,
     coverage: Vec<u8>,
 }
+
 impl Scanline {
     pub fn new(width: usize) -> Self {
         Self {
@@ -15,6 +16,7 @@ impl Scanline {
             coverage: vec![0; width],
         }
     }
+
     pub fn render(&mut self, layers: &[Layer], x0: i32, y: i32, paper: [u8; 4]) -> &[[u8; 4]] {
         let Self {
             composite,
