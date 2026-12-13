@@ -56,7 +56,6 @@ pub(super) use studio::PreviewCache;
 pub(super) use try_brush::TestPad;
 
 pub(super) const BASE: Color = Color::from_rgb8(20, 22, 25);
-const BUTTON_FACE: Color = Color::from_rgb8(48, 55, 65);
 const BUTTON_EDGE: Color = Color::from_rgb8(66, 76, 90);
 
 fn floating_shadow() -> BoxShadow {
@@ -409,6 +408,14 @@ pub(crate) fn theme() -> DefaultProperties {
     let focus = Selector::new().with_focused(true);
     let accent = BorderColor { color: MUTED };
     let mut buttons = PropertyStack::new();
+    // Quiet controls inherit their surface. Feedback overlays it without moving
+    // a glyph or changing the bounds of a neighboring hit target.
+    buttons.push_layer(Selector::new(), Background::Color(Color::TRANSPARENT));
+    buttons.push_layer(
+        Selector::new().with_hovered(true),
+        Background::Color(FG.with_alpha(0.07)),
+    );
+    buttons.push_layer(focus.clone(), Background::Color(FG.with_alpha(0.14)));
     buttons.push_layer(
         Selector::new().with_hovered(true),
         BorderColor {
@@ -416,7 +423,10 @@ pub(crate) fn theme() -> DefaultProperties {
         },
     );
     buttons.push_layer(focus.clone(), accent);
-    buttons.push_layer(Selector::new().with_active(true), Background::Color(RAISED));
+    buttons.push_layer(
+        Selector::new().with_active(true),
+        Background::Color(FG.with_alpha(0.2)),
+    );
     buttons.push_layer(Selector::new().with_disabled(true), Background::Color(BASE));
     theme.insert_stack::<Button>(buttons);
     let mut fields = PropertyStack::new();

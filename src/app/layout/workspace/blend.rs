@@ -13,61 +13,62 @@ use xilem::{
 
 use crate::{
     app::widgets::slide::{Offset, Slide},
-    config::Command::LockLayer,
+    config::Command::{LockLayer, MarkReference},
     document::Blend,
 };
 
 use super::{
-    App, BUTTON_EDGE, BUTTON_FACE, FG, Icon, MUTED, RAISED, accent, floating_shadow, icons, locked,
-    selected_bg,
+    App, BUTTON_EDGE, FG, Icon, MUTED, RAISED, accent, dock::dock_icon, floating_shadow, icons,
+    locked, selected_bg,
 };
 
 pub(super) fn controls(app: &App) -> impl WidgetView<App> + use<> {
     let layer = app.editor.session.current_layer();
     let open = app.blend_open;
     let locked_layer = layer.locked;
+    let marked = layer.fill_reference;
+    let flag_label = if marked {
+        "Unmark fill reference"
+    } else {
+        "Use as fill reference"
+    };
     let (lock, title) = if locked_layer {
         (Icon::Lock, "Unlock layer")
     } else {
         (Icon::Unlock, "Lock layer")
     };
     flex_row((
-        button(
-            flex_row((
-                label("Blend").text_size(11.).color(MUTED),
-                FlexSpacer::Flex(1.),
-                label(format!("{:?}", layer.blend)).text_size(12.).color(FG),
-                sized_box(icons::symbol(Icon::ChevronDown, "Choose blend mode", open))
-                    .dims(14.px()),
-            ))
-            .gap(5.px()),
-            |a: &mut App| {
-                if !locked(a) {
-                    a.blend_open = !a.blend_open
-                }
-            },
+        sized_box(
+            button(
+                flex_row((
+                    (app.layout_spec().width >= 196)
+                        .then(|| label("Blend").text_size(11.).color(MUTED)),
+                    FlexSpacer::Flex(1.),
+                    label(format!("{:?}", layer.blend)).text_size(12.).color(FG),
+                    sized_box(icons::symbol(Icon::ChevronDown, "Choose blend mode", open))
+                        .dims(14.px()),
+                ))
+                .gap(5.px()),
+                |a: &mut App| {
+                    if !locked(a) {
+                        a.blend_open = !a.blend_open
+                    }
+                },
+            )
+            .height(24.px())
+            .padding(Padding::from_vh(3.px(), 6.px()))
+            .corner_radius(6.px())
+            .border_width(0.px()),
         )
-        .height(24.px())
-        .padding(Padding::from_vh(3.px(), 6.px()))
-        .background_color(BUTTON_FACE)
+        .background_color(if open { selected_bg() } else { RAISED })
         .corner_radius(6.px())
-        .border(if open { accent() } else { BUTTON_EDGE }, 1.px())
         .flex(1.),
-        button(
-            sized_box(icons::symbol(lock, title, locked_layer)).dims(16.px()),
-            |a: &mut App| a.dispatch(LockLayer),
-        )
-        .dims((28.px(), 24.px()))
-        .padding(3.px())
-        .corner_radius(6.px())
-        .background_color(if locked_layer {
-            selected_bg()
-        } else {
-            BUTTON_FACE
-        })
-        .border(if locked_layer { accent() } else { BUTTON_EDGE }, 1.px()),
+        dock_icon(Icon::Flag, flag_label, marked, |a| {
+            a.dispatch(MarkReference)
+        }),
+        dock_icon(lock, title, locked_layer, |a| a.dispatch(LockLayer)),
     ))
-    .gap(5.px())
+    .gap(6.px())
 }
 
 pub(super) fn menu(app: &App) -> impl WidgetView<App> + use<> {

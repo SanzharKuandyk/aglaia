@@ -278,7 +278,7 @@ mod tests {
         app.dispatch(Command::QuickKeys);
         app.open_macro(None);
         app.edit_macro(|d| d.name = "Shading".into());
-        for cmd in [ShadowLayer, Preset(0), Opacity(35)] {
+        for cmd in [Command::MarkReference, ShadowLayer, Preset(0), Opacity(35)] {
             app.edit_keys(|s| s.picking = true);
             app.run_key(cmd);
         }
@@ -298,6 +298,7 @@ mod tests {
         assert_eq!(app.editor.session.document.layers.len(), 1);
         press(&mut app, Key::Character("s".into()));
         assert_eq!(app.editor.session.document.layers.len(), 2);
+        assert!(app.editor.session.document.layers[0].fill_reference);
         assert_eq!(app.editor.session.brush.opacity, 35);
         assert!(app.prefix.is_empty());
     }

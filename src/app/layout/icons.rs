@@ -39,6 +39,7 @@ pub(super) enum Icon {
     Lock,
     Unlock,
     Grip,
+    Flag,
     Check,
     Add,
     Bin,
@@ -60,6 +61,7 @@ pub(super) enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Self::Flag => "M5 21 V4 Q8 2 12 4 T20 4 V15 Q16 17 12 15 T5 15",
             Self::Settings => {
                 "M3 6 H8 M12 6 H21 M3 12 H14 M18 12 H21 M3 18 H6 M10 18 H21 M8 4 H12 V8 H8 Z M14 10 H18 V14 H14 Z M6 16 H10 V20 H6 Z"
             }
@@ -237,6 +239,7 @@ mod tests {
             Lock,
             Unlock,
             Grip,
+            Flag,
             Check,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())

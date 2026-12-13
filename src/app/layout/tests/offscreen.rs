@@ -33,6 +33,7 @@ fn render_workspace_offscreen() {
             runtime.clone(),
         );
         pump(&mut root, &mut app, true);
+        app.editor.session.toggle_fill_reference();
         app.dispatch(NewLayer);
         for name in [
             "editor",

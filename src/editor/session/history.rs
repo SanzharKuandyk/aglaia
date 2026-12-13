@@ -30,6 +30,7 @@ pub(super) enum Change {
     Visibility(LayerId),
     Lock(LayerId),
     AlphaLock(LayerId),
+    FillReference(LayerId),
     Blend(LayerId, Blend),
     Path(LayerId, PathEdit),
     Frame(Frame, u32, u32),
@@ -94,6 +95,10 @@ impl Change {
             Self::AlphaLock(id) => {
                 let layer = doc.layer_mut(*id);
                 layer.alpha_locked = !layer.alpha_locked;
+            }
+            Self::FillReference(id) => {
+                let layer = doc.layer_mut(*id);
+                layer.fill_reference = !layer.fill_reference;
             }
             Self::Visibility(id) => {
                 let l = doc.layer_mut(*id);

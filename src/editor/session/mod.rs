@@ -21,14 +21,14 @@ mod stroke;
 use history::{Change, History};
 pub use history::{RecordingState, Replay};
 pub use images::RasterJob;
-pub use region::{FillJob, FillResult};
+pub use region::{FillJob, FillResult, Sampling};
 use stroke::Stroke;
 
 pub struct Session {
     ellipse_error_px: f64,
     pub document: Document,
     pub tool: Tool,
-    pub fill_visible: bool,
+    pub fill_sampling: Sampling,
     pub brush: Brush,
     default_eraser_px: u32,
     pub(crate) eraser_override_px: Option<u32>,
@@ -57,7 +57,7 @@ impl Session {
             active,
             selected_path: None,
             tool,
-            fill_visible: false,
+            fill_sampling: Sampling::Current,
             brush: Brush::default(),
             default_eraser_px: EditorConfig::default().eraser_diameter_px,
             eraser_override_px: None,

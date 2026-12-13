@@ -112,6 +112,8 @@ pub struct Layer {
     pub visible: bool,
     pub locked: bool,
     pub alpha_locked: bool,
+    /// Contributes boundaries when Fill samples reference layers. Does not affect rendering.
+    pub fill_reference: bool,
     pub opacity: u8,
     /// Changes only when the raw layer image changes. UI caches can ignore
     /// opacity, ordering and edits to other layers. Never serialized.
@@ -128,6 +130,7 @@ impl Layer {
             visible: true,
             locked: false,
             alpha_locked: false,
+            fill_reference: false,
             opacity: 100,
             content_epoch: 0,
             content: LayerContent::Raster(BTreeMap::new()),

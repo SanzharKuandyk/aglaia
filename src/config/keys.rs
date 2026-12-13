@@ -46,7 +46,7 @@ impl Command {
             PasteLayer | Rasterize | NewLayer | VectorLayer | ShadowLayer | LightLayer | Up
             | Down | LayerAbove | LayerBelow | LayerMenu | Visibility | Rename | Duplicate
             | Delete | LockLayer | AlphaLock | CycleBlend | PickLayer | SelectOpaque
-            | LayersOnly => Group::Layers,
+            | LayersOnly | MarkReference => Group::Layers,
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference
             | ToggleReference => Group::View,
@@ -90,6 +90,7 @@ impl Command {
                 | CycleBlend
                 | Visibility
                 | LockLayer
+                | MarkReference
                 | LayerAbove
                 | LayerBelow
                 | Fit

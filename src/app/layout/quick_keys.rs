@@ -96,6 +96,7 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
         Brush => Icon::Brush,
         Select | Rectangle => Icon::Select,
         Fill | FillSource => Icon::Fill,
+        MarkReference => Icon::Flag,
         Object | PickLayer => Icon::Object,
         Picker | HoldPick => Icon::Picker,
         Swap => Icon::Swap,

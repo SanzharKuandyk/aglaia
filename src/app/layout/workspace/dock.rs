@@ -33,8 +33,8 @@ use crate::{
 
 use super::super::{layer_drag, panel_drag};
 use super::{
-    App, BASE, BUTTON_EDGE, BUTTON_FACE, FG, Icon, MUTED, Overlay, RAISED, SLIDER_HEIGHT, accent,
-    blend, color, floating_shadow, icons, locked, panel_bg, scrub, selected_bg, studio,
+    App, BASE, FG, Icon, MUTED, Overlay, SLIDER_HEIGHT, accent, blend, color, floating_shadow,
+    icons, locked, panel_bg, scrub, selected_bg, studio,
 };
 
 const INSET: f64 = 6.;
@@ -202,32 +202,28 @@ fn lock_mark() -> impl WidgetView<App> {
     .dims(14.px())
 }
 
-fn dock_icon(
+pub(super) fn dock_icon(
     glyph: Icon,
     name: &'static str,
     on: bool,
     click: impl Fn(&mut App) + Send + Sync + 'static,
 ) -> impl WidgetView<App> {
-    let raised = matches!(
-        glyph,
-        Icon::Copy | Icon::Add | Icon::Bin | Icon::ChevronLeft | Icon::ChevronRight
-    );
-    let fill = if on {
-        selected_bg()
-    } else if raised {
-        BUTTON_FACE
-    } else {
-        panel_bg()
-    };
-    button(
-        sized_box(icons::symbol(glyph, name, on)).dims(16.px()),
-        click,
+    sized_box(
+        button(
+            sized_box(icons::symbol(glyph, name, on)).dims(16.px()),
+            click,
+        )
+        .dims(CONTROL.px())
+        .padding(4.px())
+        .corner_radius(6.px())
+        .border_width(0.px()),
     )
-    .background_color(fill)
-    .dims(CONTROL.px())
-    .padding(3.px())
+    .background_color(if on {
+        selected_bg()
+    } else {
+        Color::TRANSPARENT
+    })
     .corner_radius(6.px())
-    .border(if raised { BUTTON_EDGE } else { fill }, 1.px())
 }
 
 fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl WidgetView<App> {
@@ -282,7 +278,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 .dims(13.px()),
                 FlexSpacer::Flex(1.),
             ))
-            .gap(2.px()),
+            .gap(5.px()),
             move |a: &mut App| {
                 if !locked(a) {
                     a.dispatch(Brushes);
@@ -294,8 +290,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
         )
         .height(CONTROL.px())
         .padding(0.px())
-        .background_color(BUTTON_FACE)
-        .border(BUTTON_EDGE, 1.px())
+        .border_width(0.px())
         .corner_radius(6.px())
         .flex(1.),
         step(
@@ -320,7 +315,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
         .background_color(panel_bg())
         .border_width(0.px()),
     ))
-    .gap(4.px());
+    .gap(6.px());
     let empty = indices.is_empty();
     let entries = indices
         .into_iter()
@@ -334,31 +329,38 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 shelf.saved_brush(index)
             };
             let ink = if selected { accent() } else { FG };
-            button(
-                flex_row((
-                    sized_box(studio::named_preview(settings, recipe.name.clone()))
-                        .dims((44.px(), 18.px())),
-                    label(recipe.name.clone())
-                        .text_size(11.5)
-                        .color(ink)
-                        .line_break_mode(LineBreaking::Clip)
-                        .flex(1.),
-                    label(settings.diameter.to_string())
-                        .text_size(11.)
-                        .color(if selected { accent() } else { MUTED }),
-                ))
-                .gap(6.px()),
-                move |a: &mut App| {
-                    if !locked(a) {
-                        a.select_brush(index)
-                    }
-                },
+            sized_box(
+                button(
+                    flex_row((
+                        sized_box(studio::named_preview(settings, recipe.name.clone()))
+                            .dims((44.px(), 18.px())),
+                        label(recipe.name.clone())
+                            .text_size(11.5)
+                            .color(ink)
+                            .line_break_mode(LineBreaking::Clip)
+                            .flex(1.),
+                        label(settings.diameter.to_string())
+                            .text_size(11.)
+                            .color(if selected { accent() } else { MUTED }),
+                    ))
+                    .gap(6.px()),
+                    move |a: &mut App| {
+                        if !locked(a) {
+                            a.select_brush(index)
+                        }
+                    },
+                )
+                .height(CONTROL.px())
+                .padding(Padding::from_vh(3.px(), 7.px()))
+                .corner_radius(6.px())
+                .border_width(0.px()),
             )
-            .height(CONTROL.px())
-            .padding(Padding::from_vh(2.px(), 6.px()))
             .corner_radius(6.px())
-            .border(if selected { accent() } else { RAISED }, 1.px())
-            .background_color(if selected { selected_bg() } else { RAISED })
+            .background_color(if selected {
+                selected_bg()
+            } else {
+                Color::TRANSPARENT
+            })
         })
         .collect::<Vec<_>>();
     flex_col((
@@ -392,6 +394,9 @@ fn row_contents(app: &App, layer: &Layer, selected: bool) -> impl WidgetView<App
             })
             .line_break_mode(LineBreaking::Clip)
             .flex(1.),
+        layer
+            .fill_reference
+            .then(|| sized_box(icons::symbol(Icon::Flag, "Fill reference", true)).dims(14.px())),
         layer.locked.then(lock_mark),
         sized_box(icons::tinted(Icon::Grip, "Drag layer", MUTED)).dims(13.px()),
     ))
@@ -420,7 +425,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             let surface = if selected {
                 selected_bg()
             } else {
-                Color::from_rgb8(31, 35, 41)
+                Color::TRANSPARENT
             };
             let row = flex_row((
                 dock_icon(glyph, name, false, move |a| {
@@ -435,7 +440,6 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                         }
                     })
                     .disabled(is_locked)
-                    .background_color(surface)
                     .height((LAYER_ROW - 2.).px())
                     .corner_radius(8.px())
                     .border_width(0.px())
@@ -448,16 +452,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             .height(LAYER_ROW.px())
             .background_color(surface)
             .corner_radius(6.px())
-            .border(
-                if lifted {
-                    accent()
-                } else if selected {
-                    accent().with_alpha(0.55)
-                } else {
-                    surface
-                },
-                1.px(),
-            )
+            .border(if lifted { accent() } else { Color::TRANSPARENT }, 1.px())
             .box_shadow(if lifted {
                 floating_shadow()
             } else {
@@ -492,6 +487,8 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             .alignment(UnitPoint::TOP)
     });
 
+    // Reserve space for the three actions even with a two-digit layer count.
+    let show_count = app.layout_spec().width >= 196;
     let header = flex_row((
         dock_icon(
             Icon::Layers,
@@ -508,14 +505,11 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             },
         ),
         label("Layers").text_size(13.).color(FG),
-        sized_box(
+        show_count.then(|| {
             label(s.document.layers.len().to_string())
                 .text_size(11.)
-                .color(accent()),
-        )
-        .padding(Padding::from_vh(1.px(), 4.px()))
-        .background_color(selected_bg())
-        .corner_radius(5.px()),
+                .color(accent())
+        }),
         FlexSpacer::Flex(1.),
         dock_icon(Icon::Copy, "Duplicate layer", false, |a| {
             a.dispatch(Duplicate)
@@ -523,11 +517,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         dock_icon(Icon::Add, "New layer", false, |a| a.dispatch(LayerMenu)),
         dock_icon(Icon::Bin, "Delete layer", false, |a| a.dispatch(Delete)),
     ))
-    .gap(if app.layout_spec().width >= 196 {
-        5.px()
-    } else {
-        ROW_GAP.px()
-    })
+    .gap(if show_count { 5.px() } else { ROW_GAP.px() })
     .height(LAYER_HEADER.px())
     .padding(Padding::from_vh(2.px(), 4.px()))
     .corner_radius(6.px())

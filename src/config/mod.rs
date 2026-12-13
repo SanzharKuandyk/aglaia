@@ -84,6 +84,7 @@ pub enum Command {
     Object,
     StylePath,
     LockLayer,
+    MarkReference,
     FillSource,
     Visibility,
     Up,
@@ -163,7 +164,7 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (StylePath, "Style selected path", ", A"),
     (NewLayer, "New layer", "Ctrl+Shift+N"),
     (LockLayer, "Lock layer content", ", K"),
-    (FillSource, "Toggle fill source", ", G"),
+    (FillSource, "Cycle fill source", ", G"),
     (Visibility, "Toggle layer visibility", "V"),
     (Up, "Move layer up", "Ctrl+]"),
     (Down, "Move layer down", "Ctrl+["),
@@ -177,6 +178,7 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (LayerAbove, "Select layer above", ""),
     (LayerBelow, "Select layer below", ""),
     (LayersOnly, "Expand or collapse layers", ""),
+    (MarkReference, "Toggle layer as fill reference", ""),
 ];
 
 impl Command {

@@ -16,14 +16,27 @@ use crate::document::{
     TILE_BYTES, Tile, TileKey, WORLD_LIMIT, image::rgba_len,
 };
 
-const MAGIC: &[u8; 8] = b"INSOMN03";
+const TILED: &[u8; 8] = b"INSOMN03";
+const WITH_REFERENCES: &[u8; 8] = b"INSOMN04";
+const VISIBLE: u8 = 1;
+const LOCKED: u8 = 1 << 1;
+const ALPHA_LOCKED: u8 = 1 << 2;
+const FILL_REFERENCE: u8 = 1 << 3;
+const TILED_FLAGS: u8 = VISIBLE | LOCKED | ALPHA_LOCKED;
 
 pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
     fn name(w: &mut impl Write, s: &str) -> io::Result<()> {
         w.write_all(&[s.len() as u8])?;
         w.write_all(s.as_bytes())
     }
-    w.write_all(MAGIC)?;
+
+    // Older builds reject unknown flag bits. Keep ordinary projects readable there.
+    let has_references = doc.layers.iter().any(|layer| layer.fill_reference);
+    w.write_all(if has_references {
+        WITH_REFERENCES
+    } else {
+        TILED
+    })?;
     w.write_all(&doc.width.to_le_bytes())?;
     w.write_all(&doc.height.to_le_bytes())?;
     w.write_all(&doc.frame.x.to_le_bytes())?;
@@ -36,12 +49,18 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             return Err(invalid());
         }
         name(&mut w, &layer.name)?;
-        w.write_all(&[
-            u8::from(layer.visible)
-                | (u8::from(layer.locked) << 1)
-                | (u8::from(layer.alpha_locked) << 2),
-            layer.opacity,
-        ])?;
+        let mut flags = 0;
+        for (enabled, bit) in [
+            (layer.visible, VISIBLE),
+            (layer.locked, LOCKED),
+            (layer.alpha_locked, ALPHA_LOCKED),
+            (layer.fill_reference, FILL_REFERENCE),
+        ] {
+            if enabled {
+                flags |= bit;
+            }
+        }
+        w.write_all(&[flags, layer.opacity])?;
         if let Some(image) = layer.image() {
             if !image.valid() {
                 return Err(invalid());
@@ -114,12 +133,16 @@ fn name(r: &mut impl Read) -> io::Result<String> {
 
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let version = bytes::<8>(&mut r)?;
-    if &version != MAGIC && &version != b"INSOMN02" && &version != b"INSOMN01" {
-        return Err(invalid());
-    }
+    let allowed_flags = match &version {
+        WITH_REFERENCES => TILED_FLAGS | FILL_REFERENCE,
+        TILED => TILED_FLAGS,
+        b"INSOMN02" | b"INSOMN01" => VISIBLE,
+        _ => return Err(invalid()),
+    };
+    let tiled = matches!(&version, TILED | WITH_REFERENCES);
     let width = number(&mut r)?;
     let height = number(&mut r)?;
-    let frame = if &version == MAGIC {
+    let frame = if tiled {
         let x = number(&mut r)? as i32;
         let y = number(&mut r)? as i32;
         if x.unsigned_abs().max(y.unsigned_abs()) > WORLD_LIMIT as u32 - MAX_SIDE {
@@ -150,19 +173,20 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         let mut layer = Layer::new(LayerId(index as u32));
         layer.name = name(&mut r)?;
         let flags = byte(&mut r)?;
-        if flags > if &version == MAGIC { 7 } else { 1 } {
+        if flags & !allowed_flags != 0 {
             return Err(invalid());
         }
-        layer.visible = flags & 1 != 0;
-        layer.locked = flags & 2 != 0;
-        layer.alpha_locked = flags & 4 != 0;
+        layer.visible = flags & VISIBLE != 0;
+        layer.locked = flags & LOCKED != 0;
+        layer.alpha_locked = flags & ALPHA_LOCKED != 0;
+        layer.fill_reference = flags & FILL_REFERENCE != 0;
         if &version != b"INSOMN01" {
             layer.opacity = byte(&mut r)?;
             if layer.opacity > 100 {
                 return Err(invalid());
             }
         }
-        if &version == MAGIC {
+        if tiled {
             layer.blend = match byte(&mut r)? {
                 0 => Blend::Normal,
                 1 => Blend::Multiply,
@@ -192,7 +216,7 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
                 y: number(&mut r)? as i32,
             };
             let range = -(WORLD_LIMIT / EDGE as i32)..(WORLD_LIMIT / EDGE as i32);
-            let legacy_oob = &version != MAGIC
+            let legacy_oob = !tiled
                 && (key.x as u32 >= width.div_ceil(EDGE) || key.y as u32 >= height.div_ceil(EDGE));
             if legacy_oob
                 || !range.contains(&key.x)
@@ -201,7 +225,7 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
             {
                 return Err(invalid());
             }
-            let tag = if &version == MAGIC { byte(&mut r)? } else { 0 };
+            let tag = if tiled { byte(&mut r)? } else { 0 };
             let tile = match tag {
                 0 => {
                     let mut tile = vec![0; TILE_BYTES];
@@ -354,6 +378,26 @@ mod tests {
         assert_eq!(s.current_layer().pixel(2, 1), Some([0, 0, 255, 128]));
         let scale = bytes.len() - pixels.len() - 16;
         bytes[scale..scale + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(decode(&bytes[..]).is_err());
+    }
+
+    #[test]
+    fn reference_flags_round_trip_only_in_projects_that_use_them() {
+        let mut s = Session::new(Document::new("Study".into(), 64, 64).unwrap());
+        s.create_layer(true, Blend::Normal).unwrap();
+        let mut bytes = Vec::new();
+        encode(&s.document, &mut bytes).unwrap();
+        assert!(bytes.starts_with(TILED));
+        assert!(!decode(&bytes[..]).unwrap().layers[1].fill_reference);
+        s.toggle_fill_reference();
+        s.toggle_lock();
+        bytes.clear();
+        encode(&s.document, &mut bytes).unwrap();
+        assert!(bytes.starts_with(WITH_REFERENCES));
+        let restored = decode(&bytes[..]).unwrap();
+        assert!(!restored.layers[0].fill_reference);
+        assert!(restored.layers[1].fill_reference && restored.layers[1].locked);
+        bytes[..TILED.len()].copy_from_slice(TILED);
         assert!(decode(&bytes[..]).is_err());
     }
 

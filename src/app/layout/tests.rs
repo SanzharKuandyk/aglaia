@@ -507,6 +507,35 @@ fn verify_dock(
         layers.len()
     );
     assert!(layers.iter().all(|(_, rect)| rect.y1 < footer.y0));
+    let flag = controls
+        .iter()
+        .find(|(name, _)| name == "Use as fill reference")
+        .unwrap()
+        .1;
+    drag(root, flag.center(), flag.center());
+    pump(root, app);
+    assert!(app.editor.session.current_layer().fill_reference);
+    let mut marked = Vec::new();
+    inspect(root.get_subwindow_root(0), bounds, &mut marked);
+    assert!(marked.iter().any(|(name, _)| name == "Fill reference"));
+    let unmark = marked
+        .iter()
+        .find(|(name, _)| name == "Unmark fill reference")
+        .unwrap()
+        .1;
+    assert_eq!(
+        flag, unmark,
+        "Focus and selection must preserve hit targets"
+    );
+    app.dispatch(Fill);
+    for source in ["Current layer", "Visible layers", "Reference layers"] {
+        pump(root, app);
+        let target = geometry::action_bounds(root.get_subwindow_root(0), source);
+        drag(root, target.center(), target.center());
+    }
+    app.dispatch(Brush);
+    app.dispatch(Undo);
+    pump(root, app);
     let side = controls
         .iter()
         .find(|(name, _)| name == "Switch panel side")

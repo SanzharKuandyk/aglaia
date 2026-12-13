@@ -2,7 +2,7 @@ use xilem::masonry::properties::LineBreaking;
 
 use crate::app::reference;
 use crate::config::TOOL_DIAMETER;
-use crate::editor::RecordingState;
+use crate::editor::{RecordingState, Sampling};
 
 use super::*;
 
@@ -324,12 +324,12 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
             }),
             (tool == Tool::Fill).then(|| {
                 tab(
-                    if s.fill_visible {
-                        "Visible layers"
-                    } else {
-                        "Current layer"
+                    match s.fill_sampling {
+                        Sampling::Current => "Current layer",
+                        Sampling::Visible => "Visible layers",
+                        Sampling::References => "Reference layers",
                     },
-                    s.fill_visible,
+                    s.fill_sampling != Sampling::Current,
                     FillSource,
                 )
             }),
@@ -388,6 +388,13 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
         String::new()
     } else if app.held_key.is_some() {
         format!("Release to resume {:?}", s.tool)
+    } else if s.tool == Tool::Fill {
+        format!(
+            "{} Change source · Flag layers to use as boundaries",
+            key(FillSource)
+        )
+    } else if s.current_layer().fill_reference {
+        "Fill reference · Choose Reference layers in the Fill toolbar".into()
     } else {
         format!(
             "Hold   {} Zoom    {} Rotate    {} Pan    {} Pick",

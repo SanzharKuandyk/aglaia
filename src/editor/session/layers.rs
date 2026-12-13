@@ -1,8 +1,6 @@
-use crate::document::Blend;
-use crate::document::MAX_NAME;
-use crate::document::MAX_POINTS;
-use crate::document::MAX_TILES;
-use crate::document::{Layer, LayerId, MAX_LAYERS};
+use crate::document::{
+    Blend, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME, MAX_POINTS, MAX_TILES,
+};
 
 use super::{Change, Session};
 
@@ -22,7 +20,6 @@ impl Session {
     }
 
     pub fn create_layer(&mut self, vector: bool, blend: Blend) -> Result<(), &'static str> {
-        use crate::document::LayerContent;
         if self.document.layers.len() >= MAX_LAYERS {
             return Err("Maximum of 32 layers reached");
         }
@@ -84,6 +81,15 @@ impl Session {
         );
     }
 
+    pub fn toggle_fill_reference(&mut self) {
+        let label = if self.current_layer().fill_reference {
+            "Unmark fill reference"
+        } else {
+            "Mark fill reference"
+        };
+        self.apply(label, Change::FillReference(self.active));
+    }
+
     pub fn delete_layer(&mut self) -> Result<(), &'static str> {
         self.require_editable()?;
         if self.document.layers.len() == 1 {
@@ -137,6 +143,7 @@ impl Session {
         let mut layer = source.clone();
         layer.id = id;
         layer.locked = false;
+        layer.fill_reference = false;
         while layer.name.len() + " copy".len() > MAX_NAME {
             layer.name.pop();
         }

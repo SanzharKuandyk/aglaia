@@ -227,8 +227,7 @@ pub(super) fn picker(
             )
             .height(24.px())
             .padding(Padding::from_vh(3.px(), 6.px()))
-            .background_color(BUTTON_FACE)
-            .border(BUTTON_EDGE, 1.px())
+            .border_width(0.px())
             .corner_radius(6.px()),
         ))
         .gap(6.px())

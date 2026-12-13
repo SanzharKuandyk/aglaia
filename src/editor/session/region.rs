@@ -13,6 +13,14 @@ use super::{
     stroke::paint_pixel,
 };
 
+/// Sampling defines the boundary mask. Paint always goes to the active raster layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sampling {
+    Current,
+    Visible,
+    References,
+}
+
 pub struct FillJob {
     layer: Layer,
     visible_layers: Option<Vec<Layer>>,
@@ -31,6 +39,35 @@ pub struct FillResult {
 }
 
 impl Session {
+    pub fn cycle_fill_source(&mut self) {
+        self.fill_sampling = match self.fill_sampling {
+            Sampling::Current => Sampling::Visible,
+            Sampling::Visible if self.document.layers.iter().any(|l| l.fill_reference) => {
+                Sampling::References
+            }
+            Sampling::Visible | Sampling::References => Sampling::Current,
+        };
+    }
+
+    fn fill_sources(&self) -> Result<Option<Vec<Layer>>, &'static str> {
+        if self.fill_sampling == Sampling::Current {
+            return Ok(None);
+        }
+        let references = self.fill_sampling == Sampling::References;
+        let layers: Vec<_> = self
+            .document
+            .layers
+            .iter()
+            .filter(|l| l.visible && l.opacity > 0 && (!references || l.fill_reference))
+            .cloned()
+            .collect();
+        // A missing boundary must never silently turn a small fill into a full-frame one.
+        if references && layers.is_empty() {
+            return Err("Show a flagged layer or change the fill source");
+        }
+        Ok(Some(layers))
+    }
+
     fn bounds(&self) -> Rect {
         self.selection
             .as_ref()
@@ -62,14 +99,7 @@ impl Session {
         color[3] = (self.brush.opacity as u32 * 255 / 100) as u8;
         Ok(FillJob {
             layer: layer.clone(),
-            visible_layers: self.fill_visible.then(|| {
-                self.document
-                    .layers
-                    .iter()
-                    .filter(|layer| layer.visible && layer.opacity > 0)
-                    .cloned()
-                    .collect()
-            }),
+            visible_layers: self.fill_sources()?,
             seed,
             bounds: self.bounds(),
             selection: self.selection.clone(),
@@ -336,13 +366,67 @@ mod tests {
         assert_eq!(s.current_layer().pixel(2, 3), Some([127, 0, 128, 91]));
         let job = s.prepare_fill((3., 3.).into()).unwrap();
         assert!(job.run().unwrap().patch.is_empty());
-        s.fill_visible = true;
+        s.fill_sampling = Sampling::Visible;
         let job = s.prepare_fill((200., 3.).into()).unwrap();
         assert!(job.run().unwrap().patch.is_empty());
         s.clear_pixels();
         assert_eq!(s.current_layer().pixel(2, 3), Some([127, 0, 128, 91]));
         s.undo();
         assert_eq!(s.current_layer().pixel(2, 3), Some(original));
+    }
+
+    #[test]
+    fn references_bound_the_fill_without_sampling_unmarked_artwork() {
+        let mut s = Session::new(Document::new("Study".into(), 32, 18).unwrap());
+        let destination = s.active();
+        s.brush.diameter = 2;
+        s.brush.opacity = 100;
+        for x in [6., 16., 26.] {
+            s.create_layer(true, Blend::Normal).unwrap();
+            s.add_path(vec![(x, 0.).into(), (x, 18.).into()]).unwrap();
+            if x != 16. {
+                s.toggle_fill_reference();
+                s.toggle_lock();
+            }
+        }
+        s.select(destination);
+        s.cycle_fill_source();
+        s.cycle_fill_source();
+        assert_eq!(s.fill_sampling, Sampling::References);
+        let color = [190, 70, 120, 255];
+        s.brush.ink = color;
+        let job = s.prepare_fill((10., 9.).into()).unwrap();
+        s.install_fill(job.run().unwrap());
+        assert_eq!(s.current_layer().pixel(20, 9), Some(color));
+        for x in [2, 29] {
+            assert_eq!(s.current_layer().pixel(x, 9), Some([0; 4]));
+        }
+        s.undo();
+        assert_eq!(s.current_layer().tile_count(), 0);
+    }
+
+    #[test]
+    fn missing_references_cannot_flood_the_frame() {
+        let mut s = Session::new(Document::new("Study".into(), 32, 18).unwrap());
+        let reference = s.active();
+        s.toggle_fill_reference();
+        s.undo();
+        assert!(!s.current_layer().fill_reference);
+        s.redo();
+        assert!(s.current_layer().fill_reference);
+        s.duplicate().unwrap();
+        assert!(!s.current_layer().fill_reference);
+        s.fill_sampling = Sampling::References;
+        let seed = Point::new(3., 3.);
+        s.toggle(reference);
+        assert!(s.prepare_fill(seed).is_err());
+        s.toggle(reference);
+        s.document.layer_mut(reference).opacity = 0;
+        assert!(s.prepare_fill(seed).is_err());
+        s.document.layer_mut(reference).fill_reference = false;
+        assert!(s.prepare_fill(seed).is_err());
+        s.cycle_fill_source();
+        assert_eq!(s.fill_sampling, Sampling::Current);
     }
 
     #[test]
@@ -356,7 +440,7 @@ mod tests {
         s.add_path(vec![(16.5, 0.).into(), (16.5, 18.).into()])
             .unwrap();
         s.select(destination);
-        s.fill_visible = true;
+        s.fill_sampling = Sampling::Visible;
         let ink = [80, 110, 140, 255];
         s.brush.ink = ink;
         s.brush.opacity = 100;
@@ -388,7 +472,7 @@ mod tests {
             .raster_mut()
             .insert(key, Tile::Solid([70, 90, 110, 255]));
         s.select(destination);
-        s.fill_visible = true;
+        s.fill_sampling = Sampling::Visible;
         s.brush.ink = [240, 50, 25, 255];
         s.brush.opacity = 50;
         let paint = [240, 50, 25, 127];
