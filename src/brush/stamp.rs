@@ -1,6 +1,6 @@
 //! Coverage and spacing are independent of the document and undo system.
 use super::{Brush, Quality, Sample, Tip};
-use xilem::kurbo::Rect;
+use xilem::kurbo::{Point, Rect};
 
 /// Paper stays fixed under the tip. A fine tooth sits over a coarser fiber pattern.
 pub(super) fn paper(x: i32, y: i32) -> f64 {
@@ -67,7 +67,8 @@ impl Stamp {
 
     fn rows(
         &self,
-        point: xilem::kurbo::Point,
+        point: Point,
+        previous: Option<Point>,
         bounds: Rect,
         emit: &mut impl FnMut(i32, i32, &[u8]),
     ) {
@@ -80,13 +81,41 @@ impl Stamp {
         let top = ((point.y - outer).floor() as i32).max(bounds.y0 as i32);
         let bottom = ((point.y + outer).ceil() as i32).min(bounds.y1 as i32);
         let mut row = [0; 132];
-        let values = &mut row[..(right - left) as usize];
+        // The accumulator uses peak coverage. With unchanged pressure, the
+        // solid core of the last circular stamp can never get darker, even
+        // with grain (it is anchored to document coordinates).
+        let core = self.radius * f64::from(self.brush.hardness) / 100. - 0.5;
+        let previous =
+            previous.filter(|_| core >= 4. && !matches!(self.brush.tip, Tip::Air | Tip::Flat));
         for y in top..bottom {
-            for (j, value) in values.iter_mut().enumerate() {
-                let x = left + j as i32;
-                *value = self.coverage(x as f64 + 0.5 - point.x, y as f64 + 0.5 - point.y, x, y);
+            let dy = y as f64 + 0.5 - point.y;
+            let reach = (outer * outer - dy * dy).max(0.).sqrt();
+            let left = left.max((point.x - reach).floor() as i32);
+            let right = right.min((point.x + reach).ceil() as i32);
+            let mut draw = |start: i32, end: i32| {
+                if start >= end {
+                    return;
+                }
+                let values = &mut row[..(end - start) as usize];
+                for (j, value) in values.iter_mut().enumerate() {
+                    let x = start + j as i32;
+                    *value = self.coverage(x as f64 + 0.5 - point.x, dy, x, y);
+                }
+                emit(y, start, values);
+            };
+            if let Some(p) = previous {
+                let height = y as f64 + 0.5 - p.y;
+                let chord = core * core - height * height;
+                if chord > 0. {
+                    let reach = chord.sqrt();
+                    let lo = (p.x - 0.5 - reach).ceil() as i32;
+                    let hi = (p.x - 0.5 + reach).floor() as i32 + 1;
+                    draw(left, lo.min(right));
+                    draw(hi.max(left), right);
+                    continue;
+                }
             }
-            emit(y, left, values);
+            draw(left, right);
         }
     }
 }
@@ -105,11 +134,15 @@ impl Brush {
 
     pub fn spans(
         self,
-        from: Sample,
+        from: Option<Sample>,
         to: Sample,
         bounds: Rect,
         mut emit: impl FnMut(i32, i32, &[u8]),
     ) {
+        let mut previous = from
+            .filter(|p| p.pressure == to.pressure)
+            .map(|p| p.position);
+        let from = from.unwrap_or(to);
         let delta = to.position - from.position;
         let distance = delta.hypot();
         let spacing = match self.quality {
@@ -118,20 +151,99 @@ impl Brush {
             Quality::Fine => 0.14,
         };
         let interval = (self.radius(from.pressure.min(to.pressure)) * spacing).max(0.5);
-        let steps = (distance / interval).ceil() as usize;
-        for i in 0..=steps {
-            let t = if steps == 0 {
-                1.
-            } else {
-                i as f64 / steps as f64
-            };
+        // The previous segment already deposited its final stamp. A tap
+        // and a stationary change in pressure still need one stamp each.
+        let steps = ((distance / interval).ceil() as usize).max(1);
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
             let pressure = (from.pressure + (to.pressure - from.pressure) * t).clamp(0., 1.);
             let stamp = Stamp {
                 brush: self,
                 radius: self.radius(pressure),
                 pressure,
             };
-            stamp.rows(from.position.lerp(to.position, t), bounds, &mut emit)
+            let point = from.position.lerp(to.position, t);
+            stamp.rows(point, previous, bounds, &mut emit);
+            if previous.is_some() {
+                previous = Some(point);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skipping_covered_interiors_preserves_the_full_stamp_mask() {
+        let bounds = Rect::new(-64., -64., 64., 64.);
+        for tip in [
+            Tip::Round,
+            Tip::Nib,
+            Tip::Pencil,
+            Tip::Wash,
+            Tip::Pastel,
+            Tip::Flat,
+            Tip::Air,
+        ] {
+            let brush = Brush {
+                tip,
+                diameter: 64,
+                hardness: 88,
+                opacity: 70,
+                grain: 60,
+                ..Brush::default()
+            };
+            let mut reference = vec![0u8; 128 * 128];
+            let mut actual = reference.clone();
+            let mut previous = None;
+            for (x, y, p) in [
+                (-40., -51., 1.),
+                (-37.5, -48., 1.),
+                (-23., -37., 1.),
+                (-23., -37., 0.4),
+                (-10., -33., 0.4),
+                (13., -29., 0.4),
+                (46., 48., 1.),
+                (53., 54., 1.),
+            ] {
+                let point = Point::new(x, y);
+                let stamp = Stamp {
+                    brush,
+                    pressure: p,
+                    radius: brush.radius(p),
+                };
+                let current = Sample {
+                    position: point,
+                    pressure: p,
+                };
+                let add = |mask: &mut [u8], y: i32, x: i32, values: &[u8]| {
+                    let start = ((y + 64) * 128 + x + 64) as usize;
+                    for (dst, &src) in mask[start..].iter_mut().zip(values) {
+                        *dst = (*dst).max(src);
+                    }
+                };
+                let last = previous
+                    .filter(|s: &Sample| s.pressure == p)
+                    .map(|s| s.position);
+                stamp.rows(point, last, bounds, &mut |y, x, v| {
+                    add(&mut actual, y, x, v)
+                });
+                for y in -64..64 {
+                    for x in -64..64 {
+                        let a = stamp.coverage(
+                            x as f64 + 0.5 - point.x,
+                            y as f64 + 0.5 - point.y,
+                            x,
+                            y,
+                        );
+                        add(&mut reference, y, x, &[a]);
+                    }
+                }
+                assert!(actual == reference, "{tip:?} at {point:?}");
+                previous = Some(current);
+            }
         }
     }
 }

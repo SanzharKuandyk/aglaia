@@ -146,8 +146,13 @@ impl Stroke {
         if self.brush.tip.directional() && ink[3] != 0 {
             self.ribbon.extend(self.brush, to, bounds, &mut emit)?;
         } else {
-            self.brush
-                .spans(self.last.unwrap_or(to), to, bounds, &mut emit);
+            if self
+                .last
+                .is_some_and(|last| last.position == to.position && last.pressure == to.pressure)
+            {
+                return Ok(());
+            }
+            self.brush.spans(self.last, to, bounds, &mut emit);
         }
         self.last = Some(to);
         if full {
@@ -166,6 +171,7 @@ impl Stroke {
         {
             self.brush.tip = crate::brush::Tip::Round;
             self.brush.diameter = self.brush.diameter.div_ceil(3);
+            self.last = None;
         }
     }
 

@@ -81,6 +81,7 @@ impl App {
             }
             Brushes => {
                 self.shelf.open();
+                self.previews.prepare(&self.shelf);
                 self.overlay = Overlay::Brushes
             }
             Resize => {

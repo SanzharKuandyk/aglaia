@@ -12,6 +12,7 @@ mod home;
 mod icons;
 mod library;
 mod studio;
+pub(super) use studio::PreviewCache;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -357,7 +358,7 @@ fn quick_keys(app: &App, keys: &QuickKeysState) -> impl WidgetView<App> + use<> 
     )
 }
 
-pub(super) fn theme() -> xilem::masonry::core::DefaultProperties {
+pub(crate) fn theme() -> xilem::masonry::core::DefaultProperties {
     use xilem::masonry::{
         properties::{ThumbColor, ThumbRadius, TrackColor, TrackThickness},
         widgets::Slider,

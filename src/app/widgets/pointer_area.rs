@@ -13,6 +13,7 @@ use xilem::masonry::layout::{LenReq, Length};
 use xilem::view::PointerButton;
 use xilem::{Pod, ViewCtx};
 
+mod motion;
 mod touch;
 use touch::{Finger, Touch};
 
@@ -60,8 +61,7 @@ pub enum PointerAreaAction {
     Cancelled,
 }
 
-// Dispatch each OS event once, retaining every pen sample in time order.
-// Most moves have no coalesced samples and take the allocation-free branch.
+// A packet is one application update, regardless of the device polling rate.
 #[derive(Debug)]
 pub enum PointerPacket {
     Single(PointerAreaAction),
@@ -78,6 +78,7 @@ pub struct PointerArea {
     pressure: f64,
     touch_mode: Option<TouchMode>,
     touch: Touch,
+    motion: motion::Motion,
 }
 
 fn pressure(pointer: PointerInfo, raw: f32) -> f64 {
@@ -134,6 +135,7 @@ impl PointerArea {
                 if self.touch.active() {
                     ctx.capture_pointer();
                 }
+                self.motion.flush(ctx);
                 if let (Some(cancelled), Some(action)) = (cancelled, action) {
                     ctx.submit_action::<PointerPacket>(PointerPacket::Motion(vec![
                         cancelled, action,
@@ -143,26 +145,21 @@ impl PointerArea {
                 }
             }
             PointerEvent::Move(update) if captured => {
-                if update.coalesced.is_empty() {
-                    let action = self.touch.motion(finger(ctx, pointer, &update.current));
-                    submit(ctx, action);
-                } else {
-                    let actions: Vec<_> = update
-                        .coalesced
-                        .iter()
-                        .chain(std::iter::once(&update.current))
-                        .filter_map(|sample| self.touch.motion(finger(ctx, pointer, sample)))
-                        .collect();
-                    if !actions.is_empty() {
-                        ctx.submit_action::<PointerPacket>(PointerPacket::Motion(actions));
+                for sample in update
+                    .coalesced
+                    .iter()
+                    .chain(std::iter::once(&update.current))
+                {
+                    if let Some(action) = self.touch.motion(finger(ctx, pointer, sample)) {
+                        self.motion.push(ctx, action);
                     }
                 }
             }
             PointerEvent::Up(event) => {
                 let up = captured.then(|| finger(ctx, pointer, &event.state));
-                submit(ctx, self.touch.end(up));
+                self.motion.finish(ctx, self.touch.end(up));
             }
-            PointerEvent::Cancel(_) => submit(ctx, self.touch.end(None)),
+            PointerEvent::Cancel(_) => self.motion.finish(ctx, self.touch.end(None)),
             _ => {}
         }
         true
@@ -218,27 +215,17 @@ impl Widget for PointerArea {
                     self.contact = None;
                     self.contact_button = None;
                     self.capture_interrupted = false;
-                    submit(ctx, Some(PointerAreaAction::Cancelled));
+                    self.motion.finish(ctx, Some(PointerAreaAction::Cancelled));
                     return;
                 }
                 self.pressure = pressure(*pointer, current.pressure);
-                let packet = if coalesced.is_empty() {
-                    PointerPacket::Single(PointerAreaAction::Moved {
-                        point: ctx.local_position(current.position),
-                        pressure: self.pressure,
-                    })
-                } else {
-                    let moves = coalesced
-                        .iter()
-                        .chain(std::iter::once(current))
-                        .map(|sample| PointerAreaAction::Moved {
-                            point: ctx.local_position(sample.position),
-                            pressure: pressure(*pointer, sample.pressure),
-                        })
-                        .collect();
-                    PointerPacket::Motion(moves)
-                };
-                ctx.submit_action::<Self::Action>(packet);
+                for sample in coalesced.iter().chain(std::iter::once(current)) {
+                    let action = PointerAreaAction::Moved {
+                        point: ctx.local_position(sample.position),
+                        pressure: pressure(*pointer, sample.pressure),
+                    };
+                    self.motion.push(ctx, action);
+                }
             }
             PointerEvent::Gesture(PointerGestureEvent { state, gesture, .. })
                 if self.contact.is_none() && !self.touch.active() =>
@@ -253,14 +240,14 @@ impl Widget for PointerArea {
                     _ => return,
                 };
                 let anchor = ctx.local_position(state.position);
-                submit(
+                self.motion.push(
                     ctx,
-                    Some(PointerAreaAction::Navigate {
+                    PointerAreaAction::Navigate {
                         anchor,
                         delta: Vec2::ZERO,
                         factor,
                         radians,
-                    }),
+                    },
                 );
                 ctx.set_handled();
             }
@@ -273,13 +260,12 @@ impl Widget for PointerArea {
                     ScrollDelta::PageDelta(..) => return,
                 };
 
-                if steps != 0.0 {
+                if steps.is_finite() && steps != 0.0 {
                     let anchor = ctx.local_position(state.position);
                     let factor = ZOOM_FACTOR_PER_STEP
                         .powf(steps.clamp(-MAX_ZOOM_STEPS_PER_EVENT, MAX_ZOOM_STEPS_PER_EVENT));
-                    ctx.submit_action::<Self::Action>(PointerPacket::Single(
-                        PointerAreaAction::Zoom { anchor, factor },
-                    ));
+                    self.motion
+                        .push(ctx, PointerAreaAction::Zoom { anchor, factor });
                     ctx.set_handled();
                 }
             }
@@ -316,6 +302,7 @@ impl Widget for PointerArea {
                 if self.touch.active() && !pen && ctx.is_pointer_capture_target() {
                     return;
                 }
+                self.motion.flush(ctx);
                 let cancelled = self.touch.end(None).is_some() || self.contact.is_some();
                 ctx.capture_pointer();
                 self.contact = Some(*pointer);
@@ -354,14 +341,17 @@ impl Widget for PointerArea {
                 self.contact_button = None;
                 self.capture_interrupted = false;
                 let point = ctx.local_position(state.position);
-                ctx.submit_action::<Self::Action>(PointerPacket::Single(
-                    PointerAreaAction::Released {
+                self.motion.finish(
+                    ctx,
+                    Some(PointerAreaAction::Released {
                         pressure: self.pressure,
                         point,
-                    },
-                ));
+                    }),
+                );
             }
-            PointerEvent::Up(_) if self.touch.active() => submit(ctx, self.touch.end(None)),
+            PointerEvent::Up(_) if self.touch.active() => {
+                self.motion.finish(ctx, self.touch.end(None))
+            }
             PointerEvent::Cancel(pointer)
                 if pointer.pointer_id.is_none() || self.contact == Some(*pointer) =>
             {
@@ -370,9 +360,16 @@ impl Widget for PointerArea {
                 self.contact = None;
                 self.contact_button = None;
                 self.capture_interrupted = false;
-                submit(ctx, was_drawing.then_some(PointerAreaAction::Cancelled));
+                self.motion
+                    .finish(ctx, was_drawing.then_some(PointerAreaAction::Cancelled));
             }
             _ => {}
+        }
+    }
+
+    fn on_anim_frame(&mut self, ctx: &mut UpdateCtx<'_>, _: &mut PropertiesMut<'_>, _: u64) {
+        if let Some(packet) = self.motion.take() {
+            ctx.submit_action::<PointerPacket>(packet);
         }
     }
 

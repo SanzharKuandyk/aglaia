@@ -56,7 +56,7 @@ impl App {
         }
     }
 
-    pub(super) fn event(&mut self, event: AppEvents) {
+    pub(super) fn event(&mut self, event: AppEvents) -> bool {
         match event {
             AppEvents::FocusChanged(false) => {
                 self.leader = false;
@@ -66,24 +66,26 @@ impl App {
                 self.test_pad.cancel();
                 self.restore_pen_tool();
                 self.color_drag = None;
-                self.drawing_editor().cancel()
+                self.drawing_editor().cancel();
+                true
             }
             AppEvents::KeyboardEvent(e) if e.state == KeyState::Down => self.key(e),
             AppEvents::KeyboardEvent(e) if self.held_key == Some(e.code) => {
                 self.drawing_editor().release();
                 self.held_key = None;
+                true
             }
-            _ => {}
+            _ => false,
         }
     }
 
-    fn key(&mut self, e: KeyboardEvent) {
+    fn key(&mut self, e: KeyboardEvent) -> bool {
         self.pen.cancel_tap();
         if e.key == Key::Named(NamedKey::Escape) {
             if self.pending == Some(Command::Reference)
                 && matches!(self.overlay, Overlay::Reference)
             {
-                return;
+                return false;
             }
             self.held_key = None;
             self.leader = false;
@@ -93,7 +95,7 @@ impl App {
                 && keys.capture.take().is_some()
             {
                 keys.leader = false;
-                return;
+                return true;
             }
             if matches!(self.overlay, Overlay::None) && !self.drawing_editor().busy() {
                 if self.focus_mode {
@@ -106,11 +108,15 @@ impl App {
             self.restore_pen_tool();
             self.overlay = Overlay::None;
             self.drawing_editor().cancel();
-            return;
+            return true;
         }
         match &self.overlay {
-            Overlay::Keys(_) => self.quick_key(e),
+            Overlay::Keys(_) => {
+                self.quick_key(e);
+                true
+            }
             Overlay::None => {
+                let was_leader = self.leader;
                 if let Some(command) =
                     sequence(&e, &mut self.leader).and_then(|c| self.keys.resolve(&c))
                     && (!e.repeat || matches!(command, Command::Smaller | Command::Larger))
@@ -133,9 +139,12 @@ impl App {
                     } else {
                         self.dispatch(command);
                     }
+                    true
+                } else {
+                    was_leader != self.leader
                 }
             }
-            _ => {}
+            _ => false,
         }
     }
 

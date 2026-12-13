@@ -9,6 +9,19 @@ png = "=0.18.1"
 understory_view2d = "0.1.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
+masonry_winit = { git = "https://github.com/linebender/xilem", branch = "main" }
+
+# Keep the normal cargo run path usable with high-rate pointer devices.
+# Only optimize hot packages. Debug assertions stay on.
+[profile.dev.package.masonry_core]
+opt-level = 2
+
+[profile.dev.package.masonry]
+opt-level = 2
+
+[profile.dev.package.insomnia]
+opt-level = 1
+debug = 1
 
 [lints.clippy]
 new_without_default = "allow"

@@ -121,7 +121,7 @@ impl<V, F> ViewMarker for AppRootView<V, F> {}
 impl<V, F> View<App, (), ViewCtx> for AppRootView<V, F>
 where
     V: WidgetView<App>,
-    F: Fn(&mut App, AppEvents) + Send + Sync + 'static,
+    F: Fn(&mut App, AppEvents) -> bool + Send + Sync + 'static,
 {
     type Element = Pod<AppRoot>;
     type ViewState = V::ViewState;
@@ -187,8 +187,11 @@ where
             ),
             None => match message.take_message::<AppEvents>() {
                 Some(action) => {
-                    (self.1)(app, *action);
-                    MessageResult::Action(())
+                    if (self.1)(app, *action) {
+                        MessageResult::Action(())
+                    } else {
+                        MessageResult::Nop
+                    }
                 }
                 None => MessageResult::Stale,
             },

@@ -162,7 +162,7 @@ Persist versioned overrides separately from drafts. Prefer a small declarative l
 - Keep [Xilem and Masonry](https://github.com/linebender/xilem) at locked f554cd30. Use flex, native buttons, text input, portals, canvas and worker. Keep the small pointer and keyboard bridges where needed. The manifest tracks main, so treat Cargo.lock as part of the build. Move to an audited rev on the next dependency review. No opportunistic lock refresh.
 - Keep [Understory](https://github.com/forest-rs/understory) view2d 0.1.0. Its viewport already owns inverse transforms and anchored zoom. Evaluate understory_outline and understory_virtual_list for nested groups and thousands of rows, understory_selection for range selection, understory_event_state for more complicated gesture arbitration. A flat layer list and regular tile grid need none of those today. Do not duplicate Masonry focus routing.
 - Keep [Imaging](https://github.com/forest-rs/imaging) via Masonry, locked f3f932a8. Use its recorded Scene and Painter, Peniko image handles and kurbo geometry. Keep the authoritative raster independent of scene recording. Direct wgpu, a second renderer, ECS and a general spatial index would add synchronization and build cost without evidence of a bottleneck.
-- Use uuid v4 for unique temporary siblings. Keep the original cached jiff 1.0.1 for local civil dates in activity. Resolve dates on marks and Home. Use Instant for latency. Promote the existing png 0.18.1 for reference decode and output. Both are exact pins. The only lockfile addition is the existing png package as a direct edge. Checked cached crate checksums against the lockfile and inspected package manifests and relevant source. No network resolution is needed for the tested target.
+- Use uuid v4 for unique temporary siblings. Keep the original cached jiff 1.0.1 for local civil dates in activity. Resolve dates on marks and Home. Use Instant for latency. Promote the existing png 0.18.1 for reference decode and output. Both are exact pins. Use masonry_winit directly at the same locked Xilem revision to configure the event loop before handing it to Masonry. Both png and masonry_winit were already in the locked dependency graph. Checked cached crate checksums against the lockfile and inspected package manifests and relevant source. No network resolution is needed for the tested target.
 - Local cargo audit --no-fetch checked against the 2026-11-30 RustSec database. Zero listed vulnerabilities in that snapshot. Unmaintained advisories cover rustybuzz, ttf-parser, zbus_names, zvariant and zvariant_derive. rustybuzz is reachable via usvg → resvg → Masonry on Windows. zvariant is absent from the current target tree. Full cross-target resolution needs uncached packages and was left offline. Review upstream SVG parsing before accepting external SVGs. An advisory scan cannot certify source code or detect every malicious release.
 
 ### Before adding or upgrading any crate
@@ -200,7 +200,9 @@ The executable starts on Canvas. Home and Training are in-process pages. All vie
 | Module | Owner and interface | Important invariant |
 |---|---|---|
 | app/commands.rs, input.rs | App::dispatch(Command), event(AppEvents), pointer(PointerAreaAction) | Ignore competing commands during a drag. Release a held override on key-up or focus loss. The OS owns Alt. |
-| app/widgets/pointer_area.rs | PointerPacket::Single or Motion, one MessageResult per OS event | Apply all captured samples in order. Hover requests paint only on the cursor widget. |
+| main.rs, app/root.rs | EventLoop, App::event | Install the theme once. Using a fresh properties Arc on every update invalidates the whole tree. Consume window input and suppress the unused raw device stream. Return Nop on unused keys. |
+| app/widgets/pointer_area.rs, pointer_area/motion.rs | Motion::push, take, finish and PointerPacket | Dispatch the first move immediately. Flush in order at the next animation callback, on a move at least 4 ms after the last immediate dispatch, at 256 samples or on release. Cancel drops pending stroke samples. Hover repaints only the cursor. |
+| app/layout/studio/cache.rs | PreviewCache::get, prepare | Share up to 48 preview documents and their image handles between the dock and the library. Key by complete brush settings with a fixed preview ink. First library open starts one short-lived worker for built-in recipes. An uncached preview can still render on demand. |
 | app/screens/editor_screen | EditorScreen::handle, hold, release, cancel, travel. CanvasView::document_point and fit | Camera transforms never change artwork. A held override released during a drag consumes the remaining motion. |
 | brush/catalog.rs, shelf.rs, storage.rs, stamp.rs | Shelf::choose, Recipe::new, Brush::spans, Sample::stabilized | Starter data ships in code. Serialize custom recipes only. Working size and color do not alter the recipe. Samples run the real engine. |
 | editor/session | Session::begin_pressure, input, finish, cancel, commit_outline | Commit one change per release. Recompute each stroke from original pixels and peak coverage. Shape preview and commit use the same vertices. |
@@ -235,13 +237,27 @@ An empty sheet has zero occupied tiles. Infinite mode expands paint bounds to ±
 
 ### Measurements on this checkout
 
-Windows debug build, single test thread. Run `cargo test --frozen timed_ -- --ignored --nocapture --test-threads=1`. These CPU timings exclude filesystem, UI, GPU, OS event dispatch and physical pen latency.
+Run `cargo test --frozen timed_ -- --ignored --nocapture --test-threads=1` on Windows. The development profile keeps debug assertions, optimizes the app at level 1 and Masonry and masonry_core at level 2. The first table measures CPU work in isolation, without the filesystem or UI.
 
 | Fixture | Median | p95 |
 |---|---:|---:|
-| Decode 2048², four layers, 128 raw tiles, 30 runs | 2.489 ms | 3.234 ms |
-| Round 16 px, 10,000 moves | 56.9 µs | 78.5 µs |
-| Round 96 px, 10,000 moves | 603.4 µs | 656.7 µs |
+| Decode 2048², four layers, 128 raw tiles, 30 runs | 2.54 ms | 2.61 ms |
+| Round 16 px, 10,000 moves | 9.1 µs | 10.8 µs |
+| Round 96 px, 10,000 moves | 31.7 µs | 42.3 µs |
+
+The following replay includes event dispatch inside Masonry, Xilem content updates and recording a scene at 1280 × 800. Each drag runs for 12 synthetic frames. Values include the development profile changes. The harness bypasses the window-level theme update, OS queue, GPU and display. These numbers measure CPU work per burst, not input-to-display latency.
+
+| Interaction | Earlier build | Updated build |
+|---|---:|---:|
+| 16 px brush, 16 moves per frame, median | 8.23 ms | 1.07 ms |
+| Hand, 16 moves per frame, median | 7.06 ms | 0.98 ms |
+| 16 px brush, 128 moves per frame, median | 61.99 ms | 7.38 ms |
+| Hand, 128 moves per frame, median | 53.71 ms | 6.56 ms |
+| Wheel zoom, 128 events | 119.31 ms | 6.29 ms |
+| Restore dock | 73.40 ms | 2.84 ms |
+| Reopen brush library | 119.65 ms | 2.46 ms |
+
+The wheel and panel baselines were recorded after batching drags. These are single observations. At 128 moves per frame the brush requested 35 content rebuilds across 12 frames, down from 1,536. The animation callback can deliver a pending packet after the current scene is recorded, so the last samples can appear on the following redraw. The live input test checks current tile identities in the scene before release and verifies that one undo removes the stroke. Rapidly paging ahead of background previews can still cost a frame.
 
 The native harness mounts Xilem into a Masonry RenderRoot at 1280 × 800, 1160 × 720, 850 × 560, 680 × 560 and 520 × 560. It sends synthetic keys and pointer events, measures the drawing area, tests color selection, sends a two-contact pinch through both drawing and navigation modes, and opens the major dialogs. Physical tablet pressure, GPU output, cold launch and end-to-end reopen still require measurement. Profile the first write to a tile retained by the renderer, and thumbnail recomputation across 32 layers. Both can still consume frame time.
 

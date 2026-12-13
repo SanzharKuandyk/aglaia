@@ -6,6 +6,7 @@ mod components;
 mod files;
 mod input;
 mod layout;
+pub(crate) use layout::theme;
 mod reference;
 mod root;
 mod screens;
@@ -133,6 +134,7 @@ pub struct App {
     leader: bool,
     shelf: Shelf,
     brush_name: String,
+    previews: layout::PreviewCache,
     test_pad: layout::TestPad,
     pen: tablet::PenInput,
     export_path: String,
@@ -200,6 +202,7 @@ impl App {
             leader: false,
             shelf: Shelf::default(),
             brush_name: String::new(),
+            previews: Default::default(),
             test_pad: Default::default(),
             pen: Default::default(),
             export_path: String::new(),
@@ -249,16 +252,14 @@ impl App {
             ),
         );
         std::iter::once(
-            window(app.window, "Insomnia", AppRootView(view, App::event))
-                .with_default_properties(std::sync::Arc::new(layout::theme()))
-                .with_options(|o| {
-                    o.with_initial_inner_size(LogicalSize::new(1280., 800.))
-                        .with_min_inner_size(LogicalSize::new(520., 560.))
-                        .on_close(|app: &mut App| {
-                            app.drawing_editor().cancel();
-                            app.request(Intent::Close);
-                        })
-                }),
+            window(app.window, "Insomnia", AppRootView(view, App::event)).with_options(|o| {
+                o.with_initial_inner_size(LogicalSize::new(1280., 800.))
+                    .with_min_inner_size(LogicalSize::new(520., 560.))
+                    .on_close(|app: &mut App| {
+                        app.drawing_editor().cancel();
+                        app.request(Intent::Close);
+                    })
+            }),
         )
     }
 

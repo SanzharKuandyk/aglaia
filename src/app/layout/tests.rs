@@ -5,7 +5,9 @@ use crate::app::root::AppRootView;
 use std::sync::{Arc, mpsc};
 use xilem::{
     ViewCtx,
-    core::{DynMessage, MessageCtx, ProxyError, RawProxy, SendMessage, View, ViewId},
+    core::{
+        DynMessage, MessageCtx, MessageResult, ProxyError, RawProxy, SendMessage, View, ViewId,
+    },
     kurbo::{Point, Rect},
     masonry::{
         app::{RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
@@ -112,6 +114,16 @@ fn pinch(root: &mut RenderRoot, center: Point) {
 
 #[test]
 fn native_layout_and_canvas_input() {
+    exercise_ui(false);
+}
+
+#[test]
+#[ignore = "native input and frame replay, no GPU"]
+fn timed_native_drags() {
+    exercise_ui(true);
+}
+
+fn exercise_ui(timed: bool) {
     let runtime = Arc::new(
         xilem::tokio::runtime::Builder::new_current_thread()
             .build()
@@ -140,22 +152,26 @@ fn native_layout_and_canvas_input() {
             },
         );
         root.set_focus_fallback(Some(root.get_subwindow_root(0).id()));
-        let mut pump = |root: &mut RenderRoot, app: &mut App| {
+        let mut pump_step = |root: &mut RenderRoot, app: &mut App, force: bool| {
+            let mut rebuilds = 0;
             for pass in 0..12 {
-                let mut received = false;
+                let mut rebuild = force && pass == 0;
                 while let Ok((action, id)) = rx.try_recv() {
-                    received = true;
                     if !root.has_widget(id) {
                         continue;
                     }
                     let path = ctx.get_id_path(id).unwrap().clone();
                     let mut msg = MessageCtx::new(Default::default(), path, DynMessage(action));
-                    root.edit_main_subwindow(|mut w| {
+                    let result = root.edit_main_subwindow(|mut w| {
                         view.message(&mut state, &mut msg, w.downcast(), app)
                     });
+                    rebuild |= matches!(
+                        result,
+                        MessageResult::Action(()) | MessageResult::RequestRebuild
+                    );
                 }
-                if !received && pass > 0 {
-                    return;
+                if !rebuild {
+                    return rebuilds;
                 }
                 ctx.reset_changed_props();
                 ctx.reset_changed_transforms();
@@ -164,12 +180,15 @@ fn native_layout_and_canvas_input() {
                     next.rebuild(&view, &mut state, &mut ctx, w.downcast(), app)
                 });
                 view = next;
-                let _ = root.redraw();
+                rebuilds += 1;
+                if force {
+                    let _ = root.redraw();
+                }
             }
             panic!("layout did not settle")
         };
         let bounds = Rect::new(0., 0., width as f64, height as f64);
-        pump(&mut root, &mut app);
+        pump_step(&mut root, &mut app, true);
         assert_eq!(app.compact, width < 850);
         let mut controls = vec![];
         inspect(root.get_subwindow_root(0), bounds, &mut controls);
@@ -180,6 +199,14 @@ fn native_layout_and_canvas_input() {
             .1;
         assert_eq!(area.size(), app.editor.canvas.viewport.view_rect().size());
         assert!(area.width() > 360.);
+        if timed {
+            replay::measure(&mut root, &mut app, area.center(), &mut pump_step);
+            return;
+        }
+        if width == 1280 {
+            replay::verify_live_input(&mut root, &mut app, area.center(), &mut pump_step);
+        }
+        let mut pump = |root: &mut RenderRoot, app: &mut App| pump_step(root, app, true);
         if width == 1280 {
             println!("Canvas dimensions {area:?}");
             assert!(area.width() >= 1020. && area.height() >= 696.);
@@ -315,3 +342,5 @@ fn native_layout_and_canvas_input() {
         }
     }
 }
+
+mod replay;

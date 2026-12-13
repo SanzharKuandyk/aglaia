@@ -32,7 +32,6 @@ fn parameter(
 }
 
 // Use the real stroke accumulator, including pressure, grain and opacity.
-// The memoized closure owns the finished sample, so redraws never rasterize it again.
 fn sample(brush: Brush) -> Document {
     let mut s = Session::new(Document::new("Preview".into(), 324, 108).unwrap());
     s.brush = brush;
@@ -53,14 +52,24 @@ fn sample(brush: Brush) -> Document {
     s.document
 }
 
+mod cache;
+pub(in crate::app) use cache::PreviewCache;
+
+fn preview_brush(brush: Brush) -> Brush {
+    Brush {
+        ink: [232, 240, 242, 255],
+        ..brush
+    }
+}
+
 pub(super) fn preview(brush: Brush) -> impl WidgetView<App> {
     named_preview(brush, "Pressure stroke".to_owned())
 }
-pub(super) fn named_preview(mut brush: Brush, name: String) -> impl WidgetView<App> {
-    brush.ink = [232, 240, 242, 255];
+pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> {
+    let brush = preview_brush(brush);
     xilem::core::memoize((brush, name), |(brush, name)| {
-        let doc = sample(*brush);
-        canvas(move |_: &mut App, _, scene, size| {
+        let brush = *brush;
+        canvas(move |app: &mut App, _, scene, size| {
             use xilem::{kurbo::Affine, masonry::imaging::Painter};
             let scale = (size.width / 324.).min(size.height / 108.);
             if scale <= 0. {
@@ -69,9 +78,10 @@ pub(super) fn named_preview(mut brush: Brush, name: String) -> impl WidgetView<A
             let origin = size.to_rect().center().to_vec2();
             let transform =
                 Affine::translate(origin) * Affine::scale(scale) * Affine::translate((-162., -54.));
-            crate::render::Images::default().draw(
+            let (document, images) = app.previews.get(brush);
+            images.draw(
                 &mut Painter::new(scene),
-                &doc,
+                document,
                 transform,
                 size.to_rect(),
             );
