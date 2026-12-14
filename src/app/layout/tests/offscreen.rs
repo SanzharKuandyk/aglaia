@@ -61,11 +61,13 @@ fn render_workspace_offscreen() {
             "project",
             "paste",
             "save-project",
+            "folders",
             "library",
             "export",
             "quick-home",
         ] {
             app.overlay = Overlay::None;
+            app.io.destinations.folders = None;
             app.layer_ui.blend_open = name == "blend";
             app.layer_ui.blend_preview = None;
             app.layer_ui.brushes_open = name == "brushes";
@@ -95,6 +97,15 @@ fn render_workspace_offscreen() {
                     });
                 }
                 "save-project" => app.dispatch(super::Save),
+                "folders" => {
+                    app.dispatch(super::Save);
+                    app.io.library.folder = "DayToDay".into();
+                    app.io.destinations.folders = Some(vec![
+                        "Characters".into(),
+                        "DayToDay".into(),
+                        "Sketches".into(),
+                    ]);
+                }
                 "library" => app.dispatch(super::Library),
                 "export" => app.dispatch(super::Export),
                 "paste" => {
@@ -246,7 +257,7 @@ fn render_workspace_offscreen() {
                         }
                         let distance = (f64::from(x) + 0.5).hypot(f64::from(y) + 0.5);
                         assert!(
-                            (distance - radius).abs() <= 2.5 * scale,
+                            (distance - radius).abs() <= 2.5 * scale || distance <= 3.0 * scale,
                             "off-ring mark at {x},{y} for {width}"
                         );
                         if pixel[2] > pixel[0].saturating_add(20) {

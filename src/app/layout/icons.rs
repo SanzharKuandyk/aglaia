@@ -45,6 +45,7 @@ pub(super) enum Icon {
     Finish,
     Add,
     Bin,
+    Folder,
     MoveProject,
     Layers,
     Swap,
@@ -123,6 +124,9 @@ impl Icon {
             Self::Grip => "M9 5 V6 M15 5 V6 M9 11 V12 M15 11 V12 M9 17 V18 M15 17 V18",
             Self::ChevronRight => "M9 5 L15 12 L9 19",
             Self::Layers => "M2 8 L12 3 L22 8 L12 13 Z M2 12 L12 17 L22 12 M2 16 L12 21 L22 16",
+            Self::Folder => {
+                "M3 18 V5 Q3 4 4 4 H9 L12 7 H20 Q21 7 21 8 V18 Q21 20 19 20 H5 Q3 20 3 18 Z"
+            }
             Self::MoveProject => {
                 "M3 18 V5 Q3 4 4 4 H9 L12 7 H20 Q21 7 21 8 V18 Q21 20 19 20 H5 Q3 20 3 18 Z M8 13 H16 M13 10 L16 13 L13 16"
             }
@@ -229,6 +233,7 @@ mod tests {
             Down,
             Add,
             Bin,
+            Folder,
             MoveProject,
             Swap,
             Edit,

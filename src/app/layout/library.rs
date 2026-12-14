@@ -1,6 +1,6 @@
-use xilem::view::text_input;
+use xilem::{masonry::properties::AutoHideScrollBar, view::text_input};
 
-use crate::workspace::Purpose;
+use crate::workspace::{Location, Purpose};
 
 use super::*;
 
@@ -34,45 +34,211 @@ fn folder(app: &App) -> impl WidgetView<App> + use<> {
     .gap(5.px())
 }
 
+fn folder_row(
+    name: String,
+    selected: bool,
+    project_count: Option<usize>,
+) -> impl WidgetView<App> + use<> {
+    let pick_name = name.clone();
+    let count_text = project_count.and_then(|n| match n {
+        0 => None,
+        1 => Some("1 project".to_owned()),
+        _ => Some(format!("{n} projects")),
+    });
+    button(
+        flex_row((
+            sized_box(icons::tinted(
+                Icon::Folder,
+                "Folder",
+                if selected { accent() } else { MUTED },
+            ))
+            .dims(16.px()),
+            label(name)
+                .text_size(13.)
+                .color(if selected { accent() } else { FG })
+                .line_break_mode(LineBreaking::Clip)
+                .flex(1.),
+            count_text.map(|text| label(text).text_size(11.).color(MUTED)),
+            if selected {
+                label("Current ✓")
+                    .text_size(11.)
+                    .color(accent())
+                    .padding(Padding::from_vh(2.px(), 6.px()))
+                    .background_color(accent().with_alpha(0.14))
+                    .corner_radius(4.px())
+                    .boxed()
+            } else {
+                label("Select ›").text_size(11.5).color(MUTED).boxed()
+            },
+        ))
+        .gap(8.px()),
+        move |a: &mut App| {
+            a.io.library.folder = pick_name.clone();
+            a.io.destinations.folders = None;
+            a.notice.clear();
+        },
+    )
+    .height(38.px())
+    .padding(Padding::from_vh(5.px(), 10.px()))
+    .background_color(if selected {
+        selected_bg()
+    } else {
+        Color::TRANSPARENT
+    })
+    .border(
+        if selected {
+            accent().with_alpha(0.65)
+        } else {
+            Color::TRANSPARENT
+        },
+        1.px(),
+    )
+    .corner_radius(7.px())
+}
+
 pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use<> {
+    let private = app.io.library.private;
+    let count_badge = match names.len() {
+        0 => "Empty".to_owned(),
+        1 => "1 folder".to_owned(),
+        n => format!("{n} folders"),
+    };
     let rows = names
         .iter()
         .map(|name| {
             let selected = app.io.library.folder == *name;
-            let name = name.clone();
-            control(name.clone(), selected, move |a| {
-                a.io.library.folder = name.clone();
-                a.io.destinations.folders = None;
-            })
+            let count = (!private).then(|| {
+                app.collection
+                    .catalog
+                    .entries
+                    .iter()
+                    .filter(|entry| {
+                        matches!(
+                            &entry.location,
+                            Location::Named {
+                                folder,
+                                private: false,
+                                ..
+                            } if folder == name
+                        )
+                    })
+                    .count()
+            });
+            folder_row(name.clone(), selected, count)
         })
         .collect::<Vec<_>>();
+
+    let list_height = (names.len().clamp(1, 6) as f64 * 42. + 14.).min(266.);
+    let well = if names.is_empty() {
+        sized_box(
+            flex_col((
+                FlexSpacer::Flex(1.),
+                label("No folders yet").text_size(13.5).color(FG),
+                label("Create your first in-app folder below.")
+                    .text_size(12.)
+                    .color(MUTED),
+                FlexSpacer::Flex(1.),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .gap(4.px())
+            .padding(14.px()),
+        )
+        .height(92.px())
+        .background_color(recessed_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(9.px())
+        .boxed()
+    } else {
+        sized_box(
+            portal(
+                flex_col(rows)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .gap(4.px())
+                    .padding(Padding {
+                        left: 6.px(),
+                        top: 6.px(),
+                        right: 10.px(),
+                        bottom: 6.px(),
+                    }),
+            )
+            .constrain_horizontal(true)
+            .prop(AutoHideScrollBar(true)),
+        )
+        .height(list_height.px())
+        .background_color(recessed_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(9.px())
+        .boxed()
+    };
+
     dialog(
         flex_col((
-            label(if app.io.library.private {
-                "Private folders"
+            flex_row((
+                sized_box(icons::tinted(Icon::Folder, "Insomnia folders", accent())).dims(18.px()),
+                label(if private {
+                    "Private folders"
+                } else {
+                    "Insomnia folders"
+                })
+                .text_size(17.)
+                .color(FG),
+                label(count_badge)
+                    .text_size(11.)
+                    .color(MUTED)
+                    .padding(Padding::from_vh(2.px(), 7.px()))
+                    .background_color(recessed_bg())
+                    .border(hairline(), 1.px())
+                    .corner_radius(5.px()),
+                FlexSpacer::Flex(1.),
+                button(label("← Back").text_size(12.).color(FG), |a: &mut App| {
+                    a.io.destinations.folders = None;
+                    a.notice.clear();
+                })
+                .height(28.px())
+                .padding(Padding::from_vh(4.px(), 10.px()))
+                .background_color(raised_bg())
+                .border(hairline(), 1.px())
+                .corner_radius(6.px()),
+            ))
+            .gap(7.px()),
+            label(if private {
+                "Stored inside Insomnia's private library — hidden from Home and separate from your PC folders."
             } else {
-                "Insomnia folders"
+                "Stored inside Insomnia's app library — separate from your PC folders."
             })
-            .text_size(18.)
-            .color(FG),
-            label("Type a new folder name in the save form to create it.")
-                .text_size(12.)
-                .color(MUTED),
-            names
-                .is_empty()
-                .then(|| label("No folders here yet.").text_size(13.).color(FG)),
-            (!names.is_empty()).then(|| {
-                sized_box(
-                    portal(
-                        flex_col(rows)
-                            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                            .gap(4.px()),
-                    )
-                    .constrain_horizontal(true),
-                )
-                .height((names.len().min(7) as f64 * 36.).px())
+            .text_size(12.)
+            .color(MUTED)
+            .line_break_mode(LineBreaking::WordWrap),
+            well,
+            flex_col((
+                label("Or use a new folder name").text_size(12.).color(MUTED),
+                flex_row((
+                    text_input(app.io.library.folder.clone(), |a: &mut App, name| {
+                        a.io.library.folder = name;
+                    })
+                    .placeholder("e.g. Characters, Studies")
+                    .flex(1.),
+                    control("Use folder", true, |a| {
+                        let folder = a.io.library.folder.trim().to_owned();
+                        match Location::named(&folder, "x", a.io.library.private, false) {
+                            Ok(_) => {
+                                a.io.library.folder = folder;
+                                a.io.destinations.folders = None;
+                                a.notice.clear();
+                            }
+                            Err(msg) => a.notice = msg.into(),
+                        }
+                    }),
+                ))
+                .gap(6.px()),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(5.px()),
+            (!app.notice.is_empty()).then(|| {
+                label(app.notice.chars().take(58).collect::<String>())
+                    .text_size(12.)
+                    .color(accent())
             }),
-            control("Back", false, |a| a.io.destinations.folders = None),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(10.px()),
