@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use masonry_winit::app::MasonryState;
 use xilem::winit::error::EventLoopError;
 use xilem::winit::event_loop::DeviceEvents;
