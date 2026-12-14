@@ -72,8 +72,8 @@ fn render_workspace_offscreen() {
                 app.editor.session.cancel_finish();
             }
             if app.layer_ui.brushes_open {
-                app.shelf.open();
-                app.previews.prepare(&app.shelf);
+                app.brushes.shelf.open();
+                app.brushes.previews.prepare(&app.brushes.shelf);
             }
             match name {
                 "finish" => {
@@ -117,6 +117,7 @@ fn render_workspace_offscreen() {
                     app.dispatch(QuickKeys);
                     app.open_macro(None);
                     let index = app
+                        .brushes
                         .shelf
                         .entries()
                         .iter()
@@ -177,7 +178,7 @@ fn render_workspace_offscreen() {
                 let pad = pen::pad_bounds(&root);
                 pen::draw_trials(&mut root, pad, scale);
                 pump(&mut root, &mut app, true);
-                assert_eq!(app.test_pad.calibration.count(), 3);
+                assert_eq!(app.brushes.test_pad.calibration.count(), 3);
             }
             if name == "slider" {
                 let rect = geometry::first_track(root.get_subwindow_root(0));

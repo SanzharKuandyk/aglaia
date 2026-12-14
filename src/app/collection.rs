@@ -38,7 +38,7 @@ impl App {
         // Startup I/O must never replace an action taken while the worker loaded.
         if !starting
             || self.page != Page::Home
-            || self.pending.is_some()
+            || self.io.pending.is_some()
             || !matches!(self.overlay, Overlay::None)
             || self.dirty()
         {
@@ -59,7 +59,7 @@ impl App {
         if !self.collection.ready {
             return;
         }
-        if self.jobs.as_ref().is_some_and(|tx| {
+        if self.io.jobs.as_ref().is_some_and(|tx| {
             tx.send(Request::WriteCatalog(self.collection.catalog.encode()))
                 .is_ok()
         }) {
@@ -78,7 +78,7 @@ impl App {
     }
 
     pub(super) fn confirm_removal(&mut self) {
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             return;
         }
         match &self.overlay {
@@ -90,7 +90,7 @@ impl App {
                     entry.hidden = true;
                 }
                 self.collection.reset_view();
-                self.home_preview = false;
+                self.io.home_preview = false;
                 self.overlay = Overlay::None;
                 self.store_catalog();
             }
@@ -104,15 +104,16 @@ impl App {
             .entries
             .retain(|e| !e.location.same_file(location));
         if self
+            .io
             .target
             .as_ref()
             .is_some_and(|target| target.same_file(location))
         {
             // Keep the open drawing recoverable. Even revision zero now needs
             // a save, and Ctrl+S must never recreate a deleted project silently.
-            self.target = None;
-            self.saved_revision = None;
-            self.home_preview = false;
+            self.io.target = None;
+            self.io.saved_revision = None;
+            self.io.home_preview = false;
             self.notice = "File deleted. The open canvas is now unsaved.".into();
         }
         if matches!(self.overlay, Overlay::RemoveProject(_)) {
@@ -130,16 +131,21 @@ impl App {
             .find(|e| &e.location == location)
         {
             entry.hidden = !entry.hidden;
-            self.home_preview = false;
+            self.io.home_preview = false;
             self.store_catalog();
         }
     }
 
     pub(super) fn open_project(&mut self, location: Location) {
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             return;
         }
-        if self.target.as_ref().is_some_and(|t| t.same_file(&location)) {
+        if self
+            .io
+            .target
+            .as_ref()
+            .is_some_and(|t| t.same_file(&location))
+        {
             self.page = Page::Canvas;
             return;
         }
@@ -150,7 +156,7 @@ impl App {
             template,
         } = location
         {
-            self.library = Library {
+            self.io.library = Library {
                 folder,
                 name,
                 private,
@@ -163,30 +169,30 @@ impl App {
     }
 
     pub(super) fn prepare_library(&mut self) {
-        self.destinations.folders = None;
-        self.library = Library::default();
+        self.io.destinations.folders = None;
+        self.io.library = Library::default();
         if let Some((folder, private)) = &self.collection.catalog.last_folder {
-            self.library.folder = folder.clone();
-            self.library.private = *private;
+            self.io.library.folder = folder.clone();
+            self.io.library.private = *private;
         }
         if self.is_private() {
-            self.library.private = true;
+            self.io.library.private = true;
         }
         if let Some(Location::Named {
             folder,
             name,
             private,
             ..
-        }) = &self.target
+        }) = &self.io.target
         {
-            self.library.folder = folder.clone();
-            self.library.name = name.clone();
-            self.library.private = *private;
+            self.io.library.folder = folder.clone();
+            self.io.library.name = name.clone();
+            self.io.library.private = *private;
         }
     }
 
     pub(super) fn edit_project(&mut self, source: Option<Location>) {
-        if self.pending.is_some() || self.editor.busy() {
+        if self.io.pending.is_some() || self.editor.busy() {
             return;
         }
         self.notice.clear();
@@ -202,15 +208,15 @@ impl App {
                 private,
                 ..
             }) => {
-                self.library.folder = folder.clone();
-                self.library.name = name.clone();
-                self.library.private = *private;
+                self.io.library.folder = folder.clone();
+                self.io.library.name = name.clone();
+                self.io.library.private = *private;
             }
             _ => {
                 if source.is_some() || self.collection.catalog.last_folder.is_none() {
-                    self.library.private = self.is_private() && source.is_none();
+                    self.io.library.private = self.is_private() && source.is_none();
                 }
-                self.library.name = if self.target == source {
+                self.io.library.name = if self.io.target == source {
                     self.editor.session.document.name.clone()
                 } else {
                     String::new()
@@ -224,10 +230,10 @@ impl App {
         let Overlay::Project(source) = &self.overlay else {
             return;
         };
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             return;
         }
-        let lib = &self.library;
+        let lib = &self.io.library;
         let to = match Location::named(&lib.folder, &lib.name, lib.private, false) {
             Ok(target) => target,
             Err(msg) => {
@@ -247,8 +253,13 @@ impl App {
     }
 
     pub(super) fn relocated(&mut self, from: Location, to: Location) {
-        if self.target.as_ref().is_some_and(|loc| loc.same_file(&from)) {
-            self.target = Some(to.clone());
+        if self
+            .io
+            .target
+            .as_ref()
+            .is_some_and(|loc| loc.same_file(&from))
+        {
+            self.io.target = Some(to.clone());
             if let Location::Named { name, .. } = &to {
                 self.editor.session.document.name = name.clone();
             }
@@ -287,7 +298,7 @@ mod tests {
 
         let mut app = App::launch();
         let (tx, mut rx) = unbounded_channel();
-        app.jobs = Some(tx);
+        app.io.jobs = Some(tx);
         app.display.current.startup = Startup::Recent;
         let mut catalog = Catalog::default();
         catalog.visit(&Location::Quick, None);
@@ -312,15 +323,15 @@ mod tests {
         app.dispatch(Command::NewLayer);
         let old = Location::Quick;
         let new = Location::named("Ink", "Scale", false, false).unwrap();
-        app.target = Some(old.clone());
+        app.io.target = Some(old.clone());
         app.relocated(old, new.clone());
         assert!(app.dirty());
         assert_eq!(app.editor.session.document.name, "Scale");
-        assert_eq!(app.target, Some(new));
+        assert_eq!(app.io.target, Some(new));
         app.dispatch(Command::Undo);
         assert!(!app.dirty());
-        app.target = None;
+        app.io.target = None;
         app.dispatch(Command::Library);
-        assert_eq!(app.library.folder, "Ink");
+        assert_eq!(app.io.library.folder, "Ink");
     }
 }

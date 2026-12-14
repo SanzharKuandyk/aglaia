@@ -257,7 +257,7 @@ fn exercise_ui(timed: bool) {
         );
         let bounds = Rect::new(0., 0., width as f64, height as f64);
         pump_step(&mut root, &mut app, true);
-        assert_eq!(app.compact, width < 850);
+        assert_eq!(app.viewport.compact, width < 850);
         let mut controls = vec![];
         inspect(root.get_subwindow_root(0), bounds, &mut controls);
         let area = controls
@@ -284,8 +284,8 @@ fn exercise_ui(timed: bool) {
                 .center();
             drag(&mut root, next, next);
             pump(&mut root, &mut app);
-            assert_eq!(app.shelf.dock_category(), Some(Category::Ink));
-            assert_eq!(app.shelf.active().name, "Pencil");
+            assert_eq!(app.brushes.shelf.dock_category(), Some(Category::Ink));
+            assert_eq!(app.brushes.shelf.active().name, "Pencil");
             controls.clear();
             inspect(root.get_subwindow_root(0), bounds, &mut controls);
             assert!(controls.iter().any(|(name, _)| name == "G-Pen"));
@@ -397,7 +397,7 @@ fn exercise_ui(timed: bool) {
                 assert!(matches!(app.overlay, Overlay::None));
             }
             if command == Studio {
-                app.test_pad.manual = true;
+                app.brushes.test_pad.manual = true;
                 pump(&mut root, &mut app);
                 controls.clear();
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
@@ -418,7 +418,7 @@ fn exercise_ui(timed: bool) {
                 assert!(controls.iter().any(|(name, _)| name == "Replay"));
             }
             if command == Home {
-                app.home_preview = true;
+                app.io.home_preview = true;
                 pump(&mut root, &mut app);
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
             }
@@ -440,6 +440,7 @@ fn exercise_ui(timed: bool) {
                     .filter(|(name, b)| name == "Pressure stroke" && b.height() > 45.)
                     .collect::<Vec<_>>();
                 let expected = app
+                    .brushes
                     .shelf
                     .filtered()
                     .take(crate::brush::Shelf::PAGE_SIZE)
@@ -451,7 +452,7 @@ fn exercise_ui(timed: bool) {
                 let pencil = samples[0].1.center();
                 drag(&mut root, pencil, pencil);
                 pump(&mut root, &mut app);
-                assert_eq!(app.shelf.active().name, "Pencil");
+                assert_eq!(app.brushes.shelf.active().name, "Pencil");
                 assert!(app.layer_ui.brushes_open);
                 controls.clear();
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
@@ -463,8 +464,8 @@ fn exercise_ui(timed: bool) {
                     .center();
                 drag(&mut root, hair, hair);
                 pump(&mut root, &mut app);
-                assert_eq!(app.shelf.category, Some(Category::Hair));
-                assert_eq!(app.shelf.active().name, "Pencil");
+                assert_eq!(app.brushes.shelf.category, Some(Category::Hair));
+                assert_eq!(app.brushes.shelf.active().name, "Pencil");
                 controls.clear();
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
                 let silk = controls
@@ -475,8 +476,8 @@ fn exercise_ui(timed: bool) {
                     .center();
                 drag(&mut root, silk, silk);
                 pump(&mut root, &mut app);
-                assert_eq!(app.shelf.active().name, "Silk threads");
-                assert_eq!(app.shelf.dock_category(), Some(Category::Hair));
+                assert_eq!(app.brushes.shelf.active().name, "Silk threads");
+                assert_eq!(app.brushes.shelf.dock_category(), Some(Category::Hair));
                 assert!(matches!(app.overlay, Overlay::None));
             }
         }

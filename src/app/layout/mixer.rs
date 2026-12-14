@@ -5,7 +5,7 @@ const VARIANT_NAMES: [&str; 7] = ["Deep", "Shade", "Cool", "Ink", "Warm", "Light
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let [r, g, b, _] = app.editor.session.brush.ink;
     let ink = [r, g, b];
-    let [r, g, b, _] = app.secondary;
+    let [r, g, b, _] = app.color.secondary;
     let secondary = [r, g, b];
     let channels = ["Red", "Green", "Blue"]
         .into_iter()
@@ -29,6 +29,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .collect::<Vec<_>>();
 
     let swatches = app
+        .color
         .palette
         .into_iter()
         .enumerate()
@@ -36,14 +37,14 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             swatch(
                 (index + 1).to_string(),
                 rgb,
-                rgb == ink && !app.store_swatch,
+                rgb == ink && !app.color.store_swatch,
                 move |app| {
-                    if app.store_swatch {
+                    if app.color.store_swatch {
                         let [r, g, b, _] = app.editor.session.brush.ink;
-                        app.palette[index] = [r, g, b];
-                        app.store_swatch = false;
+                        app.color.palette[index] = [r, g, b];
+                        app.color.store_swatch = false;
                     } else {
-                        set_ink(app, app.palette[index]);
+                        set_ink(app, app.color.palette[index]);
                     }
                 },
             )
@@ -79,13 +80,13 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 flex_row((
                     label("Session swatches").text_size(14.).color(FG),
                     FlexSpacer::Flex(1.),
-                    app.store_swatch.then(|| {
+                    app.color.store_swatch.then(|| {
                         label("Choose a slot to replace")
                             .text_size(12.)
                             .color(accent())
                     }),
-                    control("Store ink", app.store_swatch, |app| {
-                        app.store_swatch = !app.store_swatch;
+                    control("Store ink", app.color.store_swatch, |app| {
+                        app.color.store_swatch = !app.color.store_swatch;
                     }),
                 ))
                 .gap(8.px()),
@@ -96,7 +97,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             FlexSpacer::Flex(1.),
             flex_row((
                 control("Swap colors", false, |app| {
-                    std::mem::swap(&mut app.secondary, &mut app.editor.session.brush.ink);
+                    std::mem::swap(&mut app.color.secondary, &mut app.editor.session.brush.ink);
                 }),
                 FlexSpacer::Flex(1.),
                 label("Esc").text_size(12.).color(MUTED),

@@ -123,7 +123,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .gap(6.px()),
         flex_row(months),
-        sized_box(calendar).height(if app.compact || app.short {
+        sized_box(calendar).height(if app.viewport.compact || app.viewport.short {
             58.px()
         } else {
             102.px()
@@ -138,7 +138,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(5.px())
-    .padding(if app.compact || app.short {
+    .padding(if app.viewport.compact || app.viewport.short {
         10.px()
     } else {
         14.px()

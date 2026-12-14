@@ -71,7 +71,7 @@ fn paste_commands_route_to_separate_destinations_and_drag_in_window_coordinates(
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     let mut app = App::new();
     let (tx, mut rx) = unbounded_channel();
-    app.jobs = Some(tx);
+    app.io.jobs = Some(tx);
     let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), 1.5, runtime);
     pump(&mut root, &mut app, true);
     paste(&mut root, false);

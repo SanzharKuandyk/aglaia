@@ -171,8 +171,8 @@ pub(super) fn measure(
         println!("key {key}, {count} rebuilds, {:?}", start.elapsed());
     }
     app.dispatch(Brushes);
-    for page in 0..app.shelf.pages() {
-        app.shelf.page = page;
+    for page in 0..app.brushes.shelf.pages() {
+        app.brushes.shelf.page = page;
         let start = Instant::now();
         pump(root, app, true);
         println!("brush library page {}, {:?}", page + 1, start.elapsed());

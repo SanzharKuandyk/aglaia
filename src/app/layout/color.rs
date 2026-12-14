@@ -136,7 +136,7 @@ impl Wheel {
         use crate::app::ColorDrag;
         use PointerAreaAction::*;
         if locked(a) || matches!(action, Cancelled) {
-            a.color_drag = None;
+            a.color.drag = None;
             return;
         }
         let (Pressed { point, .. } | Moved { point, .. } | Released { point, .. }) = action else {
@@ -144,7 +144,7 @@ impl Wheel {
         };
         let delta = point - self.center;
         if matches!(action, Pressed { .. }) {
-            a.color_drag = if (delta.hypot() - self.radius).abs() <= Self::HIT_RADIUS {
+            a.color.drag = if (delta.hypot() - self.radius).abs() <= Self::HIT_RADIUS {
                 Some(ColorDrag::Hue)
             } else if self.square.inflate(3., 3.).contains(point) {
                 Some(ColorDrag::Tone)
@@ -152,8 +152,12 @@ impl Wheel {
                 None
             };
         }
-        let mut color = Hsv::from_ink(a.editor.session.brush.ink, a.last_hue, a.last_saturation);
-        match a.color_drag {
+        let mut color = Hsv::from_ink(
+            a.editor.session.brush.ink,
+            a.color.last_hue,
+            a.color.last_saturation,
+        );
+        match a.color.drag {
             Some(ColorDrag::Hue) if delta.hypot() > 0.1 => {
                 color.h = (delta.atan2() / TAU).rem_euclid(1.)
             }
@@ -163,11 +167,11 @@ impl Wheel {
             }
             _ => {}
         }
-        a.last_hue = color.h;
-        a.last_saturation = color.s;
+        a.color.last_hue = color.h;
+        a.color.last_saturation = color.s;
         a.editor.session.brush.ink = color.ink();
         if matches!(action, Released { .. }) {
-            a.color_drag = None
+            a.color.drag = None
         }
     }
 }
@@ -184,12 +188,13 @@ pub(super) fn picker(
 ) -> impl WidgetView<App> + use<> {
     let ink = app.editor.session.brush.ink;
     let [r, g, b, _] = ink;
-    let value = Hsv::from_ink(ink, app.last_hue, app.last_saturation);
+    let value = Hsv::from_ink(ink, app.color.last_hue, app.color.last_saturation);
     let wheel = Wheel::new(width, height);
-    let count = app.palette.len() as f64;
+    let count = app.color.palette.len() as f64;
     let swatch_gap = (width - count * SWATCH) / (count - 1.);
     let input = PointerAreaView::new(move |a: &mut App, action| wheel.update(a, action));
     let swatches = app
+        .color
         .palette
         .into_iter()
         .map(|[r, g, b]| {

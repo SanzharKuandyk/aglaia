@@ -185,7 +185,11 @@ fn geometry(app: &App) -> (Size, Point, Size) {
     let size = app
         .reference
         .dimensions
-        .unwrap_or(if app.compact { MIN_CARD } else { DEFAULT_CARD })
+        .unwrap_or(if app.viewport.compact {
+            MIN_CARD
+        } else {
+            DEFAULT_CARD
+        })
         .clamp(MIN_CARD, available);
     let free = available.to_vec2() - size.to_vec2();
     let origin = app
@@ -339,7 +343,7 @@ pub(super) fn card(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn dialog_ready(app: &App) -> bool {
-    matches!(app.overlay, Overlay::Reference) && app.pending.is_none()
+    matches!(app.overlay, Overlay::Reference) && app.io.pending.is_none()
 }
 
 fn pin(app: &mut App) {
@@ -356,7 +360,7 @@ fn pin(app: &mut App) {
 }
 
 pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
-    let loading = app.pending.is_some();
+    let loading = app.io.pending.is_some();
     let notice = if loading {
         "Reading reference…".to_owned()
     } else {

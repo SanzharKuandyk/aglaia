@@ -16,26 +16,29 @@ const SLIDER_HEIGHT: f64 = 28.;
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let layout = app.layout_spec();
     let dock_width = f64::from(layout.width);
-    let visible = app.show_inspector && !app.focus_mode;
-    let docked = visible && !app.compact;
-    let reference = (app.reference.visible && !app.focus_mode && app.reference.image.is_some())
-        .then(|| {
-            let (size, at) = reference::bounds(app);
-            sized_box(reference::card(app))
-                .dims((size.width.px(), size.height.px()))
-                .padding(8.px())
-                .alignment(at)
-        });
-    let brushes = (app.layer_ui.brushes_open && !app.focus_mode && !locked(app)).then(|| {
-        sized_box(studio::grid(app))
-            .dims((Dim::MaxContent, Dim::MaxContent))
+    let visible = app.viewport.show_inspector && !app.viewport.focus_mode;
+    let docked = visible && !app.viewport.compact;
+    let reference = (app.reference.visible
+        && !app.viewport.focus_mode
+        && app.reference.image.is_some())
+    .then(|| {
+        let (size, at) = reference::bounds(app);
+        sized_box(reference::card(app))
+            .dims((size.width.px(), size.height.px()))
             .padding(8.px())
-            .alignment(if layout.left {
-                UnitPoint::TOP_RIGHT
-            } else {
-                UnitPoint::TOP_LEFT
-            })
+            .alignment(at)
     });
+    let brushes =
+        (app.layer_ui.brushes_open && !app.viewport.focus_mode && !locked(app)).then(|| {
+            sized_box(studio::grid(app))
+                .dims((Dim::MaxContent, Dim::MaxContent))
+                .padding(8.px())
+                .alignment(if layout.left {
+                    UnitPoint::TOP_RIGHT
+                } else {
+                    UnitPoint::TOP_LEFT
+                })
+        });
     let rendering = (visible && app.layer_ui.blend_open && !locked(app)).then(|| {
         sized_box(blend::menu(app))
             .dims((Dim::MaxContent, Dim::MaxContent))
@@ -46,7 +49,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 UnitPoint::BOTTOM_RIGHT
             })
     });
-    let finishing = (!app.focus_mode && !locked(app))
+    let finishing = (!app.viewport.focus_mode && !locked(app))
         .then(|| finish::panel(app))
         .flatten()
         .map(|panel| {
@@ -60,8 +63,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 })
         });
     let center = flex_col((
-        (!app.focus_mode).then(|| context(app)),
-        (!app.focus_mode).then(|| {
+        (!app.viewport.focus_mode).then(|| context(app)),
+        (!app.viewport.focus_mode).then(|| {
             sized_box(label(""))
                 .height(1.px())
                 .background_color(hairline())
@@ -71,7 +74,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 &app.editor,
                 app.pen.settings.touch,
                 app.display.current,
-                Some(app.document_generation),
+                Some(app.io.generation),
                 app.layer_ui.blend_preview,
                 app.layer_ui.value_check,
             ),
@@ -90,13 +93,13 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .background_color(hairline())
     };
     let area = flex_row((
-        (!app.focus_mode && !layout.left).then(|| tools(app)),
-        (!app.focus_mode && !layout.left).then(rail_edge),
+        (!app.viewport.focus_mode && !layout.left).then(|| tools(app)),
+        (!app.viewport.focus_mode && !layout.left).then(rail_edge),
         (docked && layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
         center.flex(1.),
         (docked && !layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
-        (!app.focus_mode && layout.left).then(rail_edge),
-        (!app.focus_mode && layout.left).then(|| tools(app)),
+        (!app.viewport.focus_mode && layout.left).then(rail_edge),
+        (!app.viewport.focus_mode && layout.left).then(|| tools(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
@@ -119,7 +122,7 @@ fn divider() -> impl WidgetView<App> {
 }
 
 fn tools(app: &App) -> impl WidgetView<App> + use<> {
-    let key = |cmd: Command| app.keys.binding(cmd).chord.clone();
+    let key = |cmd: Command| app.shortcuts.map.binding(cmd).chord.clone();
     let tool = |cmd: Command, tool, glyph, desc: &'static str| {
         let on = app.editor.tool() == tool
             || (tool == Tool::Line && matches!(app.editor.tool(), Tool::Rectangle | Tool::Ellipse));
@@ -154,7 +157,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
     let ink = hinted(
         button(
             sized_box(zstack((
-                swatch(app.secondary, UnitPoint::BOTTOM_RIGHT),
+                swatch(app.color.secondary, UnitPoint::BOTTOM_RIGHT),
                 swatch(app.editor.session.brush.ink, UnitPoint::TOP_LEFT),
             )))
             .dims(32.px()),
@@ -216,7 +219,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
         FlexSpacer::Flex(1.),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(if app.short { 1.px() } else { 4.px() })
+    .gap(if app.viewport.short { 1.px() } else { 4.px() })
     .padding(Padding::from_vh(5.px(), 4.5.px()))
     .width((RAIL_WIDTH - 1.).px())
     .background_color(panel_bg())
@@ -248,18 +251,18 @@ fn history_button(
 // The inspector floats on small windows. Size the controls from the space
 // actually left over, including when a saved layout changes the dock width.
 fn strip_width(app: &App) -> f64 {
-    let dock = if app.show_inspector && !app.compact {
+    let dock = if app.viewport.show_inspector && !app.viewport.compact {
         f64::from(app.layout_spec().width)
     } else {
         0.
     };
-    app.window_width - RAIL_WIDTH - dock
+    app.viewport.width - RAIL_WIDTH - dock
 }
 
 fn context(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
     let brush = s.brush;
-    let current = app.shelf.active();
+    let current = app.brushes.shelf.active();
     let available = strip_width(app);
     let labels = available >= 650.;
     let spacious = available >= 970.;
@@ -315,7 +318,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         .padding(Padding::from_vh(4.px(), 8.px()))
         .border_width(0.px())
     };
-    let options = if app.picking_layer {
+    let options = if app.layer_ui.picking_layer {
         flex_row((
             label("Click artwork to pick its layer")
                 .text_size(12.)
@@ -406,7 +409,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         .boxed()
     } else if tool == Tool::Object {
         flex_row((
-            (!app.narrow || s.selected_path().is_none())
+            (!app.viewport.narrow || s.selected_path().is_none())
                 .then(|| tab("Pick layer", false, PickLayer)),
             s.selected_path()
                 .is_some()
@@ -619,14 +622,14 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
 pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
     let s = &app.editor.session;
     let camera = &app.editor.canvas;
-    let key = |cmd| app.keys.binding(cmd).chord.as_str();
+    let key = |cmd| app.shortcuts.map.binding(cmd).chord.as_str();
     let notice = feedback(app);
     let message = !notice.is_empty();
     let hint = if message {
         notice
-    } else if app.compact || s.selection.is_some() {
+    } else if app.viewport.compact || s.selection.is_some() {
         String::new()
-    } else if app.held_key.is_some() {
+    } else if app.shortcuts.held.is_some() {
         format!("Release to resume {:?}", s.tool)
     } else if s.tool == Tool::Fill {
         format!(
@@ -664,7 +667,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
         label(format!("{:?}", app.editor.tool()))
             .text_size(12.)
             .color(accent()),
-        (!app.narrow).then(|| {
+        (!app.viewport.narrow).then(|| {
             label(format!(
                 " /   {kind}   /   {}",
                 layer.chars().take(15).collect::<String>()
@@ -682,7 +685,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
         s.selection
             .is_some()
             .then(|| tab("Deselect", true, Deselect)),
-        (!app.compact).then(|| FlexSpacer::Fixed(12.px())),
+        (!app.viewport.compact).then(|| FlexSpacer::Fixed(12.px())),
         label(hint)
             .text_size(12.)
             .color(if message { accent() } else { MUTED })
@@ -691,7 +694,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
         tab(
             if s.document.frame.infinite {
                 "∞ Frame".to_owned()
-            } else if app.narrow {
+            } else if app.viewport.narrow {
                 "Size".into()
             } else {
                 format!("{} × {}", s.document.width, s.document.height)
@@ -711,7 +714,7 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
             Straighten,
         ),
         hinted(tab("Flip", camera.mirrored, Mirror), "Flip view", {
-            let chord = &app.keys.binding(Mirror).chord;
+            let chord = &app.shortcuts.map.binding(Mirror).chord;
             if chord.is_empty() {
                 "Mirror canvas horizontally".to_owned()
             } else {

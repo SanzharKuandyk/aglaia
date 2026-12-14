@@ -102,11 +102,11 @@ pub(super) fn preview(
         .border(outline, 1.px())
         .corner_radius(6.px());
         resize_observer(
-            move |a: &mut App, size| a.panel_heights[panel as usize] = size.height,
+            move |a: &mut App, size| a.viewport.panel_heights[panel as usize] = size.height,
             zstack((
                 surface,
                 PointerAreaView::new(move |a: &mut App, event| {
-                    pointer(a, panel, a.panel_heights, gap, event)
+                    pointer(a, panel, a.viewport.panel_heights, gap, event)
                 })
                 .with_icon(CursorIcon::Grab),
             )),

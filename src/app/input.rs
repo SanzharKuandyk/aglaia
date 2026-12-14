@@ -12,7 +12,10 @@ impl App {
     pub(super) fn canvas_pointer(&mut self, action: PointerAreaAction, practice: bool) {
         if let PointerAreaAction::Pressed { point, .. } = action {
             self.notice.clear();
-            if !practice && self.held_key.is_none() && std::mem::take(&mut self.picking_layer) {
+            if !practice
+                && self.shortcuts.held.is_none()
+                && std::mem::take(&mut self.layer_ui.picking_layer)
+            {
                 let at = self.editor.canvas.document_point(point);
                 self.notice = match self.editor.session.pick_layer(at) {
                     Ok(()) => self.editor.session.current_layer().name.clone(),
@@ -32,7 +35,7 @@ impl App {
                 && self.editor.session.floating().is_none()
                 && self.editor.session.fill_options.mode == FillMode::Bucket
             {
-                if self.pending.is_some() {
+                if self.io.pending.is_some() {
                     self.notice = "Wait for save before filling".into();
                     return;
                 }
@@ -59,7 +62,7 @@ impl App {
         if let Err(error) = result {
             self.notice = error.into()
         } else if let Some(region) = enclose {
-            if self.pending.is_some() {
+            if self.io.pending.is_some() {
                 self.notice = "Wait for save before filling".into();
             } else {
                 match self.editor.session.prepare_enclose_fill(region) {
@@ -78,31 +81,31 @@ impl App {
     pub(super) fn event(&mut self, event: AppEvents) -> bool {
         match event {
             AppEvents::FocusChanged(false) => {
-                self.layer_drag = None;
+                self.layer_ui.drag = None;
                 self.layer_ui.close_blend();
                 self.hint = None;
-                self.prefix.clear();
-                self.picking_layer = false;
-                self.held_key = None;
-                self.home_preview = false;
+                self.shortcuts.prefix.clear();
+                self.layer_ui.picking_layer = false;
+                self.shortcuts.held = None;
+                self.io.home_preview = false;
                 self.collection.reset_view();
-                self.test_pad.cancel();
+                self.brushes.test_pad.cancel();
                 self.restore_pen_tool();
-                self.color_drag = None;
+                self.color.drag = None;
                 self.drawing_editor().cancel();
                 true
             }
             AppEvents::KeyboardEvent(e) if e.state == KeyState::Down => self.key(e),
-            AppEvents::KeyboardEvent(e) if self.held_key == Some(e.code) => {
+            AppEvents::KeyboardEvent(e) if self.shortcuts.held == Some(e.code) => {
                 self.drawing_editor().release();
-                self.held_key = None;
+                self.shortcuts.held = None;
                 true
             }
             // Releasing Ctrl while Space is still held drops HoldZoom back to HoldPan
             // instead of leaving drag-zoom stuck until Space lifts.
             AppEvents::KeyboardEvent(e)
                 if matches!(e.code, Code::ControlLeft | Code::ControlRight)
-                    && self.held_key == Some(Code::Space)
+                    && self.shortcuts.held == Some(Code::Space)
                     && self.drawing_editor().tool() == Tool::Zoom
                     && !self.drawing_editor().busy() =>
             {
@@ -128,7 +131,7 @@ impl App {
             self.layer_ui.brushes_open = false;
             return true;
         }
-        if self.layer_drag.is_some() {
+        if self.layer_ui.drag.is_some() {
             if e.key == Key::Named(NamedKey::Enter)
                 && matches!(self.overlay, Overlay::None)
                 && self.drawing_editor().session.floating().is_some()
@@ -139,7 +142,7 @@ impl App {
                 return true;
             }
             if e.key == Key::Named(NamedKey::Escape) {
-                self.layer_drag = None;
+                self.layer_ui.drag = None;
             }
             return true;
         }
@@ -156,23 +159,23 @@ impl App {
             }
         }
         if e.key == Key::Named(NamedKey::Escape) {
-            if !self.prefix.is_empty() {
-                self.prefix.clear();
+            if !self.shortcuts.prefix.is_empty() {
+                self.shortcuts.prefix.clear();
                 return true;
             }
-            if self.pending == Some(Command::Library) {
+            if self.io.pending == Some(Command::Library) {
                 return false;
             }
-            if self.destinations.folders.take().is_some() {
+            if self.io.destinations.folders.take().is_some() {
                 return true;
             }
-            if self.pending == Some(Command::Reference)
+            if self.io.pending == Some(Command::Reference)
                 && matches!(self.overlay, Overlay::Reference)
             {
                 return false;
             }
-            self.held_key = None;
-            self.picking_layer = false;
+            self.shortcuts.held = None;
+            self.layer_ui.picking_layer = false;
             self.notice.clear();
             if let Overlay::Keys(keys) = &mut self.overlay
                 && keys.back()
@@ -182,13 +185,13 @@ impl App {
             if matches!(self.overlay, Overlay::None) && !self.drawing_editor().busy() {
                 if self.page == Page::Settings {
                     self.page = Page::Canvas;
-                } else if self.focus_mode {
-                    self.focus_mode = false
-                } else if self.compact {
-                    self.show_inspector = false
+                } else if self.viewport.focus_mode {
+                    self.viewport.focus_mode = false
+                } else if self.viewport.compact {
+                    self.viewport.show_inspector = false
                 }
             }
-            self.test_pad.cancel();
+            self.brushes.test_pad.cancel();
             self.restore_pen_tool();
             self.overlay = Overlay::None;
             self.drawing_editor().cancel();
@@ -203,7 +206,7 @@ impl App {
                 // Pressing Ctrl while already holding Space upgrades HoldPan into HoldZoom.
                 if !e.repeat
                     && matches!(e.code, Code::ControlLeft | Code::ControlRight)
-                    && self.held_key == Some(Code::Space)
+                    && self.shortcuts.held == Some(Code::Space)
                     && self.drawing_editor().tool() == Tool::Hand
                     && !self.drawing_editor().busy()
                 {
@@ -212,17 +215,17 @@ impl App {
                     return true;
                 }
                 let Some(key) = chord(&e) else { return false };
-                if e.repeat && !self.prefix.is_empty() {
+                if e.repeat && !self.shortcuts.prefix.is_empty() {
                     return false;
                 }
-                let pending = !self.prefix.is_empty();
+                let pending = !self.shortcuts.prefix.is_empty();
                 let sequence = if pending && key != "Ctrl+K" {
-                    format!("{} {key}", self.prefix)
+                    format!("{} {key}", self.shortcuts.prefix)
                 } else {
                     key
                 };
-                self.prefix.clear();
-                if let Some(command) = self.keys.resolve(&sequence)
+                self.shortcuts.prefix.clear();
+                if let Some(command) = self.shortcuts.map.resolve(&sequence)
                     && (!e.repeat || matches!(command, Command::Smaller | Command::Larger))
                 {
                     let held = match command {
@@ -236,19 +239,19 @@ impl App {
                         if (self.page == Page::Canvas
                             || (self.page == Page::Training && self.practice.is_some()))
                             && !self.drawing_editor().busy()
-                            && self.held_key.is_none()
+                            && self.shortcuts.held.is_none()
                             && !self.pen.erasing()
                         {
                             self.drawing_editor().hold(tool);
-                            self.held_key = Some(e.code)
+                            self.shortcuts.held = Some(e.code)
                         }
                     } else {
                         self.dispatch(command);
                     }
                     true
                 } else {
-                    if !e.repeat && self.keys.pending(&sequence) {
-                        self.prefix = sequence;
+                    if !e.repeat && self.shortcuts.map.pending(&sequence) {
+                        self.shortcuts.prefix = sequence;
                         true
                     } else {
                         pending

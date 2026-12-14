@@ -236,7 +236,7 @@ fn quick_keys_captures_chords_through_the_native_widget_tree() {
     press(Key::Character("j".into()), &mut app);
     press(Key::Named(NamedKey::F6), &mut app);
     press(Key::Named(NamedKey::Enter), &mut app);
-    assert_eq!(app.keys.resolve("J F6"), Some(Eraser));
+    assert_eq!(app.shortcuts.map.resolve("J F6"), Some(Eraser));
     press(Key::Named(NamedKey::Escape), &mut app);
     press(Key::Character("j".into()), &mut app);
     assert_eq!(app.editor.tool(), Tool::Brush);

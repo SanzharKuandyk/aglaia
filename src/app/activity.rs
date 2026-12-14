@@ -98,7 +98,7 @@ impl App {
         if activity.pending {
             return;
         }
-        if activity.unsent > 0 && self.jobs.is_some() {
+        if activity.unsent > 0 && self.io.jobs.is_some() {
             if !activity.loaded {
                 if !activity.unavailable {
                     return;
@@ -109,6 +109,7 @@ impl App {
                     writeln!(text, "{date} {drawing} {training}").expect("writing to a string");
                 }
                 if self
+                    .io
                     .jobs
                     .as_ref()
                     .is_some_and(|tx| tx.send(Request::WriteActivity(text)).is_ok())

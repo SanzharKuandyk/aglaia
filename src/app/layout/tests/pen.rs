@@ -114,7 +114,7 @@ fn touch_reported_stylus_calibrates_and_draws_without_panning() {
     trials(&mut root, pad, 1., PointerType::Touch);
     pump(&mut root, &mut app, true);
     assert_eq!(app.pen.source, Some(PointerType::Pen));
-    assert_eq!(app.test_pad.calibration.count(), 3);
+    assert_eq!(app.brushes.test_pad.calibration.count(), 3);
     assert_eq!(app.pen.settings.touch, TouchMode::Navigate);
     let saved = app.pen.apply();
     app.pen.settings.touch = TouchMode::Navigate;
@@ -140,11 +140,11 @@ fn fit_pen_only_and_keep_edits_local_until_apply() {
     drag(&mut root, pad.center(), pad.center() + (50., 0.));
     pump(&mut root, &mut app, true);
     assert_eq!(app.pen.source, Some(PointerType::Mouse));
-    assert_eq!(app.test_pad.calibration.count(), 0);
+    assert_eq!(app.brushes.test_pad.calibration.count(), 0);
     draw_trials(&mut root, pad, 1.);
     pump(&mut root, &mut app, true);
     assert_eq!(app.pen.source, Some(PointerType::Pen));
-    assert_eq!(app.test_pad.calibration.count(), 3);
+    assert_eq!(app.brushes.test_pad.calibration.count(), 3);
     let mut controls = vec![];
     inspect(
         root.get_subwindow_root(0),

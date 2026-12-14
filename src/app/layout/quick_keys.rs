@@ -10,7 +10,7 @@ use crate::{
 use super::*;
 
 pub(super) fn content(app: &App, state: &Palette) -> Box<AnyWidgetView<App>> {
-    let width = (app.window_width - 32.).clamp(488., 760.);
+    let width = (app.viewport.width - 32.).clamp(488., 760.);
     if let Some(recording) = &state.capture {
         modal(width, Dim::MaxContent, capture(app, recording)).boxed()
     } else if let Some(draft) = &state.draft
@@ -177,14 +177,14 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
 }
 
 fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
-    let count = state.matches(&app.keys).count();
-    let per = Palette::rows(app.short);
+    let count = state.matches(&app.shortcuts.map).count();
+    let per = Palette::rows(app.viewport.short);
     let page = state.selected / per;
     let pages = count.div_ceil(per).max(1);
     let picking = state.picking;
-    let narrow = app.narrow;
+    let narrow = app.viewport.narrow;
     let mut rows: Vec<Box<AnyWidgetView<App>>> = state
-        .matches(&app.keys)
+        .matches(&app.shortcuts.map)
         .enumerate()
         .skip(page * per)
         .take(per)
@@ -290,7 +290,7 @@ fn tab_filter(name: &'static str, group: Group, selected: Group) -> impl WidgetV
 }
 
 fn capture(app: &App, recording: &Recording) -> impl WidgetView<App> + use<> {
-    let b = app.keys.binding(recording.command);
+    let b = app.shortcuts.map.binding(recording.command);
     let default = b.default;
     let recorded = recording
         .keys
@@ -366,7 +366,7 @@ fn editor(app: &App, draft: &MacroDraft) -> impl WidgetView<App> + use<> {
                 label(format!("{:02}", i + 1))
                     .text_size(12.)
                     .color(accent()),
-                label(app.keys.binding(cmd).label.clone())
+                label(app.shortcuts.map.binding(cmd).label.clone())
                     .text_size(13.)
                     .color(FG)
                     .line_break_mode(LineBreaking::Clip)

@@ -95,14 +95,15 @@ impl App {
             return;
         }
         let key = value.unwrap_or_else(|| recording.keys.join(" "));
-        match self.keys.rebind(recording.command, key) {
+        match self.shortcuts.map.rebind(recording.command, key) {
             Err(message) => self.notice = message,
             Ok(()) => {
                 let command = recording.command;
                 state.capture = None;
                 state.query.clear();
                 state.selected = self
-                    .keys
+                    .shortcuts
+                    .map
                     .matches("", state.group, false)
                     .position(|b| b.command == command)
                     .unwrap_or_default();
@@ -115,7 +116,7 @@ impl App {
     pub(super) fn open_macro(&mut self, command: Option<Command>) {
         let draft = command
             .map(|cmd| {
-                let binding = self.keys.binding(cmd);
+                let binding = self.shortcuts.map.binding(cmd);
                 MacroDraft {
                     editing: Some(cmd),
                     name: binding.label.clone(),
@@ -143,7 +144,7 @@ impl App {
         if draft.deleting
             && let Some(cmd) = draft.editing
         {
-            self.keys.remove_macro(cmd);
+            self.shortcuts.map.remove_macro(cmd);
             state.draft = None;
             state.filter(Group::Macros);
             self.store_keys();
@@ -151,14 +152,15 @@ impl App {
         }
         let new = draft.editing.is_none();
         match self
-            .keys
+            .shortcuts
+            .map
             .save_macro(draft.editing, &draft.name, &draft.steps)
         {
             Err(message) => self.notice = message,
             Ok(cmd) => {
                 state.back();
                 state.selected = state
-                    .matches(&self.keys)
+                    .matches(&self.shortcuts.map)
                     .position(|b| b.command == cmd)
                     .unwrap_or_default();
                 if new {
@@ -189,7 +191,7 @@ impl App {
 
     pub(super) fn move_key(&mut self, delta: isize) {
         if let Overlay::Keys(state) = &mut self.overlay {
-            let last = state.matches(&self.keys).count().saturating_sub(1);
+            let last = state.matches(&self.shortcuts.map).count().saturating_sub(1);
             state.selected = state.selected.saturating_add_signed(delta).min(last);
         }
     }
@@ -218,10 +220,10 @@ impl App {
             return;
         }
         let selected = state
-            .matches(&self.keys)
+            .matches(&self.shortcuts.map)
             .nth(state.selected)
             .map(|b| b.command);
-        let page = QuickKeys::rows(self.short) as isize;
+        let page = QuickKeys::rows(self.viewport.short) as isize;
         match chord(&e).as_deref() {
             Some("Ctrl+J" | "ArrowDown") => return self.move_key(1),
             Some("Ctrl+K" | "ArrowUp") => return self.move_key(-1),
@@ -291,7 +293,7 @@ mod tests {
         assert_eq!(app.editor.session.document.layers.len(), 1);
         press(&mut app, Key::Character("j".into()));
         press(&mut app, Key::Named(NamedKey::Escape));
-        assert!(app.prefix.is_empty());
+        assert!(app.shortcuts.prefix.is_empty());
         for c in ["j", "j"] {
             press(&mut app, Key::Character(c.into()))
         }
@@ -300,6 +302,6 @@ mod tests {
         assert_eq!(app.editor.session.document.layers.len(), 2);
         assert!(app.editor.session.document.layers[0].fill_reference);
         assert_eq!(app.editor.session.brush.opacity, 35);
-        assert!(app.prefix.is_empty());
+        assert!(app.shortcuts.prefix.is_empty());
     }
 }

@@ -66,16 +66,17 @@ fn preset(name: &'static str, dimensions: Option<(u32, u32)>, tint: Color) -> im
 // deliberate Reveal draws a thumbnail of the open canvas.
 fn resume_row(app: &App) -> impl WidgetView<App> + use<> {
     let entries = &app.collection.catalog.entries;
-    let current = app.dirty() || app.target.is_some() || app.document_generation > 0;
+    let current = app.dirty() || app.io.target.is_some() || app.io.generation > 0;
     let hidden = entries.iter().any(|e| {
         e.hidden
             && app
+                .io
                 .target
                 .as_ref()
                 .is_some_and(|t| t.same_file(&e.location))
     });
     let can_reveal = current && !app.is_private() && !hidden;
-    let reveal = can_reveal && app.home_preview;
+    let reveal = can_reveal && app.io.home_preview;
     let recent = entries
         .iter()
         .find(|e| !e.hidden)
@@ -112,7 +113,7 @@ fn resume_row(app: &App) -> impl WidgetView<App> + use<> {
             .preview(scene, size, &editor.session.document, ctx.scale_factor());
     })
     .alt_text("Current drawing");
-    let compact = app.compact || app.short;
+    let compact = app.viewport.compact || app.viewport.short;
     let title = short(title, if compact { 14 } else { 22 });
     let actions = flex_row((
         control(primary, true, move |a| {
@@ -127,7 +128,7 @@ fn resume_row(app: &App) -> impl WidgetView<App> + use<> {
         control("Open files", false, |a| a.dispatch(Library)),
         can_reveal.then(|| {
             control(if reveal { "Conceal" } else { "Reveal" }, false, |a| {
-                a.home_preview = !a.home_preview
+                a.io.home_preview = !a.io.home_preview
             })
         }),
     ))
@@ -157,7 +158,7 @@ fn resume_row(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let compact = app.compact || app.short;
+    let compact = app.viewport.compact || app.viewport.short;
     let portrait = preset(
         "Portrait",
         Some((1600, 2000)),
@@ -177,7 +178,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     )
     .flex(1.);
     let custom = preset("Custom", None, accent()).flex(1.);
-    let presets = if app.compact {
+    let presets = if app.viewport.compact {
         flex_col((
             flex_row((portrait, square)).gap(10.px()),
             flex_row((landscape, custom)).gap(10.px()),
@@ -196,8 +197,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             FlexSpacer::Flex(1.),
             control("Templates", false, |a| {
                 a.dispatch(Library);
-                a.library.template = true;
-                a.library.name.clear();
+                a.io.library.template = true;
+                a.io.library.name.clear();
             }),
         )),
         presets,
@@ -207,7 +208,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 
     let side = activity::content(app);
     let projects = projects(app);
-    let overview = if app.roomy {
+    let overview = if app.viewport.roomy {
         flex_row((projects.flex(1.15), side.flex(1.)))
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .gap(26.px())
@@ -287,7 +288,7 @@ fn projects(app: &App) -> impl WidgetView<App> + use<> {
             FlexSpacer::Flex(1.),
             (!hidden && !empty).then(|| {
                 control("Clear recent", false, |a| {
-                    if a.pending.is_none() {
+                    if a.io.pending.is_none() {
                         a.overlay = Overlay::RemoveProject(None);
                     }
                 })
@@ -375,7 +376,7 @@ fn project_row(location: Location, hidden: bool) -> impl WidgetView<App> {
             move |a| a.toggle_hidden(&location),
         ),
         row_button(Icon::Bin, "Delete project", move |a| {
-            if a.pending.is_none() {
+            if a.io.pending.is_none() {
                 a.notice.clear();
                 a.overlay = Overlay::RemoveProject(Some(delete.clone()));
             }
@@ -409,7 +410,7 @@ pub(super) fn remove_dialog(
     app: &App,
     location: Option<&Location>,
 ) -> impl WidgetView<App> + use<> {
-    let busy = app.pending.is_some();
+    let busy = app.io.pending.is_some();
     let title = match location {
         Some(Location::Disk(_)) => "Manage this file on your PC".into(),
         Some(Location::Quick) => "Delete the quick draft?".into(),
@@ -418,7 +419,7 @@ pub(super) fn remove_dialog(
     };
     let detail = if location.is_none() {
         "Move all recent projects to Hidden. Restore them there at any time."
-    } else if location == app.target.as_ref() {
+    } else if location == app.io.target.as_ref() {
         "The saved file will be deleted permanently. The canvas stays open."
     } else {
         "The saved file will be deleted permanently. This cannot be undone."

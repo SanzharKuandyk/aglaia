@@ -189,7 +189,7 @@ pub(super) fn drawing_pad(
     touch: TouchMode,
 ) -> impl WidgetView<App> + use<> {
     sized_box(resize_observer(
-        |app: &mut App, size| app.test_pad.size = size,
+        |app: &mut App, size| app.brushes.test_pad.size = size,
         zstack((
             canvas(|app: &mut App, ctx, scene, size| {
                 let mut painter = Painter::new(scene);
@@ -197,7 +197,7 @@ pub(super) fn drawing_pad(
                 if size.width <= 0. || size.height <= 0. {
                     return;
                 }
-                let pad = &mut app.test_pad;
+                let pad = &mut app.brushes.test_pad;
                 pad.images.draw(
                     &mut painter,
                     &pad.session.document,
@@ -211,24 +211,25 @@ pub(super) fn drawing_pad(
             PointerAreaView::new(move |app: &mut App, action| {
                 use PointerAreaAction::*;
                 if let Pressed { pressure, .. } | Moved { pressure, .. } = action {
-                    app.test_pad.pressure = pressure
+                    app.brushes.test_pad.pressure = pressure
                 }
                 let settings = if matches!(app.overlay, Overlay::Tablet) {
                     if matches!(action, Pressed { .. }) {
                         app.notice.clear();
                     }
                     if app.pen.source == Some(PointerType::Pen) {
-                        app.test_pad.calibration.record(action);
+                        app.brushes.test_pad.calibration.record(action);
                     }
                     app.pen.draft
                 } else {
                     app.pen.settings
                 };
-                if let Err(error) =
-                    app.test_pad
-                        .pointer_with_stylus(settings.adjust(action), app.pen.stylus, brush)
-                {
-                    app.test_pad.cancel();
+                if let Err(error) = app.brushes.test_pad.pointer_with_stylus(
+                    settings.adjust(action),
+                    app.pen.stylus,
+                    brush,
+                ) {
+                    app.brushes.test_pad.cancel();
                     app.notice = error.into();
                 }
             })

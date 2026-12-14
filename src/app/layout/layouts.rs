@@ -39,7 +39,7 @@ pub(super) fn mode(app: &App, draft: &LayoutDraft) -> impl WidgetView<App> + use
     .gap(0.px());
     let top = flex_row((
         label("Edit layout").text_size(14.).color(accent()),
-        (!app.narrow).then(|| {
+        (!app.viewport.narrow).then(|| {
             label("Drag panels to swap them or select one to resize")
                 .text_size(12.)
                 .color(FG)

@@ -30,7 +30,7 @@ pub(super) fn status(app: &App) -> impl WidgetView<App> + use<> {
                 tint,
             ))
             .dims(17.px()),
-            app.roomy.then(|| {
+            app.viewport.roomy.then(|| {
                 label(caption)
                     .text_size(12.)
                     .color(if enabled { FG } else { GOLD })
@@ -91,12 +91,12 @@ fn graph(curve: bool, height: f64) -> impl WidgetView<App> {
                         path.line_to(at(pressure, response.map(pressure)));
                     }
                     painter.stroke(path, &stroke, tint).draw();
-                    let input = app.test_pad.pressure;
+                    let input = app.brushes.test_pad.pressure;
                     painter
                         .fill(Circle::new(at(input, response.map(input)), 4.), tint)
                         .draw();
                 } else {
-                    let history = &app.test_pad.calibration;
+                    let history = &app.brushes.test_pad.calibration;
                     let count = history.traces().count().max(1) as f64;
                     for (i, samples) in history.traces().enumerate() {
                         let span = samples.len().saturating_sub(1).max(1) as f64;
@@ -195,7 +195,7 @@ fn touch(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn calibrate(a: &mut App) {
-    if let Some(curve) = a.test_pad.calibration.suggestion() {
+    if let Some(curve) = a.brushes.test_pad.calibration.suggestion() {
         a.pen.draft.curve = Response::Custom(curve);
         a.notice = "Fitted to your strokes. Try another stroke before applying.".into();
     } else {
@@ -207,6 +207,7 @@ fn apply(a: &mut App) {
     let data = a.pen.apply();
     cancel(a);
     if !a
+        .io
         .jobs
         .as_ref()
         .is_some_and(|tx| tx.send(Request::WriteTablet(data)).is_ok())
@@ -216,9 +217,9 @@ fn apply(a: &mut App) {
 }
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let count = app.test_pad.calibration.count();
+    let count = app.brushes.test_pad.calibration.count();
     let curve = app.pen.draft.curve;
-    let pressure = app.test_pad.pressure;
+    let pressure = app.brushes.test_pad.pressure;
     let source = match app.pen.source {
         Some(PointerType::Pen) => "Stylus",
         Some(PointerType::Mouse) => "Mouse",
@@ -226,8 +227,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         _ => "No input yet",
     };
     // Leave the footer and modal insets intact even at the minimum window height.
-    let width = (app.window_width - 32.).clamp(488., 792.);
-    let extra = (app.window_height - 560.).clamp(0., 280.);
+    let width = (app.viewport.width - 32.).clamp(488., 792.);
+    let extra = (app.viewport.height - 560.).clamp(0., 280.);
     let graph_height = 90. + extra * 0.35;
     let pad_height = 82. + extra * 0.32;
     let hint = if !app.notice.is_empty() {
@@ -287,7 +288,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 .color(accent()),
                 FlexSpacer::Flex(1.),
                 control("Clear", false, |a| {
-                    a.test_pad.clear();
+                    a.brushes.test_pad.clear();
                     a.notice.clear()
                 }),
                 action(

@@ -139,10 +139,10 @@ impl App {
             return;
         };
         let action = if let PointerAreaAction::EraserPressed { point, pressure } = action {
-            if self.held_key.is_some() || self.pen.erasing() || self.drawing_editor().busy() {
+            if self.shortcuts.held.is_some() || self.pen.erasing() || self.drawing_editor().busy() {
                 return;
             }
-            self.picking_layer = false;
+            self.layer_ui.picking_layer = false;
             let session = &mut self.drawing_editor().session;
             let previous = mem::replace(&mut session.tool, Tool::Eraser);
             self.pen.eraser = Some(if practice {
@@ -170,7 +170,7 @@ impl App {
         use PointerAreaAction::*;
         match action {
             TouchPressed { point, pressure } => {
-                let pick = !practice && self.picking_layer;
+                let pick = !practice && self.layer_ui.picking_layer;
                 let editor = self.drawing_editor();
                 if pick
                     || matches!(editor.tool(), Tool::Fill | Tool::Picker)

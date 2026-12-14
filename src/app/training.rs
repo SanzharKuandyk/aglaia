@@ -122,7 +122,7 @@ impl App {
             Smaller | Larger => s.step_tool_diameter(command == Larger),
             Fit => p.editor.canvas.fit(),
             Undo | Redo => p.editor.travel(command == Redo, 1),
-            Save if self.pending.is_none() => self.overlay = Overlay::SavePractice,
+            Save if self.io.pending.is_none() => self.overlay = Overlay::SavePractice,
             _ => self.notice = "Switch to Canvas for this command".into(),
         }
     }
@@ -147,7 +147,7 @@ impl App {
     }
 
     pub(super) fn save_practice(&mut self) {
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             return;
         }
         let Some(sheet) = &mut self.practice else {
@@ -169,8 +169,8 @@ impl App {
             revision,
             mode: SaveMode::Create,
         });
-        if self.pending == Some(Command::Save) {
-            self.pending = Some(Command::Training)
+        if self.io.pending == Some(Command::Save) {
+            self.io.pending = Some(Command::Training)
         }
     }
 }

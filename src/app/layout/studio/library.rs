@@ -58,13 +58,13 @@ fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
         let buttons = slice
             .iter()
             .map(|&(name, category)| {
-                let selected = app.shelf.category == category;
+                let selected = app.brushes.shelf.category == category;
                 button(
                     label(name)
                         .text_size(11.5)
                         .color(if selected { accent() } else { FG })
                         .line_break_mode(LineBreaking::Clip),
-                    move |a: &mut App| a.shelf.filter(category),
+                    move |a: &mut App| a.brushes.shelf.filter(category),
                 )
                 .height(25.px())
                 .padding(Padding::from_vh(2.px(), 6.px()))
@@ -86,7 +86,7 @@ fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<> {
-    let shelf = &app.shelf;
+    let shelf = &app.brushes.shelf;
     let recipe = &shelf.entries()[index];
     let selected = shelf.active == index;
     let settings = if selected {
@@ -137,8 +137,8 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
 }
 
 pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
-    let shelf = &app.shelf;
-    let wide = !app.compact && !app.short;
+    let shelf = &app.brushes.shelf;
+    let wide = !app.viewport.compact && !app.viewport.short;
     let layout = if wide { &DESKTOP } else { &COMPACT };
     let page = shelf
         .filtered()
@@ -200,7 +200,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
         flex_row((
             (total > 1).then(|| {
                 control("Prev", false, |a| {
-                    a.shelf.page = a.shelf.page.saturating_sub(1)
+                    a.brushes.shelf.page = a.brushes.shelf.page.saturating_sub(1)
                 })
             }),
             label(format!("Page {} / {total}", shelf.page + 1))
@@ -208,7 +208,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
                 .color(MUTED),
             (total > 1).then(|| {
                 control("Next", false, move |a| {
-                    a.shelf.page = (a.shelf.page + 1).min(total - 1)
+                    a.brushes.shelf.page = (a.brushes.shelf.page + 1).min(total - 1)
                 })
             }),
             FlexSpacer::Flex(1.),

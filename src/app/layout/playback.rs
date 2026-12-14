@@ -172,8 +172,8 @@ pub(super) fn dialog_view(app: &App, preview: &Preview) -> impl WidgetView<App> 
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(12.px());
     let window = modal(
-        (app.window_width - 40.).clamp(480., 920.),
-        (app.window_height - 48.).min(704.).px().into(),
+        (app.viewport.width - 40.).clamp(480., 920.),
+        (app.viewport.height - 48.).min(704.).px().into(),
         controls,
     );
     fork(window, ticks)

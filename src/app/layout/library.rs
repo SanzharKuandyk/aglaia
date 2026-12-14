@@ -6,7 +6,7 @@ use super::*;
 
 fn folder(app: &App) -> impl WidgetView<App> + use<> {
     flex_col((
-        label(if app.library.private {
+        label(if app.io.library.private {
             "Private library folder"
         } else {
             "Insomnia library folder"
@@ -14,17 +14,17 @@ fn folder(app: &App) -> impl WidgetView<App> + use<> {
         .text_size(13.)
         .color(MUTED),
         flex_row((
-            text_input(app.library.folder.clone(), |a: &mut App, name| {
-                a.library.folder = name
+            text_input(app.io.library.folder.clone(), |a: &mut App, name| {
+                a.io.library.folder = name
             })
             .placeholder("Type a new folder name")
-            .disabled(app.pending.is_some())
+            .disabled(app.io.pending.is_some())
             .flex(1.),
             action(
                 "Choose…",
                 RAISED,
                 false,
-                app.pending.is_some(),
+                app.io.pending.is_some(),
                 App::list_folders,
             ),
         ))
@@ -38,17 +38,17 @@ pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use
     let rows = names
         .iter()
         .map(|name| {
-            let selected = app.library.folder == *name;
+            let selected = app.io.library.folder == *name;
             let name = name.clone();
             control(name.clone(), selected, move |a| {
-                a.library.folder = name.clone();
-                a.destinations.folders = None;
+                a.io.library.folder = name.clone();
+                a.io.destinations.folders = None;
             })
         })
         .collect::<Vec<_>>();
     dialog(
         flex_col((
-            label(if app.library.private {
+            label(if app.io.library.private {
                 "Private folders"
             } else {
                 "Insomnia folders"
@@ -72,7 +72,7 @@ pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use
                 )
                 .height((names.len().min(7) as f64 * 36.).px())
             }),
-            control("Back", false, |a| a.destinations.folders = None),
+            control("Back", false, |a| a.io.destinations.folders = None),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(10.px()),
@@ -81,8 +81,8 @@ pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use
 
 pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
     let new = matches!(app.overlay, Overlay::Project(None));
-    let busy = app.pending.is_some();
-    let lib = &app.library;
+    let busy = app.io.pending.is_some();
+    let lib = &app.io.library;
     dialog(
         flex_col((
             label(if new {
@@ -93,12 +93,12 @@ pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
             .text_size(19.)
             .color(FG),
             label("Project name").text_size(13.).color(MUTED),
-            text_input(lib.name.clone(), |a: &mut App, s| a.library.name = s).disabled(busy),
+            text_input(lib.name.clone(), |a: &mut App, s| a.io.library.name = s).disabled(busy),
             folder(app),
             new.then(|| {
                 flex_row((
-                    control("Standard", !lib.private, |a| a.library.private = false).flex(1.),
-                    control("Private", lib.private, |a| a.library.private = true).flex(1.),
+                    control("Standard", !lib.private, |a| a.io.library.private = false).flex(1.),
+                    control("Private", lib.private, |a| a.io.library.private = true).flex(1.),
                 ))
                 .gap(5.px())
             }),
@@ -138,7 +138,7 @@ pub(super) fn project(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let lib = &app.library;
+    let lib = &app.io.library;
     let template = lib.template;
     dialog(
         flex_col((
@@ -161,18 +161,18 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .corner_radius(8.px()),
             label("Insomnia library").text_size(15.).color(FG),
             flex_row((
-                control("Project", !template, |a| a.library.template = false).flex(1.),
-                control("Template", template, |a| a.library.template = true).flex(1.),
+                control("Project", !template, |a| a.io.library.template = false).flex(1.),
+                control("Template", template, |a| a.io.library.template = true).flex(1.),
             ))
             .gap(6.px()),
             flex_row((
-                control("Private", lib.private, |a| a.library.private = true).flex(1.),
-                control("Standard", !lib.private, |a| a.library.private = false).flex(1.),
+                control("Private", lib.private, |a| a.io.library.private = true).flex(1.),
+                control("Standard", !lib.private, |a| a.io.library.private = false).flex(1.),
             ))
             .gap(6.px()),
             folder(app),
             label("Name").text_size(13.).color(MUTED),
-            text_input(lib.name.clone(), |a: &mut App, s| a.library.name = s)
+            text_input(lib.name.clone(), |a: &mut App, s| a.io.library.name = s)
                 .placeholder("Character study"),
             label(if lib.private {
                 "Private folders hide Home previews. Files are unencrypted."
@@ -208,7 +208,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
-    let busy = app.pending.is_some();
+    let busy = app.io.pending.is_some();
     dialog(
         flex_col((
             label("Export PNG").text_size(19.).color(FG),
@@ -216,29 +216,31 @@ pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
                 .text_size(13.)
                 .color(MUTED),
             flex_row((
-                text_input(app.export_path.clone(), |a: &mut App, s| a.export_path = s)
-                    .placeholder(if cfg!(windows) {
-                        r"C:\Art\study.png"
-                    } else {
-                        "/home/artist/study.png"
-                    })
-                    .disabled(busy)
-                    .flex(1.),
+                text_input(app.io.export_path.clone(), |a: &mut App, s| {
+                    a.io.export_path = s
+                })
+                .placeholder(if cfg!(windows) {
+                    r"C:\Art\study.png"
+                } else {
+                    "/home/artist/study.png"
+                })
+                .disabled(busy)
+                .flex(1.),
                 action("Browse…", RAISED, false, busy, |a| {
                     a.browse(Purpose::ExportPng)
                 }),
             ))
             .gap(6.px()),
             flex_row((
-                control("White paper", !app.transparent, move |a| {
+                control("White paper", !app.io.transparent, move |a| {
                     if !busy {
-                        a.transparent = false
+                        a.io.transparent = false
                     }
                 })
                 .flex(1.),
-                control("Transparent", app.transparent, move |a| {
+                control("Transparent", app.io.transparent, move |a| {
                     if !busy {
-                        a.transparent = true
+                        a.io.transparent = true
                     }
                 })
                 .flex(1.),

@@ -240,6 +240,7 @@ impl App {
         }
         let data = display.current.encode();
         if self
+            .io
             .jobs
             .as_ref()
             .is_some_and(|tx| tx.send(Request::WriteDisplay(data)).is_ok())
@@ -262,7 +263,7 @@ mod tests {
     fn early_input_wins_and_pending_changes_share_one_write() {
         let mut app = App::new();
         let (tx, mut rx) = unbounded_channel();
-        app.jobs = Some(tx);
+        app.io.jobs = Some(tx);
         app.set_display(|p| p.scheme = Scheme::Iris);
         assert!(rx.try_recv().is_err());
         app.display_loaded(Ok(Preferences::default().encode()));
@@ -285,7 +286,7 @@ mod tests {
     fn unreadable_display_file_is_never_overwritten() {
         let mut app = App::new();
         let (tx, mut rx) = unbounded_channel();
-        app.jobs = Some(tx);
+        app.io.jobs = Some(tx);
         app.display_loaded(Ok("Slate Dark false true true unknown".into()));
         app.set_display(|p| p.show_ring = false);
         assert!(!app.display.current.show_ring && rx.try_recv().is_err());

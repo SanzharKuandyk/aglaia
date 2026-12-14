@@ -23,7 +23,7 @@ pub(in crate::app) struct LayerDrag {
 /// The list paints top to bottom. A source moving down would disappear
 /// behind the next row during its slide. Paint a read-only copy last.
 pub(super) fn foreground(app: &App, stride: f64) -> Option<(usize, f64)> {
-    let drag = app.layer_drag?;
+    let drag = app.layer_ui.drag?;
     let layers = &app.editor.session.document.layers;
     if drag.offset <= 0. || layers.get(drag.from)?.id != drag.source {
         return None;
@@ -33,7 +33,7 @@ pub(super) fn foreground(app: &App, stride: f64) -> Option<(usize, f64)> {
 }
 
 pub(super) fn offset(app: &App, index: usize, stride: f64) -> (Offset, bool) {
-    let Some(drag) = app.layer_drag else {
+    let Some(drag) = app.layer_ui.drag else {
         return (Offset::Follow(0.), false);
     };
     if index == drag.from {
@@ -53,7 +53,7 @@ pub(super) fn offset(app: &App, index: usize, stride: f64) -> (Offset, bool) {
 pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
     PointerAreaView::new(move |app: &mut App, event| {
         if !matches!(app.overlay, Overlay::None) || app.document_pending() || app.editor.busy() {
-            app.layer_drag = None;
+            app.layer_ui.drag = None;
             return;
         }
         match event {
@@ -69,7 +69,7 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                 else {
                     return;
                 };
-                app.layer_drag = Some(LayerDrag {
+                app.layer_ui.drag = Some(LayerDrag {
                     from,
                     offset: 0.,
                     source: id,
@@ -78,14 +78,14 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                 });
             }
             PointerAreaAction::Moved { point, .. } | PointerAreaAction::Released { point, .. } => {
-                let Some(mut drag) = app.layer_drag.filter(|drag| drag.source == id) else {
+                let Some(mut drag) = app.layer_ui.drag.filter(|drag| drag.source == id) else {
                     return;
                 };
                 let session = &mut app.editor.session;
                 let layers = &session.document.layers;
                 let from = drag.from;
                 if layers.get(from).is_none_or(|layer| layer.id != id) {
-                    app.layer_drag = None;
+                    app.layer_ui.drag = None;
                     return;
                 }
                 // The inspector lists the highest document index first.
@@ -100,14 +100,14 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                 };
                 drag.delta = (-drag.offset / stride).round() as isize;
                 if matches!(event, PointerAreaAction::Released { .. }) {
-                    app.layer_drag = None;
+                    app.layer_ui.drag = None;
                     session.select(id);
                     session.move_layer(drag.delta);
                 } else {
-                    app.layer_drag = Some(drag);
+                    app.layer_ui.drag = Some(drag);
                 }
             }
-            PointerAreaAction::Cancelled => app.layer_drag = None,
+            PointerAreaAction::Cancelled => app.layer_ui.drag = None,
             _ => {}
         }
     })

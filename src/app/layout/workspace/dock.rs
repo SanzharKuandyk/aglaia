@@ -113,7 +113,7 @@ impl DockDimensions {
 /// including a replacement document that happens to have the same revision.
 fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
     let key = (
-        app.document_generation,
+        app.io.generation,
         (
             app.editor.session.document.frame_rect(),
             layer.content_epoch,
@@ -285,7 +285,7 @@ fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl
 }
 
 fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
-    let shelf = &app.shelf;
+    let shelf = &app.brushes.shelf;
     let (page, pages, indices) = shelf.dock_page(rows);
     let categories = studio::CATEGORIES;
     let category = shelf.dock_category();
@@ -297,7 +297,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
     let step = move |glyph, name, index: usize| {
         dock_icon(glyph, name, false, move |a| {
             if !locked(a) {
-                a.shelf.browse(categories[index].1);
+                a.brushes.shelf.browse(categories[index].1);
             }
         })
     };
@@ -327,7 +327,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 if !locked(a) {
                     a.dispatch(Brushes);
                     if a.layer_ui.brushes_open {
-                        a.shelf.filter(category);
+                        a.brushes.shelf.filter(category);
                     }
                 }
             },
@@ -349,7 +349,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 .line_break_mode(LineBreaking::Clip),
             move |a: &mut App| {
                 if !locked(a) {
-                    a.shelf.next_dock_page(rows)
+                    a.brushes.shelf.next_dock_page(rows)
                 }
             },
         )
@@ -581,15 +581,15 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     let header = flex_row((
         dock_icon(
             Icon::Layers,
-            if app.layers_only {
+            if app.viewport.layers_only {
                 "Show colors and brushes"
             } else {
                 "Show layers only"
             },
-            app.layers_only,
+            app.viewport.layers_only,
             |app| {
                 if !locked(app) {
-                    app.layers_only = !app.layers_only;
+                    app.viewport.layers_only = !app.viewport.layers_only;
                 }
             },
         ),
@@ -702,11 +702,11 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
     let spec = app.layout_spec();
     let selection = app.layout_selection();
     let content_width = width - 2. * INSET;
-    let dimensions = DockDimensions::fit(spec, app.window_height, content_width);
+    let dimensions = DockDimensions::fit(spec, app.viewport.height, content_width);
     let sections = spec.order.map(|panel| {
         let view = match panel {
             Panel::Color => {
-                if app.layers_only && selection.is_none() {
+                if app.viewport.layers_only && selection.is_none() {
                     return None;
                 }
                 sized_box(color::picker(
@@ -723,7 +723,7 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
                 .boxed()
             }
             Panel::Brushes => {
-                if app.layers_only && selection.is_none() {
+                if app.viewport.layers_only && selection.is_none() {
                     return None;
                 }
                 shortcuts(app, dimensions.brush_rows).boxed()

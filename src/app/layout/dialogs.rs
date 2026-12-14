@@ -4,13 +4,15 @@ pub(super) fn rename(app: &App) -> impl WidgetView<App> + use<> {
     dialog(
         flex_col((
             label("Rename layer").text_size(19.).color(FG),
-            xilem::view::text_input(app.layer_name.clone(), |a: &mut App, s| a.layer_name = s),
+            xilem::view::text_input(app.layer_ui.rename_text.clone(), |a: &mut App, s| {
+                a.layer_ui.rename_text = s
+            }),
             label(app.notice.clone()).text_size(13.).color(accent()),
             flex_row((
                 control("Cancel", false, cancel),
                 FlexSpacer::Flex(1.),
                 control("Rename", true, |a| {
-                    match a.editor.session.rename(&a.layer_name) {
+                    match a.editor.session.rename(&a.layer_ui.rename_text) {
                         Ok(()) => cancel(a),
                         Err(msg) => a.notice = msg.into(),
                     }

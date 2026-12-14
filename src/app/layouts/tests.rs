@@ -18,7 +18,7 @@ fn loading_during_layout_preview_keeps_draft_and_enables_saving() {
 fn preview_is_reversible_and_commit_is_separate_from_document_io() {
     let mut app = App::new();
     let (jobs, mut requests) = unbounded_channel();
-    app.jobs = Some(jobs);
+    app.io.jobs = Some(jobs);
     app.receive(Reply::LayoutsLoaded(Err(ErrorKind::NotFound.into())));
     let original = app.layout_spec();
     app.dispatch(Command::Layouts);
@@ -47,14 +47,14 @@ fn preview_is_reversible_and_commit_is_separate_from_document_io() {
     };
     assert_eq!(app.layout_spec(), expected);
     let mut restarted = App::new();
-    restarted.pending = Some(Command::Save);
+    restarted.io.pending = Some(Command::Save);
     restarted.receive(Reply::LayoutsLoaded(Ok(data)));
-    assert_eq!(restarted.pending, Some(Command::Save));
+    assert_eq!(restarted.io.pending, Some(Command::Save));
     assert_eq!(restarted.layout_spec(), expected);
     assert!(!app.dirty());
-    app.pending = Some(Command::Save);
+    app.io.pending = Some(Command::Save);
     app.receive(Reply::LayoutsWritten(Ok(())));
-    assert_eq!(app.pending, Some(Command::Save));
+    assert_eq!(app.io.pending, Some(Command::Save));
     assert_eq!(app.layouts.pending, 0);
     app.preview_layout(0);
     app.apply_layout();

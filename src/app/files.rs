@@ -30,19 +30,19 @@ impl App {
             Request::Open(_) => Command::Open,
             Request::Save { .. } => Command::Save,
         };
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             self.notice = "Wait for the pending operation".into();
             return;
         }
-        if self.jobs.as_ref().is_some_and(|tx| tx.send(job).is_ok()) {
-            self.pending = Some(command);
+        if self.io.jobs.as_ref().is_some_and(|tx| tx.send(job).is_ok()) {
+            self.io.pending = Some(command);
         } else {
             self.notice = "Draft worker unavailable".into()
         }
     }
 
     pub(super) fn save(&mut self, mode: SaveMode) {
-        self.save_to(self.target.clone().unwrap_or(Location::Quick), mode);
+        self.save_to(self.io.target.clone().unwrap_or(Location::Quick), mode);
     }
 
     pub(super) fn save_to(&mut self, location: Location, mode: SaveMode) {
@@ -66,22 +66,22 @@ impl App {
         let size = self.editor.canvas.viewport.view_rect().size();
         self.reference = Default::default();
         self.layer_ui.close_blend();
-        self.document_generation += 1;
+        self.io.generation += 1;
         self.editor = EditorScreen::new(doc);
         self.editor.session.configure(self.config);
         self.editor.canvas.resize(size);
         self.editor.session.brush = brush;
         self.editor.session.eraser_override_px = eraser;
-        self.saved_revision = Some(0);
-        self.private_origin = false;
-        self.target = target;
-        self.home_preview = false;
+        self.io.saved_revision = Some(0);
+        self.io.private_origin = false;
+        self.io.target = target;
+        self.io.home_preview = false;
         self.overlay = Overlay::None;
         self.notice.clear();
     }
 
     pub(super) fn receive(&mut self, reply: Reply) {
-        let saving_sheet = self.pending == Some(Command::Training);
+        let saving_sheet = self.io.pending == Some(Command::Training);
         if !matches!(
             reply,
             Reply::CatalogLoaded(_)
@@ -102,13 +102,13 @@ impl App {
                 | Reply::KeysLoaded(_)
                 | Reply::KeysWritten(_)
         ) {
-            self.pending = None
+            self.io.pending = None
         }
         match reply {
             Reply::Picked(purpose, result) => self.picked(purpose, result),
             Reply::Folders(result) => match result {
                 Ok(names) => {
-                    self.destinations.folders = Some(names);
+                    self.io.destinations.folders = Some(names);
                     self.notice.clear();
                 }
                 Err(_) => self.notice = "Could not read library folders".into(),
@@ -156,12 +156,12 @@ impl App {
             Reply::BrushesLoaded(result) => match result {
                 Ok(text) => {
                     if let Some(shelf) = Shelf::decode(&text) {
-                        self.shelf.install_library(shelf);
+                        self.brushes.shelf.install_library(shelf);
                     } else {
                         self.notice = "Invalid brush file. Saving disabled to preserve it.".into()
                     }
                 }
-                Err(e) if e.kind() == ErrorKind::NotFound => self.shelf.loaded = true,
+                Err(e) if e.kind() == ErrorKind::NotFound => self.brushes.shelf.loaded = true,
                 Err(_) => self.notice = "Cannot read brush library".into(),
             },
             Reply::ToolsLoaded(result) => {
@@ -171,9 +171,10 @@ impl App {
                     Err(_) => None,
                 };
                 let session = &mut self.editor.session;
-                self.saved_tools = text.filter(|text| {
-                    self.shelf.loaded
+                self.brushes.saved_tools = text.filter(|text| {
+                    self.brushes.shelf.loaded
                         && self
+                            .brushes
                             .shelf
                             .restore_tools(
                                 text,
@@ -182,8 +183,8 @@ impl App {
                             )
                             .is_some()
                 });
-                self.previews.prepare(&self.shelf);
-                if self.saved_tools.is_none() {
+                self.brushes.previews.prepare(&self.brushes.shelf);
+                if self.brushes.saved_tools.is_none() {
                     self.notice = "Tool adjustments available this session only".into();
                 }
             }
@@ -194,7 +195,7 @@ impl App {
                 self.flush_activity(true);
             }
             Reply::BrushesWritten(result) => {
-                self.brush_write = false;
+                self.brushes.writing = false;
                 if result.is_err() {
                     self.notice = "Brush available this session only".into()
                 }
@@ -219,7 +220,7 @@ impl App {
             Reply::Reference(result) => match result {
                 Ok(image) => {
                     self.reference.install(image);
-                    self.focus_mode = false;
+                    self.viewport.focus_mode = false;
                     if matches!(self.overlay, Overlay::Reference) {
                         self.overlay = Overlay::None
                     }
@@ -239,28 +240,28 @@ impl App {
                 Err(msg) => self.notice = msg.into(),
             },
             Reply::KeysLoaded(data) => {
-                self.keys_loading = false;
+                self.shortcuts.loading = false;
                 let profile = match data {
                     Ok(text) => Keymap::decode(&text),
                     Err(error) if error.kind() == ErrorKind::NotFound => Some(Keymap::default()),
                     Err(_) => None,
                 };
                 if let Some(keys) = profile {
-                    self.keys = keys;
-                    self.key_file_ready = true;
+                    self.shortcuts.map = keys;
+                    self.shortcuts.file_ready = true;
                 } else {
                     self.notice = "Invalid shortcuts. Changes apply this session only.".into()
                 }
             }
             Reply::KeysWritten(result) => {
-                self.key_writes = self.key_writes.saturating_sub(1);
+                self.shortcuts.writes = self.shortcuts.writes.saturating_sub(1);
                 if result.is_err() {
                     self.notice = "Could not save shortcuts".into()
                 }
             }
             Reply::Exported => {
                 self.notice = "PNG exported".into();
-                self.export_path.clear();
+                self.io.export_path.clear();
                 if matches!(self.overlay, Overlay::Export) {
                     self.overlay = Overlay::None;
                 }
@@ -270,7 +271,7 @@ impl App {
                 if location.template() {
                     doc.name = "Untitled".into();
                     self.install(doc, None);
-                    self.private_origin = location.private();
+                    self.io.private_origin = location.private();
                 } else {
                     // A filesystem rename leaves the original embedded title intact.
                     if let Some(name) = location.title() {
@@ -293,17 +294,17 @@ impl App {
                 self.notice = "Template saved. The current project is unchanged.".into()
             }
             Reply::Saved(revision, location) => {
-                self.saved_revision = Some(revision);
+                self.io.saved_revision = Some(revision);
                 if let Some(name) = location.title() {
                     self.editor.session.document.name = name.to_owned();
-                    self.home_preview = false;
+                    self.io.home_preview = false;
                 }
-                self.private_origin = false;
+                self.io.private_origin = false;
                 self.remember(&location, None);
                 if matches!(self.overlay, Overlay::Project(_) | Overlay::Library) {
                     self.overlay = Overlay::None;
                 }
-                self.target = Some(location);
+                self.io.target = Some(location);
             }
             Reply::SlotOccupied => {
                 if self.editor.busy() || !matches!(self.overlay, Overlay::None) {
@@ -317,9 +318,9 @@ impl App {
 
     pub(super) fn request(&mut self, intent: Intent) {
         self.collection.starting = false;
-        if self.pending.is_some()
-            || ((self.brush_write
-                || self.key_writes > 0
+        if self.io.pending.is_some()
+            || ((self.brushes.writing
+                || self.shortcuts.writes > 0
                 || self.collection.writes > 0
                 || self.display.writing
                 || self.layouts.pending > 0)
@@ -350,7 +351,7 @@ impl App {
             Intent::Open => self.submit(Request::Open(Location::Quick)),
             Intent::LoadNamed => self.named_file(false),
             Intent::LoadDisk => {
-                if let Some(path) = self.destinations.open.take() {
+                if let Some(path) = self.io.destinations.open.take() {
                     self.submit(Request::Open(Location::Disk(path)));
                 }
             }
@@ -361,13 +362,14 @@ impl App {
 
     // Persist only on confirmed close. A slider drag never queues disk work.
     fn close_with_tools(&mut self) {
-        if let (Some(previous), Some(jobs)) = (&self.saved_tools, &self.jobs) {
+        if let (Some(previous), Some(jobs)) = (&self.brushes.saved_tools, &self.io.jobs) {
             let session = &self.editor.session;
             let text = self
+                .brushes
                 .shelf
                 .encode_tools(session.brush, session.eraser_override_px);
             if text != *previous && jobs.send(Request::WriteTools(text)).is_ok() {
-                self.saved_tools = None;
+                self.brushes.saved_tools = None;
                 return;
             }
         }
@@ -375,10 +377,10 @@ impl App {
     }
 
     pub(super) fn export(&mut self) {
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             return;
         }
-        let path = PathBuf::from(self.export_path.trim());
+        let path = PathBuf::from(self.io.export_path.trim());
         if let Err(msg) = export::validate(&path) {
             self.notice = msg.into();
             return;
@@ -387,15 +389,15 @@ impl App {
         self.submit(Request::Export {
             doc,
             path,
-            transparent: self.transparent,
+            transparent: self.io.transparent,
         });
     }
 
     pub(super) fn named_file(&mut self, save: bool) {
-        if self.pending.is_some() {
+        if self.io.pending.is_some() {
             return;
         }
-        let input = &self.library;
+        let input = &self.io.library;
         match Location::named(&input.folder, &input.name, input.private, input.template) {
             Err(msg) => self.notice = msg.into(),
             Ok(location) => {
@@ -403,7 +405,7 @@ impl App {
                     self.overlay = Overlay::Confirm(Intent::LoadNamed);
                     return;
                 }
-                self.library = Library::default();
+                self.io.library = Library::default();
                 self.overlay = Overlay::None;
                 self.notice.clear();
                 if save {

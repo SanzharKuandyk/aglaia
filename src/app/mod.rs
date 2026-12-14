@@ -1,19 +1,14 @@
 use std::{io::Error, iter};
 
 use xilem::{
-    AppState, WindowId, WindowView,
-    core::fork,
-    masonry::core::keyboard::Code,
-    tokio::{sync::mpsc::UnboundedSender, task::spawn_blocking},
-    view::worker,
-    window,
+    AppState, WindowId, WindowView, core::fork, tokio::task::spawn_blocking, view::worker, window,
     winit::dpi::LogicalSize,
 };
 
 use crate::{
     brush::{Brush, Recipe, Shelf},
     config::{Command, EditorConfig, Keymap},
-    document::{Blend, Document},
+    document::Document,
     editor::Tool,
     workspace::{self, Catalog, Location, Reply, Request, SaveMode},
 };
@@ -32,6 +27,7 @@ mod quick_keys;
 mod reference;
 mod root;
 mod screens;
+mod state;
 mod tablet;
 #[cfg(test)]
 mod tests;
@@ -42,15 +38,19 @@ mod widgets;
 use activity::Activity;
 use collection::Collection;
 use components::NewDocumentForm;
-use destinations::Destinations;
+use layout::FrameForm;
 pub(crate) use layout::theme;
-use layout::{FrameForm, PreviewCache, TestPad};
 use layouts::{LayoutDraft, Layouts};
 use preferences::DisplaySettings;
 use quick_keys::QuickKeys;
 use reference::Reference;
 use root::AppRootView;
 use screens::EditorScreen;
+use state::{
+    BrushUi, ColorDrag, ColorState, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, DocumentIo,
+    LayerUi, LibraryForm as Library, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, ShortcutState,
+    ViewportMetrics,
+};
 use tablet::{PenInput, TouchMode};
 use training::Practice;
 
@@ -71,24 +71,6 @@ enum Page {
     Home,
     Training,
     Canvas,
-}
-
-struct Library {
-    folder: String,
-    name: String,
-    private: bool,
-    template: bool,
-}
-
-impl Default for Library {
-    fn default() -> Self {
-        Self {
-            folder: "Sketches".into(),
-            name: String::new(),
-            private: true,
-            template: false,
-        }
-    }
 }
 
 #[derive(Default)]
@@ -117,27 +99,6 @@ enum Overlay {
     Confirm(Intent),
 }
 
-#[derive(Clone, Copy)]
-enum ColorDrag {
-    Hue,
-    Tone,
-}
-
-#[derive(Default)]
-pub(super) struct LayerUi {
-    pub blend_open: bool,
-    pub blend_preview: Option<Blend>,
-    pub brushes_open: bool,
-    pub value_check: bool,
-}
-
-impl LayerUi {
-    pub fn close_blend(&mut self) {
-        self.blend_open = false;
-        self.blend_preview = None;
-    }
-}
-
 pub struct App {
     display: DisplaySettings,
     activity: Activity,
@@ -149,56 +110,19 @@ pub struct App {
     page: Page,
     form: NewDocumentForm,
     frame: FrameForm,
-    keys: Keymap,
     overlay: Overlay,
-    focus_mode: bool,
-    compact: bool,
-    narrow: bool,
-    roomy: bool,
-    short: bool,
-    show_inspector: bool,
     notice: String,
-    jobs: Option<UnboundedSender<Request>>,
-    pending: Option<Command>,
-    saved_revision: Option<u64>,
-    target: Option<Location>,
-    library: Library,
     collection: Collection,
-    home_preview: bool,
-    private_origin: bool,
-    picking_layer: bool,
-    layer_drag: Option<layout::LayerDrag>,
+    layouts: Layouts,
+    pen: PenInput,
+    reference: Reference,
+    viewport: ViewportMetrics,
+    color: ColorState,
+    brushes: BrushUi,
+    shortcuts: ShortcutState,
+    io: DocumentIo,
     layer_ui: LayerUi,
     pub(super) hint: Option<widgets::hint::ActiveHint>,
-    panel_heights: [f64; 3],
-    layers_only: bool,
-    layouts: Layouts,
-    window_width: f64,
-    window_height: f64,
-    prefix: String,
-    key_writes: usize,
-    key_file_ready: bool,
-    keys_loading: bool,
-    shelf: Shelf,
-    saved_tools: Option<String>,
-    brush_name: String,
-    previews: PreviewCache,
-    test_pad: TestPad,
-    pen: PenInput,
-    destinations: Destinations,
-    export_path: String,
-    transparent: bool,
-    layer_name: String,
-    held_key: Option<Code>,
-    reference: Reference,
-    palette: [[u8; 3]; 7],
-    store_swatch: bool,
-    secondary: [u8; 4],
-    color_drag: Option<ColorDrag>,
-    last_hue: f64,
-    last_saturation: f64,
-    brush_write: bool,
-    document_generation: u64,
 }
 
 impl AppState for App {
@@ -242,56 +166,19 @@ impl App {
                 width: "1600".into(),
                 height: "1000".into(),
             },
-            keys: Keymap::default(),
             overlay: Overlay::None,
-            focus_mode: false,
-            compact: false,
-            narrow: false,
-            roomy: true,
-            short: false,
-            show_inspector: true,
             notice: String::new(),
-            jobs: None,
-            pending: None,
-            saved_revision: Some(0),
-            target: None,
-            library: Library::default(),
             collection: Collection::default(),
-            home_preview: false,
-            private_origin: false,
-            picking_layer: false,
-            layer_drag: None,
+            layouts: Layouts::default(),
+            pen: Default::default(),
+            reference: Default::default(),
+            viewport: ViewportMetrics::default(),
+            color: ColorState::default(),
+            brushes: BrushUi::new(shelf),
+            shortcuts: ShortcutState::default(),
+            io: DocumentIo::default(),
             layer_ui: LayerUi::default(),
             hint: None,
-            panel_heights: [0.; 3],
-            layers_only: false,
-            layouts: Layouts::default(),
-            window_width: 1280.,
-            window_height: 800.,
-            prefix: String::new(),
-            key_writes: 0,
-            key_file_ready: false,
-            keys_loading: false,
-            shelf,
-            saved_tools: None,
-            brush_name: String::new(),
-            previews: Default::default(),
-            test_pad: Default::default(),
-            pen: Default::default(),
-            destinations: Destinations::default(),
-            export_path: String::new(),
-            transparent: false,
-            layer_name: String::new(),
-            held_key: None,
-            reference: Default::default(),
-            palette: layout::PALETTE,
-            store_swatch: false,
-            secondary: [255; 4],
-            color_drag: None,
-            last_hue: 0.,
-            last_saturation: 0.,
-            brush_write: false,
-            document_generation: 0,
         }
     }
 
@@ -342,20 +229,23 @@ impl App {
                     }
                 },
                 |s: &mut App, sender| {
-                    s.keys_loading = true;
-                    s.jobs = Some(sender);
+                    s.shortcuts.loading = true;
+                    s.io.jobs = Some(sender);
                 },
                 App::receive,
             ),
         );
         iter::once(
             window(app.window, "Insomnia", AppRootView(view, App::event)).with_options(|o| {
-                o.with_initial_inner_size(LogicalSize::new(1280., 800.))
-                    .with_min_inner_size(LogicalSize::new(520., 560.))
-                    .on_close(|app: &mut App| {
-                        app.drawing_editor().cancel();
-                        app.request(Intent::Close);
-                    })
+                o.with_initial_inner_size(LogicalSize::new(
+                    DEFAULT_WINDOW_WIDTH,
+                    DEFAULT_WINDOW_HEIGHT,
+                ))
+                .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT))
+                .on_close(|app: &mut App| {
+                    app.drawing_editor().cancel();
+                    app.request(Intent::Close);
+                })
             }),
         )
     }
@@ -367,17 +257,20 @@ impl App {
     }
 
     fn is_private(&self) -> bool {
-        self.target.as_ref().is_some_and(Location::private) || self.private_origin
+        self.io.target.as_ref().is_some_and(Location::private) || self.io.private_origin
     }
 
     fn dirty(&self) -> bool {
-        Some(self.editor.session.revision()) != self.saved_revision
+        Some(self.editor.session.revision()) != self.io.saved_revision
     }
 
     fn select_brush(&mut self, index: usize) {
-        self.shelf.choose(index, &mut self.editor.session.brush);
+        self.brushes
+            .shelf
+            .choose(index, &mut self.editor.session.brush);
         if self.layer_ui.brushes_open {
-            self.shelf.browse(Some(self.shelf.active().category));
+            let category = self.brushes.shelf.active().category;
+            self.brushes.shelf.browse(Some(category));
         }
         self.editor.session.tool = Tool::Brush;
         self.overlay = Overlay::None;
@@ -385,18 +278,18 @@ impl App {
     }
 
     fn create_brush(&mut self, brush: Brush) {
-        if !self.shelf.loaded || self.brush_write {
+        if !self.brushes.shelf.loaded || self.brushes.writing {
             self.notice = "Brush library unavailable or busy".into();
             return;
         }
-        match Recipe::new(&self.brush_name, brush).and_then(|r| self.shelf.add(r)) {
+        match Recipe::new(&self.brushes.name, brush).and_then(|r| self.brushes.shelf.add(r)) {
             Ok(index) => {
                 self.select_brush(index);
-                self.brush_write = self
-                    .jobs
-                    .as_ref()
-                    .is_some_and(|tx| tx.send(Request::WriteBrushes(self.shelf.encode())).is_ok());
-                if !self.brush_write {
+                self.brushes.writing = self.io.jobs.as_ref().is_some_and(|tx| {
+                    tx.send(Request::WriteBrushes(self.brushes.shelf.encode()))
+                        .is_ok()
+                });
+                if !self.brushes.writing {
                     self.notice = "Brush available this session only".into()
                 }
             }
@@ -405,14 +298,13 @@ impl App {
     }
 
     fn store_keys(&mut self) {
-        if !self.key_file_ready {
+        if !self.shortcuts.file_ready {
             self.notice = "Shortcut file unavailable. Changes apply this session only.".into();
-        } else if self
-            .jobs
-            .as_ref()
-            .is_some_and(|tx| tx.send(Request::WriteKeys(self.keys.encode())).is_ok())
-        {
-            self.key_writes += 1;
+        } else if self.io.jobs.as_ref().is_some_and(|tx| {
+            tx.send(Request::WriteKeys(self.shortcuts.map.encode()))
+                .is_ok()
+        }) {
+            self.shortcuts.writes += 1;
         } else {
             self.notice = "Could not save shortcuts".into()
         }

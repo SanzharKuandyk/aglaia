@@ -11,7 +11,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     if let Some(p) = &app.practice {
         return exercise(app, p).boxed();
     }
-    let compact = app.compact;
+    let compact = app.viewport.compact;
     let cards = LESSONS
         .iter()
         .map(|lesson| {
@@ -76,7 +76,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     let tool = p.editor.tool();
     let task = p.task;
     let heading = flex_row((
-        (!app.compact).then(|| label(p.lesson.title).text_size(15.).color(FG)),
+        (!app.viewport.compact).then(|| label(p.lesson.title).text_size(15.).color(FG)),
         label(format!("{} / {}", task + 1, p.lesson.tasks.len()))
             .text_size(13.)
             .color(accent()),
@@ -97,7 +97,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         tab("Fit", false, Fit),
     ))
     .gap(4.px());
-    let bar = if app.roomy {
+    let bar = if app.viewport.roomy {
         flex_row((heading.flex(1.), tools)).boxed()
     } else {
         flex_col((heading, tools))
@@ -116,7 +116,8 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         )
         .flex(1.),
         flex_row((
-            (!app.compact).then(|| label("Temporary sheet").text_size(13.).color(accent())),
+            (!app.viewport.compact)
+                .then(|| label("Temporary sheet").text_size(13.).color(accent())),
             label(format!("{} marks", p.marks))
                 .text_size(12.)
                 .color(MUTED),
@@ -176,7 +177,7 @@ pub(super) fn review(p: &Practice) -> impl WidgetView<App> + use<> {
                     if p.unsaved() { "Discard sheet" } else { "Done" },
                     false,
                     |a| {
-                        if a.pending != Some(Training) {
+                        if a.io.pending != Some(Training) {
                             a.practice = None;
                             a.flush_activity(false);
                             cancel(a)
@@ -203,7 +204,7 @@ pub(super) fn save(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
                     p.name = name
                 }
             }),
-            label(if app.pending == Some(Training) {
+            label(if app.io.pending == Some(Training) {
                 "Saving…".into()
             } else if app.notice.is_empty() {
                 "Creates a new project and keeps your current canvas open.".into()

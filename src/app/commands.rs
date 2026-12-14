@@ -13,7 +13,7 @@ impl App {
     /// pointer, keyboard and dock actions from changing its target meanwhile.
     pub(super) fn document_pending(&self) -> bool {
         use Command::{Fill, Open, PasteLayer, Rasterize};
-        matches!(self.pending, Some(Open | Fill | PasteLayer | Rasterize))
+        matches!(self.io.pending, Some(Open | Fill | PasteLayer | Rasterize))
     }
 
     fn add_layer(&mut self, vector: bool, blend: Blend) {
@@ -31,12 +31,12 @@ impl App {
 
     pub(super) fn dispatch(&mut self, command: Command) {
         use Command::*;
-        if self.pending == Some(Library)
-            || self.layer_drag.is_some()
+        if self.io.pending == Some(Library)
+            || self.layer_ui.drag.is_some()
             || self.drawing_editor().busy()
             || self.pen.erasing()
             || !matches!(self.overlay, Overlay::None)
-            || self.held_key.is_some()
+            || self.shortcuts.held.is_some()
             || self.document_pending()
             || (matches!(command, PasteLayer | PasteReference | Rasterize)
                 && self.page != Page::Canvas)
@@ -77,10 +77,10 @@ impl App {
         }
         self.collection.starting = false;
         self.pen.cancel_tap();
-        self.picking_layer =
-            command == PickLayer && !self.picking_layer && self.page != Page::Training;
+        self.layer_ui.picking_layer =
+            command == PickLayer && !self.layer_ui.picking_layer && self.page != Page::Training;
         self.notice.clear();
-        self.prefix.clear();
+        self.shortcuts.prefix.clear();
         if self.page == Page::Training
             && !matches!(command, Home | Training | Canvas | QuickKeys | Settings)
         {
@@ -95,7 +95,7 @@ impl App {
         let s = &mut self.editor.session;
         match command {
             Macro(_) => {
-                let steps = self.keys.binding(command).steps.clone();
+                let steps = self.shortcuts.map.binding(command).steps.clone();
                 for step in steps {
                     self.dispatch(step);
                     if !self.notice.is_empty() {
@@ -104,13 +104,13 @@ impl App {
                 }
             }
             Preset(index) => self.select_brush(index),
-            Swatch(index) => s.brush.ink[..3].copy_from_slice(&self.palette[index]),
+            Swatch(index) => s.brush.ink[..3].copy_from_slice(&self.color.palette[index]),
             Opacity(value) => s.brush.opacity = value,
             Smoothing(value) => s.brush.smoothing = value,
             LayersOnly => {
-                self.layers_only = !self.layers_only;
-                self.show_inspector = true;
-                self.focus_mode = false;
+                self.viewport.layers_only = !self.viewport.layers_only;
+                self.viewport.show_inspector = true;
+                self.viewport.focus_mode = false;
             }
             LayerAbove | LayerBelow => {
                 let layers = &s.document.layers;
@@ -132,53 +132,53 @@ impl App {
             }
             Training => {
                 self.page = Page::Training;
-                self.home_preview = false;
+                self.io.home_preview = false;
                 self.flush_activity(false);
             }
             Home => {
                 self.activity.enter_home();
                 self.flush_activity(false);
-                self.home_preview = false;
+                self.io.home_preview = false;
                 self.collection.reset_view();
                 self.page = Page::Home
             }
             Canvas => self.page = Page::Canvas,
-            Export if self.pending.is_none() => {
-                self.export_path = self
+            Export if self.io.pending.is_none() => {
+                self.io.export_path = self
                     .suggested_path(Purpose::ExportPng)
                     .to_string_lossy()
                     .into_owned();
                 self.overlay = Overlay::Export;
             }
             Export => {}
-            Library if self.pending.is_none() => {
+            Library if self.io.pending.is_none() => {
                 self.prepare_library();
                 self.overlay = Overlay::Library;
             }
             Library => {}
             PreviousBrush => {
-                if let Some(index) = self.shelf.previous_brush() {
+                if let Some(index) = self.brushes.shelf.previous_brush() {
                     self.select_brush(index)
                 } else {
                     self.notice = "Choose a second brush to switch back".into()
                 }
             }
             Tablet => {
-                self.test_pad.clear();
+                self.brushes.test_pad.clear();
                 self.pen.draft = self.pen.settings;
                 self.overlay = Overlay::Tablet;
             }
             Studio => {
-                self.test_pad.manual = false;
-                self.test_pad.clear();
-                self.brush_name.clear();
+                self.brushes.test_pad.manual = false;
+                self.brushes.test_pad.clear();
+                self.brushes.name.clear();
                 self.overlay = Overlay::Studio(s.brush)
             }
             Brushes => {
                 self.layer_ui.brushes_open = !self.layer_ui.brushes_open;
                 if self.layer_ui.brushes_open {
-                    self.shelf.open();
-                    self.previews.prepare(&self.shelf);
+                    self.brushes.shelf.open();
+                    self.brushes.previews.prepare(&self.brushes.shelf);
                 }
             }
             Resize => {
@@ -186,7 +186,7 @@ impl App {
                 self.overlay = Overlay::Resize;
             }
             LayerMenu => self.overlay = Overlay::LayerMenu,
-            PasteLayer | PasteReference | Rasterize if self.pending.is_some() => {
+            PasteLayer | PasteReference | Rasterize if self.io.pending.is_some() => {
                 self.notice = "Wait for the pending operation".into()
             }
             PasteLayer => self.submit(Request::PasteLayer),
@@ -221,17 +221,17 @@ impl App {
             Lasso => s.tool = Tool::Lasso,
             History => self.overlay = Overlay::Timeline,
             Colors => {
-                self.store_swatch = false;
+                self.color.store_swatch = false;
                 self.overlay = Overlay::Colors
             }
             ToggleReference if self.reference.image.is_some() => {
                 self.reference.visible = !self.reference.visible
             }
-            Reference | ToggleReference if self.pending.is_none() => {
+            Reference | ToggleReference if self.io.pending.is_none() => {
                 self.overlay = Overlay::Reference
             }
             Reference | ToggleReference => self.notice = "Wait for the pending operation".into(),
-            Swap => std::mem::swap(&mut self.secondary, &mut s.brush.ink),
+            Swap => std::mem::swap(&mut self.color.secondary, &mut s.brush.ink),
             Mirror => self.editor.canvas.mirrored = !self.editor.canvas.mirrored,
             Straighten => self.editor.canvas.angle = 0.,
             ZoomIn | ZoomOut => {
@@ -247,7 +247,7 @@ impl App {
                 }
             }
             Rename => {
-                self.layer_name = s
+                self.layer_ui.rename_text = s
                     .document
                     .layer(s.active())
                     .expect("active layer")
@@ -320,12 +320,13 @@ impl App {
             Layouts => self.open_layouts(),
             Dock => {
                 self.layouts.flipped = !self.layouts.flipped;
-                self.show_inspector = true;
-                self.focus_mode = false
+                self.viewport.show_inspector = true;
+                self.viewport.focus_mode = false
             }
             Panel => {
-                self.show_inspector = self.focus_mode || !self.show_inspector;
-                self.focus_mode = false;
+                self.viewport.show_inspector =
+                    self.viewport.focus_mode || !self.viewport.show_inspector;
+                self.viewport.focus_mode = false;
             }
             Brush => s.tool = Tool::Brush,
             Eraser => s.tool = Tool::Eraser,
@@ -335,7 +336,9 @@ impl App {
                 s.brush.cycle_stabilization();
                 self.notice = s.brush.stabilization_label();
             }
-            ResetSize => s.set_tool_diameter(s.default_tool_diameter(&self.shelf.active().brush)),
+            ResetSize => {
+                s.set_tool_diameter(s.default_tool_diameter(&self.brushes.shelf.active().brush))
+            }
             Smaller | Larger => s.step_tool_diameter(command == Larger),
             Undo | Redo => self.editor.travel(command == Redo, 1),
             Fit => self.editor.canvas.fit(),
@@ -377,15 +380,15 @@ impl App {
             }
             New => self.request(Intent::New),
             Open => self.request(Intent::Open),
-            Save if self.pending.is_some() => {}
-            Save if self.private_origin => {
+            Save if self.io.pending.is_some() => {}
+            Save if self.io.private_origin => {
                 self.prepare_library();
                 self.overlay = Overlay::Library
             }
-            Save if self.target.is_none() => self.edit_project(None),
+            Save if self.io.target.is_none() => self.edit_project(None),
             Save => self.save(SaveMode::Replace),
-            Focus => self.focus_mode = !self.focus_mode,
-            QuickKeys if self.keys_loading => self.notice = "Loading shortcuts…".into(),
+            Focus => self.viewport.focus_mode = !self.viewport.focus_mode,
+            QuickKeys if self.shortcuts.loading => self.notice = "Loading shortcuts…".into(),
             QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
         }
     }

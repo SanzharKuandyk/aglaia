@@ -233,12 +233,12 @@ impl App {
             return;
         }
         self.overlay = Overlay::None;
-        self.focus_mode = false;
-        self.show_inspector = true;
-        self.layers_only = false;
+        self.viewport.focus_mode = false;
+        self.viewport.show_inspector = true;
+        self.viewport.layers_only = false;
         self.notice.clear();
         if self.layouts.writable
-            && self.jobs.as_ref().is_some_and(|tx| {
+            && self.io.jobs.as_ref().is_some_and(|tx| {
                 tx.send(Request::WriteLayouts(self.layouts.encode()))
                     .is_ok()
             })

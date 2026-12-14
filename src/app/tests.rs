@@ -81,7 +81,7 @@ fn preset_waits_for_confirmation_before_replacing_dirty_session() {
     assert_eq!(app.page, Page::Canvas);
     assert_eq!(app.editor.session.document.height, 2000);
     assert_eq!(app.editor.session.document.tile_count(), 0);
-    assert!(app.target.is_none());
+    assert!(app.io.target.is_none());
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn releasing_a_held_tool_mid_drag_does_not_add_a_stroke() {
     assert!(!a.editor.busy());
     a.event(press(KeyState::Down));
     a.event(AppEvents::FocusChanged(false));
-    assert!(a.held_key.is_none());
+    assert!(a.shortcuts.held.is_none());
     a.pointer(Pressed {
         point,
         pressure: 1.,
@@ -190,11 +190,11 @@ fn releasing_a_held_tool_mid_drag_does_not_add_a_stroke() {
 #[test]
 fn store_new_brush_and_reopen_library_with_current_color() {
     let mut a = App::new();
-    a.shelf.loaded = true;
+    a.brushes.shelf.loaded = true;
     let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
-    a.jobs = Some(tx);
+    a.io.jobs = Some(tx);
     a.dispatch(Command::Studio);
-    a.brush_name = "Linen".into();
+    a.brushes.name = "Linen".into();
     let mut brush = a.editor.session.brush;
     brush.diameter = 23;
     brush.sensitivity = 85;
@@ -205,17 +205,17 @@ fn store_new_brush_and_reopen_library_with_current_color() {
     let mut b = App::new();
     b.receive(Reply::BrushesLoaded(Ok(data)));
     b.editor.session.brush.ink = [36, 90, 150, 255];
-    b.select_brush(b.shelf.entries().len() - 1);
-    assert_eq!(b.shelf.active().name, "Linen");
+    b.select_brush(b.brushes.shelf.entries().len() - 1);
+    assert_eq!(b.brushes.shelf.active().name, "Linen");
     assert_eq!(b.editor.session.brush.diameter, 23);
     assert_eq!(b.editor.session.brush.ink, [36, 90, 150, 255]);
-    assert_eq!(b.shelf.page, b.shelf.pages() - 1);
+    assert_eq!(b.brushes.shelf.page, b.brushes.shelf.pages() - 1);
 }
 
 #[test]
 fn reset_size_keeps_recipe_ink_opacity_and_other_brush_sizes() {
     let mut app = App::new();
-    let recipe = app.shelf.active().clone();
+    let recipe = app.brushes.shelf.active().clone();
     assert_eq!(recipe.name, "Pencil");
     assert_eq!(app.editor.session.brush, recipe.brush);
     app.dispatch(Command::Larger);
@@ -227,7 +227,7 @@ fn reset_size_keeps_recipe_ink_opacity_and_other_brush_sizes() {
     app.editor.session.brush.opacity = 35;
     app.dispatch(Command::Swap);
     app.dispatch(Command::ResetSize);
-    assert_eq!(app.shelf.active(), &recipe);
+    assert_eq!(app.brushes.shelf.active(), &recipe);
     assert_eq!(app.editor.session.brush.diameter, recipe.brush.diameter);
     assert_eq!(app.editor.session.brush.ink, [255; 4]);
     assert_eq!(app.editor.session.brush.opacity, 35);
@@ -245,7 +245,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     app.dispatch(NewLayer);
     let project_revision = app.editor.session.revision();
     let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
-    app.jobs = Some(tx);
+    app.io.jobs = Some(tx);
     app.dispatch(Training);
     app.practice = Some(training::Practice::new(&training::LESSONS[0]));
     let editor = app.drawing_editor();
@@ -290,7 +290,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     };
     assert!(doc.tile_count() > 0 && location.private());
     app.receive(Reply::Saved(revision, location));
-    assert!(app.target.is_none() && app.dirty());
+    assert!(app.io.target.is_none() && app.dirty());
     assert_eq!(app.editor.session.past().len(), 1);
     assert!(!app.practice.as_ref().unwrap().unsaved());
 }
@@ -326,7 +326,7 @@ fn history_and_camera_motion_do_not_count_as_drawing() {
 fn local_activity_flush_preserves_marks_made_while_writing() {
     let mut app = App::new();
     let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
-    app.jobs = Some(tx);
+    app.io.jobs = Some(tx);
     app.receive(Reply::ActivityLoaded(Ok(String::new())));
     for _ in 0..16 {
         app.count_mark(false)
@@ -392,14 +392,14 @@ fn pinch_never_fills_or_deletes_a_path() {
     };
     a.dispatch(Command::Fill);
     a.pointer(down);
-    assert!(a.pending.is_none());
+    assert!(a.io.pending.is_none());
     a.pointer(Cancelled);
-    assert!(a.pending.is_none());
+    assert!(a.io.pending.is_none());
     a.pointer(Released {
         point,
         pressure: 1.,
     });
-    assert!(a.pending.is_none());
+    assert!(a.io.pending.is_none());
     a.dispatch(Command::VectorLayer);
     let at = a.editor.canvas.document_point(point);
     a.editor
@@ -423,7 +423,7 @@ fn pinch_never_fills_or_deletes_a_path() {
 fn working_tools_survive_switches_documents_and_clean_close() {
     let mut a = App::new();
     a.receive(Reply::EditorSettings(Ok("eraser_diameter_px=26".into())));
-    a.receive(Reply::BrushesLoaded(Ok(a.shelf.encode())));
+    a.receive(Reply::BrushesLoaded(Ok(a.brushes.shelf.encode())));
     a.receive(Reply::ToolsLoaded(Ok(String::new())));
     a.editor.session.set_tool_diameter(9);
     a.editor.session.brush.opacity = 43;
@@ -445,7 +445,7 @@ fn working_tools_survive_switches_documents_and_clean_close() {
     assert_eq!(a.editor.session.tool_diameter(), 24);
     assert!(!a.dirty());
     let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
-    a.jobs = Some(tx);
+    a.io.jobs = Some(tx);
     a.request(Intent::Close);
     let Request::WriteTools(data) = rx.try_recv().unwrap() else {
         panic!()
@@ -455,9 +455,9 @@ fn working_tools_survive_switches_documents_and_clean_close() {
     assert!(!a.running);
 
     let mut b = App::new();
-    b.receive(Reply::BrushesLoaded(Ok(b.shelf.encode())));
+    b.receive(Reply::BrushesLoaded(Ok(b.brushes.shelf.encode())));
     b.receive(Reply::ToolsLoaded(Ok(data)));
-    assert_eq!(b.shelf.active().name, "Pencil");
+    assert_eq!(b.brushes.shelf.active().name, "Pencil");
     assert_eq!(b.editor.session.tool_diameter(), 9);
     assert_eq!(b.editor.session.brush.opacity, 43);
     b.dispatch(Command::Eraser);
@@ -475,17 +475,17 @@ fn tool_restore_is_atomic_and_preserves_early_input() {
     app.editor.session.set_tool_diameter(7);
     app.dispatch(Command::Eraser);
     app.editor.session.set_tool_diameter(55);
-    app.receive(Reply::BrushesLoaded(Ok(app.shelf.encode())));
+    app.receive(Reply::BrushesLoaded(Ok(app.brushes.shelf.encode())));
     let saved = "eraser\t40\nPencils\tPencil\t31\t83\t11\n";
     app.receive(Reply::ToolsLoaded(Ok(saved.into())));
     assert_eq!(app.editor.session.tool_diameter(), 55);
     app.dispatch(Command::Brush);
     assert_eq!(app.editor.session.tool_diameter(), 7);
     let mut b = App::new();
-    b.receive(Reply::BrushesLoaded(Ok(b.shelf.encode())));
+    b.receive(Reply::BrushesLoaded(Ok(b.brushes.shelf.encode())));
     b.receive(Reply::ToolsLoaded(Ok(format!("{saved}eraser\t900\n"))));
-    assert!(b.saved_tools.is_none());
-    assert_eq!(b.editor.session.brush, b.shelf.active().brush);
+    assert!(b.brushes.saved_tools.is_none());
+    assert_eq!(b.editor.session.brush, b.brushes.shelf.active().brush);
     assert_eq!(b.editor.session.eraser_override_px, None);
 }
 
@@ -540,18 +540,18 @@ fn line_stabilization_tracks_each_brush_without_changing_recipe_or_art() {
     a.select_brush(2);
     a.dispatch(Command::PreviousBrush);
     assert_eq!(a.editor.session.brush.smoothing, 35);
-    assert_eq!(a.shelf.active().brush.smoothing, 0);
+    assert_eq!(a.brushes.shelf.active().brush.smoothing, 0);
     assert!(!a.dirty());
 }
 
 #[test]
 fn editor_preferences_survive_document_replacement() {
     let mut app = App::new();
-    app.pending = Some(Command::Open);
+    app.io.pending = Some(Command::Open);
     app.receive(Reply::EditorSettings(Ok(
         "history_steps=2\nopacity_merge_ms=0".into(),
     )));
-    assert_eq!(app.pending, Some(Command::Open));
+    assert_eq!(app.io.pending, Some(Command::Open));
     let config = app.config;
     app.receive(Reply::EditorSettings(Ok("history_steps=0".into())));
     assert_eq!(app.config, config);
@@ -609,9 +609,9 @@ fn drag_zoom_anchors_the_pen_and_never_draws() {
 fn removing_recents_is_reversible_and_deleting_detaches_the_open_target() {
     let mut app = App::new();
     let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
-    app.jobs = Some(tx);
+    app.io.jobs = Some(tx);
     app.collection.catalog.visit(&Location::Quick, None);
-    app.target = Some(Location::Quick);
+    app.io.target = Some(Location::Quick);
     app.overlay = Overlay::RemoveProject(None);
     app.confirm_removal();
     assert!(rx.try_recv().is_err());
@@ -624,9 +624,9 @@ fn removing_recents_is_reversible_and_deleting_detaches_the_open_target() {
         rx.try_recv(),
         Ok(Request::DeleteProject(Location::Quick))
     ));
-    assert!(app.target.is_some());
+    assert!(app.io.target.is_some());
     app.receive(Reply::DeletedProject(Location::Quick));
-    assert!(app.target.is_none() && app.dirty() && app.collection.catalog.entries.is_empty());
+    assert!(app.io.target.is_none() && app.dirty() && app.collection.catalog.entries.is_empty());
 }
 
 #[test]

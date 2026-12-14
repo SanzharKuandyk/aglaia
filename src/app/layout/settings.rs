@@ -145,7 +145,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     .padding(16.px())
     .background_color(panel_bg())
     .corner_radius(10.px());
-    let sections = if app.window_width >= 960. {
+    let sections = if app.viewport.width >= 960. {
         flex_row((general.flex(1.), options.flex(1.)))
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .gap(16.px())
@@ -179,6 +179,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .color(MUTED),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(if app.short { 10.px() } else { 16.px() });
-    portal(body.padding(if app.compact { 16.px() } else { 32.px() })).constrain_horizontal(true)
+    .gap(if app.viewport.short { 10.px() } else { 16.px() });
+    portal(body.padding(if app.viewport.compact {
+        16.px()
+    } else {
+        32.px()
+    }))
+    .constrain_horizontal(true)
 }

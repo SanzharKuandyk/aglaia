@@ -114,23 +114,23 @@ fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64,
         (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
     } else if anchor.y0 < 76. {
         (anchor.center().x - max_width * 0.5, anchor.y1 + 6.)
-    } else if anchor.y1 > app.window_height - 84. {
+    } else if anchor.y1 > app.viewport.height - 84. {
         (
             anchor.center().x - max_width * 0.5,
             anchor.y0 - estimated_h - 6.,
         )
-    } else if anchor.x0 > app.window_width * 0.55 {
+    } else if anchor.x0 > app.viewport.width * 0.55 {
         (anchor.x0 - max_width - TOOLTIP_MARGIN, anchor.y0)
     } else {
         (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
     };
     x = x.clamp(
         TOOLTIP_MARGIN,
-        (app.window_width - max_width - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
+        (app.viewport.width - max_width - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
     );
     y = y.clamp(
         TOOLTIP_MARGIN,
-        (app.window_height - estimated_h - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
+        (app.viewport.height - estimated_h - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
     );
     let has_detail = !hint.detail.is_empty();
     let card = flex_col((
@@ -210,25 +210,25 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
 // the canvas changes the hover target and can interrupt the first pen-down.
 fn feedback(app: &App) -> String {
     let hint;
-    let notice = if !app.prefix.is_empty() {
+    let notice = if !app.shortcuts.prefix.is_empty() {
         hint = format!(
             "{}    →    Next key or Esc",
-            app.prefix.replace(' ', "  →  ")
+            app.shortcuts.prefix.replace(' ', "  →  ")
         );
         &hint
-    } else if app.pending == Some(Library) {
+    } else if app.io.pending == Some(Library) {
         "Choosing a file…"
-    } else if app.pending == Some(Open) {
+    } else if app.io.pending == Some(Open) {
         "Opening saved draft…"
-    } else if app.pending == Some(Reference) {
+    } else if app.io.pending == Some(Reference) {
         "Reading reference…"
-    } else if app.pending == Some(PasteLayer) {
+    } else if app.io.pending == Some(PasteLayer) {
         "Pasting image…"
-    } else if app.pending == Some(Rasterize) {
+    } else if app.io.pending == Some(Rasterize) {
         "Rasterizing image…"
-    } else if app.pending == Some(Export) {
+    } else if app.io.pending == Some(Export) {
         "Exporting PNG…"
-    } else if app.pending == Some(Fill) {
+    } else if app.io.pending == Some(Fill) {
         "Filling…"
     } else {
         &app.notice
@@ -238,11 +238,15 @@ fn feedback(app: &App) -> String {
 
 fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     let overlay = match &app.overlay {
-        Overlay::Project(_) | Overlay::Library if app.pending == Some(Library) => {
+        Overlay::Project(_) | Overlay::Library if app.io.pending == Some(Library) => {
             Some(dialog(label("Opening picker…").text_size(14.).color(FG)).boxed())
         }
-        Overlay::Project(_) | Overlay::Library if app.destinations.folders.is_some() => Some(
-            library::folders(app, app.destinations.folders.as_deref().unwrap_or_default()).boxed(),
+        Overlay::Project(_) | Overlay::Library if app.io.destinations.folders.is_some() => Some(
+            library::folders(
+                app,
+                app.io.destinations.folders.as_deref().unwrap_or_default(),
+            )
+            .boxed(),
         ),
         Overlay::None | Overlay::Layouts(_) => None,
         Overlay::ReviewPractice => app.practice.as_ref().map(|p| training::review(p).boxed()),
@@ -292,19 +296,22 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
                 .background_color(hairline())
         }),
         primary.flex(1.),
-        (drawing && !editing && !app.focus_mode && app.display.current.show_footer).then(|| {
-            sized_box(label(""))
-                .height(1.px())
-                .background_color(hairline())
-        }),
-        (drawing && !editing && !app.focus_mode && app.display.current.show_footer)
+        (drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer).then(
+            || {
+                sized_box(label(""))
+                    .height(1.px())
+                    .background_color(hairline())
+            },
+        ),
+        (drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer)
             .then(|| workspace::footer(app)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
     .background_color(base_bg());
 
-    let in_footer = drawing && !editing && !app.focus_mode && app.display.current.show_footer;
+    let in_footer =
+        drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer;
     let notice = if modal || in_footer {
         String::new()
     } else {
@@ -326,18 +333,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         .alt_text("Dialog backdrop")
     });
     resize_observer(
-        |app: &mut App, size| {
-            app.window_width = size.width;
-            app.window_height = size.height;
-            let compact = size.width < 850.;
-            if app.compact != compact {
-                app.show_inspector = !compact;
-            }
-            app.compact = compact;
-            app.narrow = size.width < 680.;
-            app.roomy = size.width >= 1160.;
-            app.short = size.height < 680.;
-        },
+        |app: &mut App, size| app.viewport.resize(size),
         zstack((
             Backdrop {
                 page: shell,
@@ -361,14 +357,16 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn save_state(app: &App) -> &'static str {
-    match app.pending {
+    match app.io.pending {
         Some(Save) => "Saving…",
         _ if app.dirty() => "Unsaved",
-        _ if !app.compact && matches!(app.target, Some(Location::Disk(_))) => "Saved on PC",
-        _ if !app.compact && matches!(app.target, Some(Location::Named { .. })) => {
+        _ if !app.viewport.compact && matches!(app.io.target, Some(Location::Disk(_))) => {
+            "Saved on PC"
+        }
+        _ if !app.viewport.compact && matches!(app.io.target, Some(Location::Named { .. })) => {
             "Saved in library"
         }
-        _ if app.target.is_some() => "Saved",
+        _ if app.io.target.is_some() => "Saved",
         _ => "New draft",
     }
 }
@@ -415,7 +413,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     let pages = flex_row((
         nav_tab("Home", app.page == Page::Home, Home),
         nav_tab("Canvas", drawing, Canvas),
-        (!drawing || !app.narrow)
+        (!drawing || !app.viewport.narrow)
             .then(|| nav_tab("Training", app.page == Page::Training, Training)),
     ))
     .gap(2.px())
@@ -436,9 +434,9 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         FlexSpacer::Flex(1.),
         drawing.then(|| {
             flex_row((
-                (!app.compact).then(|| {
+                (!app.viewport.compact).then(|| {
                     button(label(title).text_size(12.5).color(FG), |a: &mut App| {
-                        a.edit_project(a.target.clone())
+                        a.edit_project(a.io.target.clone())
                     })
                     .height(27.px())
                     .padding(Padding::from_vh(4.px(), 8.px()))
@@ -447,7 +445,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                     .border(hairline(), 1.px())
                 }),
                 icon(Icon::Edit, "Name or move project", false, |a| {
-                    a.edit_project(a.target.clone())
+                    a.edit_project(a.io.target.clone())
                 }),
             ))
             .gap(3.px())
@@ -462,13 +460,13 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         FlexSpacer::Flex(1.),
         drawing.then(|| tablet::status(app)),
         drawing.then(|| {
-            if app.compact {
+            if app.viewport.compact {
                 icon(Icon::Grid, "Edit layout", false, |a| a.dispatch(Layouts)).boxed()
             } else {
                 tab("Layout", false, Layouts).boxed()
             }
         }),
-        (drawing && !app.narrow).then(|| {
+        (drawing && !app.viewport.narrow).then(|| {
             hinted(
                 icon(
                     Icon::Finish,
@@ -480,7 +478,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 ", E · Hue/Sat, Tone Curve, Blur & Gradient Map",
             )
         }),
-        (drawing && !app.narrow).then(|| {
+        (drawing && !app.viewport.narrow).then(|| {
             hinted(
                 icon(
                     Icon::Value,
@@ -492,7 +490,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 ", U · View canvas luminance in grayscale",
             )
         }),
-        (drawing && !app.narrow).then(|| {
+        (drawing && !app.viewport.narrow).then(|| {
             hinted(
                 icon(Icon::Reference, "Reference", app.reference.visible, |a| {
                     a.dispatch(ToggleReference)
@@ -508,7 +506,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             "Quick keys",
             "Ctrl+K · Search shortcuts and macros",
         ),
-        (!drawing || !app.narrow).then(|| {
+        (!drawing || !app.viewport.narrow).then(|| {
             if drawing {
                 hinted(
                     icon(Icon::Settings, "Settings", false, |a| a.dispatch(Settings)),
@@ -522,16 +520,16 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         }),
         drawing.then(|| {
             hinted(
-                icon(Icon::Focus, "Focus mode", app.focus_mode, |a| {
+                icon(Icon::Focus, "Focus mode", app.viewport.focus_mode, |a| {
                     a.dispatch(Focus)
                 }),
                 "Focus mode",
                 "Tab · Hide panels for full canvas",
             )
         }),
-        (drawing && !app.focus_mode).then(|| {
+        (drawing && !app.viewport.focus_mode).then(|| {
             hinted(
-                icon(Icon::Panel, "Dock", app.show_inspector, |a| {
+                icon(Icon::Panel, "Dock", app.viewport.show_inspector, |a| {
                     a.dispatch(Panel)
                 }),
                 "Dock",
@@ -545,7 +543,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn cancel(s: &mut App) {
-    s.destinations.folders = None;
+    s.io.destinations.folders = None;
     s.overlay = Overlay::None;
     s.notice.clear()
 }

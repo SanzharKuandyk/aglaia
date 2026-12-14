@@ -136,7 +136,7 @@ pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> 
             let transform = Affine::translate(origin)
                 * Affine::scale(scale)
                 * Affine::translate(-SAMPLE_SIZE.to_rect().center().to_vec2());
-            let (document, images) = app.previews.get(brush);
+            let (document, images) = app.brushes.previews.get(brush);
             images.draw(
                 &mut Painter::new(scene),
                 document,
@@ -201,26 +201,31 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
             flex_row((
                 label("Create brush").text_size(19.).color(FG),
                 FlexSpacer::Flex(1.),
-                (app.test_pad.manual && app.test_pad.can_replay()).then(|| {
+                (app.brushes.test_pad.manual && app.brushes.test_pad.can_replay()).then(|| {
                     control("Replay", false, move |a| {
-                        if let Err(error) = a.test_pad.replay(brush) {
+                        if let Err(error) = a.brushes.test_pad.replay(brush) {
                             a.notice = error.into();
                         }
                     })
                 }),
-                app.test_pad
+                app.brushes
+                    .test_pad
                     .manual
-                    .then(|| control("Clear", false, |a| a.test_pad.clear())),
-                control("Sample", !app.test_pad.manual, |a| {
-                    a.test_pad.manual = false;
-                    a.test_pad.cancel()
+                    .then(|| control("Clear", false, |a| a.brushes.test_pad.clear())),
+                control("Sample", !app.brushes.test_pad.manual, |a| {
+                    a.brushes.test_pad.manual = false;
+                    a.brushes.test_pad.cancel()
                 }),
-                control("Draw", app.test_pad.manual, |a| a.test_pad.manual = true),
+                control("Draw", app.brushes.test_pad.manual, |a| {
+                    a.brushes.test_pad.manual = true
+                }),
             )),
-            text_input(app.brush_name.clone(), |a: &mut App, v| a.brush_name = v)
-                .placeholder("New brush name"),
+            text_input(app.brushes.name.clone(), |a: &mut App, v| {
+                a.brushes.name = v
+            })
+            .placeholder("New brush name"),
             tips,
-            if app.test_pad.manual {
+            if app.brushes.test_pad.manual {
                 try_brush::pad(brush, app.pen.settings.touch).boxed()
             } else {
                 sized_box(preview(brush))
