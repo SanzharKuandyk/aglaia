@@ -111,6 +111,24 @@ impl Bisector {
     }
 }
 
+// Pressure response curves: exponents > 1.0 soften light touches so sketching
+// and shading ramp up smoothly instead of jumping straight into dark mid-tones.
+const OPACITY_PRESSURE_GAMMA: f64 = 1.55;
+const SIZE_PRESSURE_GAMMA: f64 = 1.25;
+const NIB_PRESSURE_GAMMA: f64 = 1.50;
+const MIN_RADIUS_PX: f64 = 0.4;
+
+// Paper grain contact response for dry media (graphite & pastel).
+// At light pressure only the highest paper peaks catch pigment; pressing harder
+// fills deeper into the tooth and lifts overall pigment density.
+const PENCIL_CONTACT_BASE: f64 = 0.38;
+const PENCIL_CONTACT_PRESSURE_GAIN: f64 = 1.15;
+const PENCIL_TOOTH_DEPTH: f64 = 1.65;
+const PENCIL_DENSITY_FLOOR: f64 = 0.14;
+const PASTEL_CONTACT_BASE: f64 = 0.40;
+const PASTEL_CONTACT_PRESSURE_GAIN: f64 = 1.10;
+const PASTEL_RELIEF_DEPTH: f64 = 1.85;
+
 // Brush geometry and dynamic response tuning constants.
 const TILT_THRESHOLD: f64 = 0.05;
 const TILT_STRETCH_MAX: f64 = 1.45;
@@ -228,14 +246,19 @@ impl Stamp {
             let texture = if b.tip == Tip::Pencil {
                 let fibers = paper((2 * x + y).div_euclid(7), y - x.div_euclid(3));
                 let tooth = 0.74 * tooth + 0.26 * fibers;
-                let contact = (0.64 + 0.91 * self.pressure - tooth * 1.78).clamp(0., 1.);
-                contact * (0.29 + 0.71 * self.pressure)
+                let contact = (PENCIL_CONTACT_BASE + PENCIL_CONTACT_PRESSURE_GAIN * self.pressure
+                    - tooth * PENCIL_TOOTH_DEPTH)
+                    .clamp(0., 1.);
+                let density = PENCIL_DENSITY_FLOOR + (1. - PENCIL_DENSITY_FLOOR) * self.pressure;
+                contact * density
             } else if b.tip == Tip::Pastel {
                 // Scattered pigment on rough paper. Keep all noise in page coordinates.
                 let clusters = paper(x.div_euclid(4), y.div_euclid(3));
                 let drag = paper((x + y).div_euclid(8), (x - y).div_euclid(2));
                 let relief = 0.43 * tooth + 0.34 * clusters + 0.23 * drag;
-                let contact = (0.55 + self.pressure * 0.95 - relief * 1.97).clamp(0., 1.);
+                let contact = (PASTEL_CONTACT_BASE + PASTEL_CONTACT_PRESSURE_GAIN * self.pressure
+                    - relief * PASTEL_RELIEF_DEPTH)
+                    .clamp(0., 1.);
                 contact * contact * (3. - 2. * contact)
             } else {
                 1. - tooth
@@ -247,11 +270,8 @@ impl Stamp {
         if tilt_amount > 0.02 {
             k *= 1. - 0.42 * tilt_amount;
         }
-        // Independent pressure-to-opacity curve.
-        if b.opacity_pressure > 0 {
-            let amount = f64::from(b.opacity_pressure) / 100.;
-            k *= 1. - amount * (1. - self.pressure);
-        }
+        // Independent soft-start pressure-to-opacity curve.
+        k *= b.opacity_factor(self.pressure);
         // Fast sweeps dry out textured brushes subtly.
         if b.velocity_taper > 0 && b.grain > 0 && self.velocity > 0. {
             let speed = (self.velocity / 2.2).clamp(0., 1.);
@@ -357,13 +377,34 @@ impl Stamp {
 }
 
 impl Brush {
+    /// Smooth pressure-to-opacity multiplier in `[0.0, 1.0]`.
+    pub(crate) fn opacity_factor(self, pressure: f64) -> f64 {
+        if self.opacity_pressure == 0 {
+            return 1.;
+        }
+        let amount = f64::from(self.opacity_pressure) / 100.;
+        let curved = pressure.clamp(0., 1.).powf(OPACITY_PRESSURE_GAMMA);
+        1. - amount * (1. - curved)
+    }
+
+    /// Maximum accumulated alpha (0–255) permitted for a dab at `pressure`.
+    /// Prevents flow-accumulating brushes from saturating to full opacity on a
+    /// single feather-light pass.
+    pub(crate) fn pressure_alpha_ceiling(self, pressure: f64) -> u8 {
+        let base = f64::from(self.opacity) * 2.55;
+        (base * self.opacity_factor(pressure))
+            .round()
+            .clamp(0., 255.) as u8
+    }
+
     pub(crate) fn radius(self, pressure: f64, velocity: f64) -> f64 {
         let pressure = pressure.clamp(0., 1.);
-        let curve = if self.tip == Tip::Nib {
-            pressure * pressure.sqrt()
+        let gamma = if self.tip == Tip::Nib {
+            NIB_PRESSURE_GAMMA
         } else {
-            pressure
+            SIZE_PRESSURE_GAMMA
         };
+        let curve = pressure.powf(gamma);
         let speed_factor = if self.velocity_taper > 0 && velocity > 0. {
             let speed = (velocity / VELOCITY_REFERENCE_PX_MS).clamp(0., 1.);
             1. - VELOCITY_TAPER_MAX * speed * f64::from(self.velocity_taper) / 100.
@@ -374,7 +415,7 @@ impl Brush {
             * 0.5
             * (1. - self.sensitivity as f64 / 100. * (1. - curve))
             * speed_factor)
-            .max(0.4)
+            .max(MIN_RADIUS_PX)
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -210,6 +210,7 @@ impl Stroke {
         let is_blender = !erasing && brush.tip == Tip::Blender;
         let is_flow = !erasing && !is_wet && brush.flow < 100;
         let max_alpha = ((u32::from(brush.opacity) * 255 + 50) / 100) as u8;
+        let mut dab_max_alpha = brush.pressure_alpha_ceiling(to.pressure);
         let mut active_ink = brush.ink;
         let mut active_pickup = self.pickup;
         let mut full = false;
@@ -226,7 +227,8 @@ impl Stroke {
                              mut x: i32,
                              mut values: &[u8],
                              row_ink: [u8; 4],
-                             row_pickup: Option<[f64; 4]>| {
+                             row_pickup: Option<[f64; 4]>,
+                             ceiling: u8| {
             if let Some(clip) = clip_ref.as_ref().map(|s| s.bounds) {
                 if y < clip.y0 as i32 || y >= clip.y1 as i32 {
                     return;
@@ -320,9 +322,12 @@ impl Stroke {
                         continue;
                     }
                     let next_m = if is_flow {
-                        // Accumulate flow toward the stroke's opacity ceiling without overshooting.
+                        // Accumulate flow toward the current pressure ceiling without overshooting.
+                        if *m >= ceiling {
+                            continue;
+                        }
                         let step = ((u32::from(255 - *m) * u32::from(a) + 127) / 255) as u8;
-                        let combined = m.saturating_add(step.max(1)).min(max_alpha);
+                        let combined = m.saturating_add(step.max(1)).min(ceiling);
                         if combined <= *m {
                             continue;
                         }
@@ -356,7 +361,7 @@ impl Stroke {
 
         if brush.tip.directional() && !erasing {
             self.ribbon.extend(brush, to, bounds, &mut |y, x, values| {
-                apply_row(layer, y, x, values, active_ink, active_pickup);
+                apply_row(layer, y, x, values, active_ink, active_pickup, max_alpha);
             })?;
         } else {
             if self.last.is_some_and(|last| {
@@ -375,6 +380,7 @@ impl Stroke {
                 &mut counter,
                 |step| match step {
                     SpanStep::Dab(dab) => {
+                        dab_max_alpha = brush.pressure_alpha_ceiling(dab.pressure);
                         let base_ink = if jitter > 0 && !erasing {
                             jitter_ink(brush.ink, jitter, dab.seed)
                         } else {
@@ -431,7 +437,7 @@ impl Stroke {
                         }
                     }
                     SpanStep::Row { y, x, alpha } => {
-                        apply_row(layer, y, x, alpha, active_ink, active_pickup)
+                        apply_row(layer, y, x, alpha, active_ink, active_pickup, dab_max_alpha)
                     }
                 },
             );
@@ -611,6 +617,38 @@ mod tests {
         let ceiling = ((80u32 * 255 + 50) / 100) as u8;
         assert!(first > 0 && built > first && built <= ceiling);
         assert!(stroke.finish(&mut doc).is_some());
+    }
+
+    #[test]
+    fn light_touch_pencil_stays_delicate_and_scales_smoothly_with_pressure() {
+        let pencil = crate::brush::Shelf::default().active().brush;
+        let peak_alpha = |pressure: f64| {
+            let mut doc = Document::new("Pressure".into(), 128, 128).unwrap();
+            let id = doc.layers[0].id;
+            let mut stroke = Stroke::new(id, pencil, doc.tile_count(), None);
+            for step in 0..=16 {
+                let x = 24. + f64::from(step) * 4.;
+                stroke
+                    .paint(&mut doc, Sample::at((x, 64.).into(), pressure))
+                    .unwrap();
+            }
+            stroke.finish(&mut doc);
+            (24..=88)
+                .filter_map(|x| doc.layers[0].pixel(x, 64).map(|p| p[3]))
+                .max()
+                .unwrap_or(0)
+        };
+        let light = peak_alpha(0.08);
+        let medium = peak_alpha(0.50);
+        let firm = peak_alpha(1.00);
+        assert!(
+            light > 0 && light <= 65,
+            "feather-light 8% touch should stay delicate, got alpha {light}"
+        );
+        assert!(
+            medium > light + 25 && firm > medium + 25,
+            "pressure should ramp smoothly: light={light}, medium={medium}, firm={firm}"
+        );
     }
 
     #[test]

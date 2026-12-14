@@ -328,8 +328,7 @@ impl Segment {
                 let mut amount = ((radius + 0.5 - d) / (1. + softness * radius)).clamp(0., 1.);
                 if amount > 0. && brush.opacity_pressure > 0 {
                     let press = self.pressure.0 + (self.pressure.1 - self.pressure.0) * u;
-                    let op_scale = 1. - f64::from(brush.opacity_pressure) / 100. * (1. - press);
-                    amount *= op_scale.clamp(0.05, 1.);
+                    amount *= brush.opacity_factor(press).clamp(0.05, 1.);
                 }
                 if amount > 0. && brush.grain != 0 {
                     amount *= 1. - super::stamp::paper(x, y) * brush.grain as f64 / 100.;
