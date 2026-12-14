@@ -8,6 +8,7 @@ use crate::{
 
 use super::{Selection, Tool};
 
+mod finish;
 mod history;
 mod images;
 mod layers;
@@ -19,6 +20,7 @@ mod region;
 mod stroke;
 mod transform;
 
+pub use finish::{CurveParams, FinishDraft, FinishMode, GradientParams, GradientPreset, HsvParams};
 use history::{Change, History};
 pub use history::{RecordingState, Replay};
 pub use images::RasterJob;
@@ -39,6 +41,7 @@ pub struct Session {
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
     floating: Option<FloatingSelection>,
+    finish: Option<FinishDraft>,
     filtered: Option<Sample>,
     view_scale: f64,
     history: History,
@@ -68,6 +71,7 @@ impl Session {
             eraser_override_px: None,
             stroke: None,
             floating: None,
+            finish: None,
             filtered: None,
             view_scale: 1.,
             history: History::default(),
@@ -374,6 +378,10 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        if self.finish.is_some() {
+            self.cancel_finish();
+            return;
+        }
         if self.floating.is_some() {
             self.cancel_transform();
             return;
@@ -385,7 +393,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
-        if self.floating.is_some() {
+        if self.floating.is_some() || self.finish.is_some() {
             return;
         }
         if !self.drawing() {
@@ -395,6 +403,9 @@ impl Session {
     }
 
     pub fn select(&mut self, id: LayerId) {
+        if self.finish.is_some() {
+            self.cancel_finish();
+        }
         if self.floating.is_some() {
             let _ = self.commit_transform();
         }
@@ -449,6 +460,9 @@ impl Session {
     }
 
     pub fn snapshot(&mut self) -> Document {
+        if self.finish.is_some() {
+            self.cancel_finish();
+        }
         if self.floating.is_some() {
             let _ = self.commit_transform();
         }

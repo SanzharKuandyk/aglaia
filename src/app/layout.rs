@@ -449,6 +449,18 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         (drawing && !app.narrow).then(|| {
             hinted(
                 icon(
+                    Icon::Finish,
+                    "Finish and color adjust",
+                    app.editor.session.finish_draft().is_some(),
+                    |a| a.dispatch(Finish),
+                ),
+                "Finish & color",
+                ", E · Hue/Sat, Tone Curve, Blur & Gradient Map",
+            )
+        }),
+        (drawing && !app.narrow).then(|| {
+            hinted(
+                icon(
                     Icon::Value,
                     "Grayscale value check",
                     app.layer_ui.value_check,

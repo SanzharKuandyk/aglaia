@@ -39,6 +39,7 @@ fn render_workspace_offscreen() {
             "editor",
             "blend",
             "brushes",
+            "finish",
             "drag-layer",
             "close",
             "layout",
@@ -67,11 +68,24 @@ fn render_workspace_offscreen() {
             app.layer_ui.blend_open = name == "blend";
             app.layer_ui.blend_preview = None;
             app.layer_ui.brushes_open = name == "brushes";
+            if name != "finish" {
+                app.editor.session.cancel_finish();
+            }
             if app.layer_ui.brushes_open {
                 app.shelf.open();
                 app.previews.prepare(&app.shelf);
             }
             match name {
+                "finish" => {
+                    let _ = app.editor.session.begin_finish();
+                    app.editor.session.update_finish(|d| {
+                        d.mode = crate::editor::FinishMode::Curve;
+                        d.curve.shadows = -16;
+                        d.curve.midtones = 4;
+                        d.curve.highlights = 16;
+                        d.curve.split_tone = 24;
+                    });
+                }
                 "save-project" => app.dispatch(super::Save),
                 "library" => app.dispatch(super::Library),
                 "export" => app.dispatch(super::Export),

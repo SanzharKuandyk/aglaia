@@ -8,6 +8,7 @@ use super::*;
 
 mod blend;
 pub(super) mod dock;
+mod finish;
 
 const RAIL_WIDTH: f64 = 42.;
 const SLIDER_HEIGHT: f64 = 28.;
@@ -45,6 +46,19 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 UnitPoint::BOTTOM_RIGHT
             })
     });
+    let finishing = (!app.focus_mode && !locked(app))
+        .then(|| finish::panel(app))
+        .flatten()
+        .map(|panel| {
+            sized_box(panel)
+                .dims((Dim::MaxContent, Dim::MaxContent))
+                .padding(8.px())
+                .alignment(if layout.left {
+                    UnitPoint::TOP_LEFT
+                } else {
+                    UnitPoint::TOP_RIGHT
+                })
+        });
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
         (!app.focus_mode).then(|| {
@@ -64,6 +78,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             reference,
             brushes,
             rendering,
+            finishing,
         ))
         .flex(1.),
     ))

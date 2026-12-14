@@ -356,6 +356,16 @@ impl App {
                 }
                 .into();
             }
+            Finish => {
+                if self.editor.session.finish_draft().is_some() {
+                    self.editor.session.cancel_finish();
+                } else {
+                    self.layer_ui.close_blend();
+                    if let Err(error) = self.editor.session.begin_finish() {
+                        self.notice = error.into();
+                    }
+                }
+            }
             LockLayer => s.toggle_lock(),
             Visibility => s.toggle(s.active()),
             Up => s.move_layer(1),

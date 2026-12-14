@@ -6,7 +6,8 @@ mod session;
 
 pub use selection::Selection;
 pub use session::{
-    FillJob, FillMode, FillOptions, FillResult, FloatingSelection, RasterJob, RecordingState,
+    CurveParams, FillJob, FillMode, FillOptions, FillResult, FinishDraft, FinishMode,
+    FloatingSelection, GradientParams, GradientPreset, HsvParams, RasterJob, RecordingState,
     Replay, Sampling, Session,
 };
 

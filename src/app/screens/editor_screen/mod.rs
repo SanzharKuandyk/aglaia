@@ -95,6 +95,7 @@ impl EditorScreen {
         self.gesture = Gesture::Idle;
         self.focused_image = None;
         self.pending_enclose = None;
+        self.session.cancel_finish();
         self.session.cancel_transform();
         self.session.cancel();
     }

@@ -122,6 +122,7 @@ impl CanvasView {
         let live = editor.busy()
             || editor.session.selection.is_some()
             || editor.session.floating().is_some()
+            || editor.session.finish_draft().is_some()
             || document_generation.is_none();
         let object = (editor.tool() == Tool::Object).then(|| {
             (

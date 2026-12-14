@@ -143,14 +143,17 @@ impl App {
             }
             return true;
         }
-        if e.key == Key::Named(NamedKey::Enter)
-            && matches!(self.overlay, Overlay::None)
-            && self.drawing_editor().session.floating().is_some()
-        {
-            if let Err(error) = self.drawing_editor().session.commit_transform() {
-                self.notice = error.into();
+        if e.key == Key::Named(NamedKey::Enter) && matches!(self.overlay, Overlay::None) {
+            if self.drawing_editor().session.finish_draft().is_some() {
+                self.drawing_editor().session.commit_finish();
+                return true;
             }
-            return true;
+            if self.drawing_editor().session.floating().is_some() {
+                if let Err(error) = self.drawing_editor().session.commit_transform() {
+                    self.notice = error.into();
+                }
+                return true;
+            }
         }
         if e.key == Key::Named(NamedKey::Escape) {
             if !self.prefix.is_empty() {

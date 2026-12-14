@@ -27,6 +27,7 @@ struct Scale {
     min: u32,
     max: u32,
     step: u32,
+    offset: i32,
     automatic: bool,
 }
 
@@ -55,6 +56,13 @@ impl Scale {
     fn format(self, value: u32) -> String {
         if self.automatic {
             return "Auto".into();
+        }
+        if self.offset != 0 {
+            let signed = value as i32 + self.offset;
+            if signed > 0 {
+                return format!("+{signed}{}", self.unit);
+            }
+            return format!("{signed}{}", self.unit);
         }
         format!("{value}{}", self.unit)
     }
@@ -86,6 +94,7 @@ pub(super) fn scrub<F: Fn(&mut App, u32) + Send + Sync + 'static>(
             min,
             max,
             step: 1,
+            offset: 0,
             automatic: false,
         },
         value: value.clamp(min, max),
@@ -102,6 +111,11 @@ impl<F> ScrubView<F> {
 
     pub fn automatic(mut self, automatic: bool) -> Self {
         self.scale.automatic = automatic;
+        self
+    }
+
+    pub fn signed_offset(mut self, offset: i32) -> Self {
+        self.scale.offset = offset;
         self
     }
 

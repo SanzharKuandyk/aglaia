@@ -45,7 +45,7 @@ impl Command {
             | Opacity(_) | Smoothing(_) | Stabilize => Group::Brushes,
             PasteLayer | Rasterize | NewLayer | VectorLayer | ShadowLayer | LightLayer | Up
             | Down | LayerAbove | LayerBelow | LayerMenu | Visibility | Rename | Duplicate
-            | Delete | LockLayer | AlphaLock | ClipLayer | CycleBlend | PickLayer
+            | Delete | LockLayer | AlphaLock | ClipLayer | CycleBlend | PickLayer | Finish
             | SelectOpaque | LayersOnly | MarkReference => Group::Layers,
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference

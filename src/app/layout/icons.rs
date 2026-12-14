@@ -42,6 +42,7 @@ pub(super) enum Icon {
     Flag,
     Clip,
     Value,
+    Finish,
     Add,
     Bin,
     MoveProject,
@@ -63,6 +64,7 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Self::Flag => "M5 21 V4 Q8 2 12 4 T20 4 V15 Q16 17 12 15 T5 15",
+            Self::Finish => "M12 3 L14.2 9.8 L21 12 L14.2 14.2 L12 21 L9.8 14.2 L3 12 L9.8 9.8 Z",
             // A base layer line with an arrow clipping down onto it.
             Self::Clip => "M4 19 H20 M8 4 V13 H16 M13 10 L16 13 L13 16",
             // Half-shaded circle representing luminance / grayscale inspection.
@@ -248,6 +250,7 @@ mod tests {
             Flag,
             Clip,
             Value,
+            Finish,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())
         }
