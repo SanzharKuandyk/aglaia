@@ -5,7 +5,7 @@ use xilem::{
     core::lens,
     masonry::{
         layout::{AsUnit, Dim, UnitPoint},
-        properties::{BoxShadow, Padding, types::CrossAxisAlignment},
+        properties::{BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment},
     },
     style::Style,
     view::{
@@ -91,47 +91,69 @@ pub(super) fn hinted<V: WidgetView<App>>(
     }
 }
 
+const TOOLTIP_MARGIN: f64 = 8.;
+const TOOLTIP_NARROW_WIDTH: f64 = 200.;
+const TOOLTIP_WIDE_WIDTH: f64 = 248.;
+const TOOLTIP_WRAP_THRESHOLD: usize = 34;
+
 fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64, f64)) {
-    let long = hint.detail.len() > 38;
-    let estimated_w = if long { 244. } else { 196. };
-    let estimated_h = if hint.detail.is_empty() {
-        30.
-    } else if long {
-        64.
+    let long = hint.detail.len() > TOOLTIP_WRAP_THRESHOLD;
+    let max_width = if long {
+        TOOLTIP_WIDE_WIDTH
     } else {
-        46.
+        TOOLTIP_NARROW_WIDTH
     };
+    let detail_lines = if hint.detail.is_empty() {
+        0
+    } else {
+        hint.detail.len().div_ceil(32).clamp(1, 4)
+    };
+    let estimated_h = 28. + detail_lines as f64 * 15.;
     let anchor = hint.anchor;
     let (mut x, mut y) = if anchor.x0 < 56. {
-        (anchor.x1 + 8., anchor.y0)
+        (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
     } else if anchor.y0 < 76. {
-        (anchor.center().x - estimated_w * 0.5, anchor.y1 + 6.)
+        (anchor.center().x - max_width * 0.5, anchor.y1 + 6.)
     } else if anchor.y1 > app.window_height - 84. {
         (
-            anchor.center().x - estimated_w * 0.5,
+            anchor.center().x - max_width * 0.5,
             anchor.y0 - estimated_h - 6.,
         )
     } else if anchor.x0 > app.window_width * 0.55 {
-        (anchor.x0 - estimated_w - 8., anchor.y0)
+        (anchor.x0 - max_width - TOOLTIP_MARGIN, anchor.y0)
     } else {
-        (anchor.x1 + 8., anchor.y0)
+        (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
     };
-    x = x.clamp(8., (app.window_width - estimated_w - 8.).max(8.));
-    y = y.clamp(8., (app.window_height - estimated_h - 8.).max(8.));
+    x = x.clamp(
+        TOOLTIP_MARGIN,
+        (app.window_width - max_width - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
+    );
+    y = y.clamp(
+        TOOLTIP_MARGIN,
+        (app.window_height - estimated_h - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
+    );
     let has_detail = !hint.detail.is_empty();
     let card = flex_col((
-        label(hint.title.clone()).text_size(12.).color(FG),
-        has_detail.then(|| label(hint.detail.clone()).text_size(11.).color(MUTED)),
+        label(hint.title.clone())
+            .text_size(12.)
+            .color(FG)
+            .line_break_mode(LineBreaking::WordWrap),
+        has_detail.then(|| {
+            label(hint.detail.clone())
+                .text_size(11.)
+                .color(MUTED)
+                .line_break_mode(LineBreaking::WordWrap)
+        }),
     ))
-    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(2.px())
-    .padding(Padding::from_vh(5.px(), 9.px()))
+    .padding(Padding::from_vh(6.px(), 9.px()))
     .background_color(raised_bg())
     .border(hairline(), 1.px())
     .corner_radius(7.px())
     .box_shadow(floating_shadow());
     let width = if long {
-        Dim::Fixed(240.px())
+        Dim::Fixed(TOOLTIP_WIDE_WIDTH.px())
     } else {
         Dim::MaxContent
     };

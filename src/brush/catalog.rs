@@ -1,4 +1,6 @@
-//! Starter tools are data. A named tool never changes the active ink.
+//! Curated built-in brush presets. Each preset represents a distinct tip
+//! geometry or paint dynamic; artists adjust size and opacity per session.
+
 use super::{Brush, Quality, Recipe, Tip};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,412 +14,508 @@ pub enum Category {
     Custom,
 }
 
-// [size, opacity, hardness, sensitivity, grain, smoothing, flow, wet, op_pressure, tilt, vel, scatter, jitter]
-const PRESETS: [(&str, &str, Category, Tip, [u8; 13]); 48] = {
+/// Self-documenting specification for one built-in starter brush.
+struct Preset {
+    name: &'static str,
+    note: &'static str,
+    category: Category,
+    tip: Tip,
+    size: u32,
+    opacity: u8,
+    hardness: u8,
+    size_pressure: u8,
+    grain: u8,
+    smoothing: u8,
+    flow: u8,
+    wet: u8,
+    opacity_pressure: u8,
+    tilt_shading: u8,
+    velocity_taper: u8,
+    scatter: u8,
+    jitter: u8,
+}
+
+impl Preset {
+    const fn new(
+        name: &'static str,
+        note: &'static str,
+        category: Category,
+        tip: Tip,
+        size: u32,
+    ) -> Self {
+        Self {
+            name,
+            note,
+            category,
+            tip,
+            size,
+            opacity: 100,
+            hardness: 100,
+            size_pressure: 70,
+            grain: 0,
+            smoothing: 0,
+            flow: 100,
+            wet: 0,
+            opacity_pressure: 0,
+            tilt_shading: 0,
+            velocity_taper: 0,
+            scatter: 0,
+            jitter: 0,
+        }
+    }
+
+    fn into_recipe(self) -> Recipe {
+        let quality = if self.category == Category::Ink {
+            Quality::Fine
+        } else {
+            Quality::Balanced
+        };
+        let brush = Brush {
+            tip: self.tip,
+            diameter: self.size,
+            opacity: self.opacity,
+            flow: self.flow,
+            wet: self.wet,
+            hardness: self.hardness,
+            sensitivity: self.size_pressure,
+            opacity_pressure: self.opacity_pressure,
+            grain: self.grain,
+            tilt_shading: self.tilt_shading,
+            velocity_taper: self.velocity_taper,
+            scatter: self.scatter,
+            jitter: self.jitter,
+            smoothing: self.smoothing,
+            quality,
+            ..Brush::default()
+        };
+        Recipe {
+            category: self.category,
+            name: self.name.into(),
+            brush,
+        }
+    }
+}
+
+const PRESETS: [Preset; 25] = {
     use Category::*;
     use Tip::*;
     [
-        (
-            "Pencil",
-            "Everyday sketching pencil with paper tooth and tilt side-shading",
-            Pencils,
-            Pencil,
-            [8, 85, 62, 68, 68, 12, 82, 0, 45, 75, 15, 0, 0],
-        ),
-        (
+        // Pencils
+        Preset {
+            opacity: 85,
+            hardness: 62,
+            size_pressure: 68,
+            grain: 68,
+            smoothing: 12,
+            flow: 82,
+            opacity_pressure: 45,
+            tilt_shading: 75,
+            velocity_taper: 15,
+            ..Preset::new(
+                "Pencil",
+                "Everyday sketching graphite with paper tooth and tilt side-shading",
+                Pencils,
+                Pencil,
+                8,
+            )
+        },
+        // Paint (index 1 kept as Round for predictable quick-slot defaults)
+        Preset::new(
             "Round",
             "Clean opaque round for flatting, blocking shapes and crisp edges",
             Paint,
             Round,
-            [16, 100, 100, 70, 0, 0, 100, 0, 0, 0, 0, 0, 0],
+            16,
         ),
-        (
-            "Ink nib",
-            "Expressive manga ink pen with wide pressure-controlled line weight",
-            Ink,
-            Nib,
-            [12, 100, 100, 98, 0, 54, 100, 0, 0, 0, 35, 0, 0],
-        ),
-        (
-            "G-Pen",
-            "Classic anime/manga inking pen with snappy pressure & flick taper",
-            Ink,
-            Nib,
-            [10, 100, 100, 96, 0, 48, 100, 0, 0, 0, 42, 0, 0],
-        ),
-        (
-            "Maru Pen",
-            "Ultra-fine mapping nib for eyelashes, eyes and tiny cloth details",
-            Ink,
-            Nib,
-            [4, 100, 100, 98, 0, 56, 100, 0, 10, 0, 48, 0, 0],
-        ),
-        (
-            "Smooth liner",
-            "Buttery, responsive anime liner with clean tapered ends",
-            Ink,
-            Round,
-            [9, 100, 92, 88, 0, 38, 100, 0, 14, 0, 34, 0, 0],
-        ),
-        (
-            "Dry charcoal",
-            "Heavy toothy charcoal for gestural silhouettes and tilt shading",
-            Dry,
-            Pencil,
-            [33, 94, 88, 45, 97, 0, 75, 0, 50, 85, 40, 12, 0],
-        ),
-        (
-            "Soft wash",
-            "Translucent watercolor glaze that builds softly with repeated strokes",
-            Paint,
-            Wash,
-            [60, 45, 14, 60, 0, 12, 32, 24, 70, 0, 0, 0, 0],
-        ),
-        (
-            "Fine liner",
-            "Steady technical pen with uniform width for clean mechanical lines",
-            Ink,
-            Round,
-            [3, 100, 100, 10, 0, 45, 100, 0, 0, 0, 15, 0, 0],
-        ),
-        (
-            "Ribbon",
-            "Bold calligraphic nib for dramatic outer contours and heavy ink fills",
-            Ink,
-            Nib,
-            [38, 100, 100, 88, 0, 45, 100, 0, 0, 0, 25, 0, 0],
-        ),
-        (
-            "Chalk",
-            "Textured dry chalk stick for dusty highlights and rough sketch tones",
-            Dry,
-            Pencil,
-            [18, 87, 92, 30, 80, 5, 80, 0, 35, 75, 25, 14, 0],
-        ),
-        (
-            "Glaze",
-            "Crisp translucent marker wash for layering flat cel-style tints",
-            Paint,
-            Wash,
-            [46, 30, 93, 16, 0, 0, 24, 18, 60, 0, 0, 0, 0],
-        ),
-        (
-            "Contour",
-            "Stabilized fine ink nib for clean inner lineart and facial features",
-            Ink,
-            Nib,
-            [6, 100, 95, 80, 0, 65, 100, 0, 0, 0, 25, 0, 0],
-        ),
-        (
-            "Brush pen",
-            "Sumi-style ink brush with bold swells, quick flicks and light tooth",
-            Ink,
-            Nib,
-            [24, 98, 90, 94, 8, 38, 100, 0, 0, 0, 45, 0, 0],
-        ),
-        (
-            "Hatching",
-            "Sharp 3 px graphite tip for cross-hatching and crisp sketch shading",
-            Pencils,
-            Pencil,
-            [3, 74, 96, 45, 40, 4, 90, 0, 35, 45, 20, 0, 0],
-        ),
-        (
-            "Pale graphite",
-            "Light soft pencil for rough anatomy construction and underdrawings",
-            Pencils,
-            Pencil,
-            [15, 50, 15, 50, 76, 10, 48, 0, 55, 85, 15, 0, 0],
-        ),
-        (
-            "Block in",
-            "Broad direction-following chisel flat for rapid silhouette blocking",
-            Paint,
-            Flat,
-            [48, 100, 96, 30, 4, 0, 100, 12, 0, 40, 0, 0, 0],
-        ),
-        (
-            "Slanted edge",
-            "Responsive angled flat for graphic planes, armor facets and cloth",
-            Paint,
-            Flat,
-            [24, 95, 90, 90, 9, 25, 92, 18, 25, 55, 15, 0, 0],
-        ),
-        (
-            "Water blend",
-            "Heavy pressure paints cleanly; light pressure melts & blends skin or hair",
-            Paint,
-            Wash,
-            [38, 88, 38, 54, 0, 16, 48, 80, 62, 0, 0, 0, 0],
-        ),
-        (
-            "Wet watercolor",
-            "Soft wet pigment that mixes colors on canvas with light paper grain",
-            Paint,
-            Wash,
-            [44, 72, 28, 55, 16, 14, 34, 64, 72, 20, 0, 0, 10],
-        ),
-        (
-            "Opaque paint",
-            "Painterly multi-bristle brush that blends while keeping crisp edges",
-            Paint,
-            Bristle,
-            [36, 96, 74, 52, 18, 16, 68, 52, 42, 45, 15, 0, 14],
-        ),
-        (
-            "Oil impasto",
-            "Thick wet bristle paint with rich color pull and warm/cool jitter",
-            Paint,
-            Bristle,
-            [48, 100, 82, 40, 26, 10, 84, 76, 30, 50, 10, 6, 18],
-        ),
-        (
-            "Gouache flat",
-            "Matte directional chisel brush for stylized painterly planes & folds",
-            Paint,
-            Flat,
-            [34, 96, 86, 48, 24, 12, 78, 38, 30, 55, 18, 0, 12],
-        ),
-        (
-            "Soft blender",
-            "Pure wet smudge tool — softens and pulls paint without adding ink",
-            Paint,
-            Blender,
-            [42, 100, 24, 45, 0, 14, 78, 100, 55, 0, 0, 0, 0],
-        ),
-        (
-            "Cel shadow",
-            "Hard-edged translucent round for clean anime cel-shading passes",
-            Tone,
-            Round,
-            [44, 42, 100, 30, 0, 24, 100, 0, 0, 0, 0, 0, 0],
-        ),
-        (
-            "Soft shadow",
-            "Feathered airbrush for gradual skin gradients, blush and ambient shade",
-            Tone,
-            Air,
-            [86, 42, 6, 35, 0, 12, 26, 0, 75, 0, 0, 0, 0],
-        ),
-        (
-            "Contact shade",
-            "Focused soft airbrush for ambient occlusion under bangs, chin & collar",
-            Tone,
-            Air,
-            [24, 58, 22, 89, 5, 20, 44, 0, 72, 0, 0, 0, 0],
-        ),
-        (
-            "Light bloom",
-            "Ultra-soft wide glow airbrush — pair with Add (Glow) or Screen",
-            Tone,
-            Air,
-            [100, 30, 0, 14, 0, 6, 22, 0, 70, 0, 0, 0, 0],
-        ),
-        (
-            "Rim light",
-            "Crisp tapered nib for sharp backlit highlights along hair & silhouettes",
-            Tone,
-            Nib,
-            [9, 76, 80, 98, 0, 59, 100, 0, 0, 0, 35, 0, 0],
-        ),
-        (
-            "Hair strands",
-            "Fine multi-strand rake for sweeping parallel hair texture along locks",
-            Hair,
-            Rake,
-            [26, 94, 98, 90, 2, 48, 100, 0, 32, 0, 25, 0, 0],
-        ),
-        (
-            "Loose strands",
-            "Soft airy hair rake for gentle wispy volume and secondary hair flow",
-            Hair,
-            Rake,
-            [48, 66, 66, 48, 12, 40, 100, 0, 48, 0, 20, 0, 0],
-        ),
-        (
-            "Flyaways",
-            "Tiny razor-tapered nib for stray single hairs and floating tips",
-            Hair,
-            Nib,
-            [3, 90, 80, 94, 6, 58, 100, 0, 22, 0, 35, 0, 0],
-        ),
-        (
-            "Hair sheen",
-            "Directional flat glaze for sweeping glossy specular bands across bangs",
-            Hair,
-            Flat,
-            [33, 55, 46, 88, 5, 32, 68, 28, 45, 40, 10, 0, 0],
-        ),
-        (
-            "Lash flick",
-            "Both-end tapered flick brush for eyelashes, brows and sharp accents",
-            Ink,
-            Flick,
-            [9, 100, 100, 70, 0, 52, 100, 0, 0, 0, 30, 0, 0],
-        ),
-        (
-            "Silhouette ink",
-            "Broad tapered ribbon for sweeping bold anime strokes and dark locks",
-            Ink,
-            Flick,
-            [17, 100, 94, 56, 3, 66, 100, 0, 0, 0, 25, 0, 0],
-        ),
-        (
-            "Velvet pencil",
-            "Rich dark textured pencil for soft character sketches and warm lines",
-            Pencils,
-            Pencil,
-            [14, 82, 82, 74, 87, 28, 76, 0, 50, 75, 15, 0, 0],
-        ),
-        (
-            "Broken pastel",
-            "Grainy pastel stick with organic scatter for painterly fabric & skies",
-            Dry,
-            Pastel,
-            [28, 89, 78, 43, 96, 12, 72, 14, 45, 70, 35, 22, 12],
-        ),
-        (
-            "Dry gouache",
-            "Heavy dry-dragged gouache for opaque texture over flat color areas",
-            Dry,
-            Pastel,
-            [52, 98, 92, 28, 62, 19, 86, 24, 30, 55, 28, 10, 14],
-        ),
-        (
-            "Dry brush",
-            "Brittle split-bristle brush that breaks up naturally on fast strokes",
-            Dry,
-            Bristle,
-            [40, 92, 86, 44, 78, 10, 72, 18, 45, 65, 55, 16, 10],
-        ),
-        (
-            "Soft scumble",
-            "Airy scattered dry pastel for soft atmospheric fog and light texture",
-            Dry,
-            Pastel,
-            [71, 51, 24, 51, 85, 22, 42, 16, 55, 65, 20, 26, 16],
-        ),
-        (
-            "Dust glaze",
-            "Wide hazy pastel wash for gentle atmospheric depth and cloth grain",
-            Tone,
-            Pastel,
-            [88, 32, 19, 46, 78, 9, 28, 12, 65, 50, 15, 20, 12],
-        ),
-        (
-            "Cut light",
-            "Razor-tapered light flick for sharp anime highlight slivers",
-            Tone,
-            Flick,
-            [14, 80, 92, 64, 18, 41, 100, 0, 25, 0, 30, 0, 0],
-        ),
-        (
-            "Hair lock",
-            "Dual-tapered hair clump ribbon with fine companion strands",
-            Hair,
-            Lock,
-            [42, 100, 91, 86, 4, 57, 100, 0, 20, 0, 20, 0, 0],
-        ),
-        (
-            "Silk threads",
-            "Delicate dual-tapered silky strands for glossy anime hair flow",
-            Hair,
-            Silk,
-            [27, 92, 96, 74, 3, 51, 100, 0, 35, 0, 25, 0, 0],
-        ),
-        (
-            "Broken shine",
-            "Split specular ribbon for anime hair rings — best on Add (Glow)",
-            Hair,
-            Shine,
-            [50, 78, 72, 82, 24, 42, 100, 0, 30, 0, 20, 0, 0],
-        ),
-        (
-            "Frayed ends",
-            "Textured dual-tapered hair strands for tousled locks and fur tips",
-            Hair,
-            Silk,
-            [55, 80, 66, 92, 61, 39, 100, 0, 38, 0, 30, 0, 0],
-        ),
-        (
-            "Drafting HB",
-            "Fine clean mechanical pencil for tight proportions and costume linework",
-            Pencils,
-            Pencil,
-            [4, 96, 91, 55, 26, 36, 92, 0, 30, 60, 15, 0, 0],
-        ),
-        (
-            "Soft lead",
-            "Broad 6B-style shading pencil for soft tonal studies and tilt shading",
-            Pencils,
-            Pencil,
-            [20, 70, 42, 84, 72, 8, 62, 0, 55, 85, 10, 0, 0],
-        ),
+        Preset {
+            opacity: 70,
+            hardness: 42,
+            size_pressure: 84,
+            grain: 72,
+            smoothing: 8,
+            flow: 62,
+            opacity_pressure: 55,
+            tilt_shading: 85,
+            velocity_taper: 10,
+            ..Preset::new(
+                "Soft lead",
+                "Broad 6B-style shading pencil for soft tonal studies and tilt shading",
+                Pencils,
+                Pencil,
+                20,
+            )
+        },
+        // Ink
+        Preset {
+            size_pressure: 96,
+            smoothing: 48,
+            velocity_taper: 42,
+            ..Preset::new(
+                "G-Pen",
+                "Classic anime and manga inking nib with snappy pressure and flick taper",
+                Ink,
+                Nib,
+                10,
+            )
+        },
+        Preset {
+            size_pressure: 98,
+            smoothing: 56,
+            opacity_pressure: 10,
+            velocity_taper: 48,
+            ..Preset::new(
+                "Maru Pen",
+                "Ultra-fine mapping nib for eyelashes, eyes and tiny cloth details",
+                Ink,
+                Nib,
+                4,
+            )
+        },
+        Preset {
+            hardness: 92,
+            size_pressure: 88,
+            smoothing: 38,
+            opacity_pressure: 14,
+            velocity_taper: 34,
+            ..Preset::new(
+                "Smooth liner",
+                "Buttery, responsive anime liner with clean tapered ends",
+                Ink,
+                Round,
+                9,
+            )
+        },
+        Preset {
+            size_pressure: 10,
+            smoothing: 45,
+            velocity_taper: 15,
+            ..Preset::new(
+                "Fine liner",
+                "Steady technical pen with uniform width for crisp mechanical lines",
+                Ink,
+                Round,
+                3,
+            )
+        },
+        Preset {
+            opacity: 98,
+            hardness: 90,
+            size_pressure: 94,
+            grain: 8,
+            smoothing: 38,
+            velocity_taper: 45,
+            ..Preset::new(
+                "Brush pen",
+                "Sumi-style ink brush with bold swells, quick flicks and light tooth",
+                Ink,
+                Nib,
+                24,
+            )
+        },
+        Preset {
+            size_pressure: 70,
+            smoothing: 52,
+            velocity_taper: 30,
+            ..Preset::new(
+                "Lash flick",
+                "Both-end tapered flick ribbon for eyelashes, brows and sharp accents",
+                Ink,
+                Flick,
+                9,
+            )
+        },
+        // Paint (continued)
+        Preset {
+            opacity: 88,
+            hardness: 38,
+            size_pressure: 54,
+            smoothing: 16,
+            flow: 48,
+            wet: 80,
+            opacity_pressure: 62,
+            ..Preset::new(
+                "Water blend",
+                "Heavy pressure paints cleanly; light pressure melts and blends skin or hair",
+                Paint,
+                Wash,
+                38,
+            )
+        },
+        Preset {
+            opacity: 72,
+            hardness: 28,
+            size_pressure: 55,
+            grain: 16,
+            smoothing: 14,
+            flow: 34,
+            wet: 64,
+            opacity_pressure: 72,
+            tilt_shading: 20,
+            jitter: 10,
+            ..Preset::new(
+                "Wet watercolor",
+                "Soft wet glaze that mixes colors on canvas with subtle paper grain",
+                Paint,
+                Wash,
+                44,
+            )
+        },
+        Preset {
+            opacity: 96,
+            hardness: 74,
+            size_pressure: 52,
+            grain: 18,
+            smoothing: 16,
+            flow: 68,
+            wet: 52,
+            opacity_pressure: 42,
+            tilt_shading: 45,
+            velocity_taper: 15,
+            jitter: 14,
+            ..Preset::new(
+                "Opaque paint",
+                "Painterly multi-bristle brush that blends softly while keeping crisp edges",
+                Paint,
+                Bristle,
+                36,
+            )
+        },
+        Preset {
+            hardness: 82,
+            size_pressure: 40,
+            grain: 26,
+            smoothing: 10,
+            flow: 84,
+            wet: 76,
+            opacity_pressure: 30,
+            tilt_shading: 50,
+            velocity_taper: 10,
+            scatter: 6,
+            jitter: 18,
+            ..Preset::new(
+                "Oil impasto",
+                "Thick wet bristle paint with heavy color pull and warm/cool jitter",
+                Paint,
+                Bristle,
+                48,
+            )
+        },
+        Preset {
+            opacity: 96,
+            hardness: 86,
+            size_pressure: 48,
+            grain: 24,
+            smoothing: 12,
+            flow: 78,
+            wet: 38,
+            opacity_pressure: 30,
+            tilt_shading: 55,
+            velocity_taper: 18,
+            jitter: 12,
+            ..Preset::new(
+                "Gouache flat",
+                "Direction-following chisel brush for stylized painterly planes and folds",
+                Paint,
+                Flat,
+                34,
+            )
+        },
+        Preset {
+            hardness: 24,
+            size_pressure: 45,
+            smoothing: 14,
+            flow: 78,
+            wet: 100,
+            opacity_pressure: 55,
+            ..Preset::new(
+                "Soft blender",
+                "Pure smudge blender that softens and pulls paint without adding ink",
+                Paint,
+                Blender,
+                42,
+            )
+        },
+        // Shade / Tone
+        Preset {
+            opacity: 42,
+            hardness: 6,
+            size_pressure: 35,
+            smoothing: 12,
+            flow: 26,
+            opacity_pressure: 75,
+            ..Preset::new(
+                "Soft airbrush",
+                "Feathered airbrush for skin gradients, blush, ambient shade and glow",
+                Tone,
+                Air,
+                76,
+            )
+        },
+        Preset {
+            opacity: 42,
+            size_pressure: 30,
+            smoothing: 24,
+            ..Preset::new(
+                "Cel shadow",
+                "Hard-edged translucent round for clean anime cel-shading passes",
+                Tone,
+                Round,
+                44,
+            )
+        },
+        Preset {
+            opacity: 80,
+            hardness: 92,
+            size_pressure: 64,
+            grain: 18,
+            smoothing: 41,
+            opacity_pressure: 25,
+            velocity_taper: 30,
+            ..Preset::new(
+                "Cut light",
+                "Razor-tapered flick brush for sharp anime rim and highlight slivers",
+                Tone,
+                Flick,
+                14,
+            )
+        },
+        // Dry
+        Preset {
+            opacity: 94,
+            hardness: 88,
+            size_pressure: 45,
+            grain: 97,
+            flow: 75,
+            opacity_pressure: 50,
+            tilt_shading: 85,
+            velocity_taper: 40,
+            scatter: 12,
+            ..Preset::new(
+                "Charcoal",
+                "Heavy toothy charcoal stick for gestural silhouettes and tilt shading",
+                Dry,
+                Pencil,
+                33,
+            )
+        },
+        Preset {
+            opacity: 89,
+            hardness: 78,
+            size_pressure: 43,
+            grain: 96,
+            smoothing: 12,
+            flow: 72,
+            wet: 14,
+            opacity_pressure: 45,
+            tilt_shading: 70,
+            velocity_taper: 35,
+            scatter: 22,
+            jitter: 12,
+            ..Preset::new(
+                "Pastel",
+                "Grainy scattered pastel stick for painterly fabric texture and skies",
+                Dry,
+                Pastel,
+                28,
+            )
+        },
+        Preset {
+            opacity: 92,
+            hardness: 86,
+            size_pressure: 44,
+            grain: 78,
+            smoothing: 10,
+            flow: 72,
+            wet: 18,
+            opacity_pressure: 45,
+            tilt_shading: 65,
+            velocity_taper: 55,
+            scatter: 16,
+            jitter: 10,
+            ..Preset::new(
+                "Dry brush",
+                "Split-bristle dry drag that breaks up organically on fast strokes",
+                Dry,
+                Bristle,
+                40,
+            )
+        },
+        // Hair
+        Preset {
+            hardness: 91,
+            size_pressure: 86,
+            grain: 4,
+            smoothing: 57,
+            opacity_pressure: 20,
+            velocity_taper: 20,
+            ..Preset::new(
+                "Hair lock",
+                "Dual-tapered hair clump ribbon with fine companion strands",
+                Hair,
+                Lock,
+                42,
+            )
+        },
+        Preset {
+            opacity: 94,
+            hardness: 98,
+            size_pressure: 90,
+            grain: 2,
+            smoothing: 48,
+            opacity_pressure: 32,
+            velocity_taper: 25,
+            ..Preset::new(
+                "Hair strands",
+                "Multi-strand rake for sweeping parallel hair flow along locks",
+                Hair,
+                Rake,
+                26,
+            )
+        },
+        Preset {
+            opacity: 92,
+            hardness: 96,
+            size_pressure: 74,
+            grain: 3,
+            smoothing: 51,
+            opacity_pressure: 35,
+            velocity_taper: 25,
+            ..Preset::new(
+                "Silk threads",
+                "Delicate dual-tapered silky strands for glossy anime hair flow",
+                Hair,
+                Silk,
+                27,
+            )
+        },
+        Preset {
+            opacity: 78,
+            hardness: 72,
+            size_pressure: 82,
+            grain: 24,
+            smoothing: 42,
+            opacity_pressure: 30,
+            velocity_taper: 20,
+            ..Preset::new(
+                "Broken shine",
+                "Split specular ribbon for anime hair rings — pair with Add (Glow)",
+                Hair,
+                Shine,
+                50,
+            )
+        },
     ]
 };
 
 pub fn description(name: &str) -> Option<&'static str> {
     PRESETS
         .iter()
-        .find(|(preset, ..)| *preset == name)
-        .map(|(_, note, ..)| *note)
+        .find(|preset| preset.name == name)
+        .map(|preset| preset.note)
 }
 
 pub fn starters() -> Vec<Recipe> {
-    PRESETS
-        .into_iter()
-        .map(
-            |(
-                name,
-                _,
-                category,
-                tip,
-                [
-                    size,
-                    opacity,
-                    hardness,
-                    sensitivity,
-                    grain,
-                    smoothing,
-                    flow,
-                    wet,
-                    opacity_pressure,
-                    tilt_shading,
-                    velocity_taper,
-                    scatter,
-                    jitter,
-                ],
-            )| {
-                let brush = Brush {
-                    tip,
-                    diameter: u32::from(size),
-                    opacity,
-                    flow,
-                    wet,
-                    hardness,
-                    sensitivity,
-                    opacity_pressure,
-                    grain,
-                    tilt_shading,
-                    velocity_taper,
-                    scatter,
-                    jitter,
-                    smoothing,
-                    quality: if category == Category::Ink {
-                        Quality::Fine
-                    } else {
-                        Quality::Balanced
-                    },
-                    ..Brush::default()
-                };
-                Recipe {
-                    category,
-                    name: name.into(),
-                    brush,
-                }
-            },
-        )
-        .collect()
+    PRESETS.into_iter().map(Preset::into_recipe).collect()
 }
 
 #[cfg(test)]

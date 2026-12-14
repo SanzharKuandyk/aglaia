@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(page, 1);
         assert_eq!(shelf.active, 0);
         let mut brush = Brush::default();
-        shelf.choose(brushes[2], &mut brush);
+        shelf.choose(*brushes.last().unwrap(), &mut brush);
         assert!(shelf.dock_page(2).2.contains(&shelf.active));
         assert_eq!(shelf.active().category, Category::Hair);
     }
