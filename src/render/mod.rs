@@ -9,7 +9,7 @@ use xilem::{
     Color,
     kurbo::{Affine, Point, Rect},
     masonry::imaging::{ClipRef, Composite, GroupRef, Painter, record::Scene},
-    peniko::{BlendMode, Compose, ImageBrush, ImageQuality, Mix},
+    peniko::{BlendMode, Compose, Mix},
 };
 
 use crate::document::{Blend, Document, EDGE, Layer, LayerId, Placement, Tile, TileKey};
@@ -171,30 +171,21 @@ impl Images {
     ) {
         if let Some(image) = layer.image() {
             painter.push_group(GroupRef::new().with_composite(composite));
-            let mut placed = image.clone();
-            if let Some((id, placement)) = preview
-                && id == layer.id
-            {
-                placed.placement = placement;
-            }
-            let image_transform = transform * placed.transform();
+            let placement = match preview {
+                Some((id, next)) if id == layer.id => next,
+                _ => image.placement,
+            };
+            let image_transform = transform * image.transform_for(placement);
             let image_sampling = Sampling::for_camera(image_transform, device_scale);
             let cached = self
                 .placed
                 .entry(layer.id)
-                .or_insert_with(|| PlacedMip::new(&placed.data, image_sampling));
-            cached.update(&placed.data, image_sampling);
-            let scale_x = f64::from(placed.data.width) / f64::from(cached.image.width);
-            let scale_y = f64::from(placed.data.height) / f64::from(cached.image.height);
-            let brush = ImageBrush::new(cached.image.clone()).with_quality(
-                if image_sampling.quality == ImageQuality::Low {
-                    ImageQuality::Low
-                } else {
-                    ImageQuality::Medium
-                },
-            );
+                .or_insert_with(|| PlacedMip::new(&image.data, image_sampling));
+            cached.update(&image.data, image_sampling);
+            let scale_x = f64::from(image.data.width) / f64::from(cached.brush.image.width);
+            let scale_y = f64::from(image.data.height) / f64::from(cached.brush.image.height);
             painter.draw_image(
-                &brush,
+                &cached.brush,
                 image_transform * Affine::scale_non_uniform(scale_x, scale_y),
             );
             painter.pop_group();

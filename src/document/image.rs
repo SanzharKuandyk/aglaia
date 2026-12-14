@@ -57,7 +57,11 @@ impl PlacedImage {
     }
 
     pub fn transform(&self) -> Affine {
-        let p = self.placement;
+        self.transform_for(self.placement)
+    }
+
+    /// Build the document transform for a specific placement without cloning the image.
+    pub fn transform_for(&self, p: Placement) -> Affine {
         Affine::translate(p.center.to_vec2())
             * Affine::rotate(p.angle)
             * Affine::scale(p.scale)

@@ -111,6 +111,18 @@ impl Bisector {
     }
 }
 
+// Brush geometry and dynamic response tuning constants.
+const TILT_THRESHOLD: f64 = 0.05;
+const TILT_STRETCH_MAX: f64 = 1.45;
+const TILT_SQUEEZE_MAX: f64 = 0.32;
+const TILT_SQUEEZE_FLOOR: f64 = 0.45;
+const TILT_SOFTNESS_BOOST: f64 = 0.28;
+const FLAT_MAJOR_RATIO: f64 = 0.86;
+const FLAT_MINOR_RATIO: f64 = 0.31;
+const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
+const VELOCITY_TAPER_MAX: f64 = 0.55;
+const SCATTER_RADIUS_RATIO: f64 = 0.75;
+
 // Seeded bristle offsets, relative half-widths and intensities across a bristle brush.
 const BRISTLES: [(f64, f64, f64); 9] = [
     (-0.78, 0.14, 0.72),
@@ -127,12 +139,12 @@ const BRISTLES: [(f64, f64, f64); 9] = [
 impl Stamp {
     fn is_isotropic(&self) -> bool {
         !matches!(self.brush.tip, Tip::Flat | Tip::Bristle)
-            && !(self.brush.tilt_shading > 0 && self.tilt > 0.05)
+            && !(self.brush.tilt_shading > 0 && self.tilt > TILT_THRESHOLD)
     }
 
     fn outer_radius(&self) -> f64 {
-        let tilt_stretch = if self.brush.tilt_shading > 0 && self.tilt > 0.05 {
-            1. + 1.45 * self.tilt * f64::from(self.brush.tilt_shading) / 100.
+        let tilt_stretch = if self.brush.tilt_shading > 0 && self.tilt > TILT_THRESHOLD {
+            1. + TILT_STRETCH_MAX * self.tilt * f64::from(self.brush.tilt_shading) / 100.
         } else {
             1.
         };
@@ -151,8 +163,8 @@ impl Stamp {
         let along = dx * self.cos + dy * self.sin;
         let across = -dx * self.sin + dy * self.cos;
         let (ex, ey) = if tilt_amount > 0.02 {
-            let stretch = 1. + 1.45 * tilt_amount;
-            let squeeze = (1. - 0.32 * tilt_amount).max(0.45);
+            let stretch = 1. + TILT_STRETCH_MAX * tilt_amount;
+            let squeeze = (1. - TILT_SQUEEZE_MAX * tilt_amount).max(TILT_SQUEEZE_FLOOR);
             (along / stretch, across / squeeze)
         } else {
             (along, across)
@@ -162,7 +174,8 @@ impl Stamp {
             return 0;
         }
         let d = d2.sqrt();
-        let softness = (1. - b.hardness as f64 / 100. + tilt_amount * 0.28).clamp(0., 1.);
+        let softness =
+            (1. - b.hardness as f64 / 100. + tilt_amount * TILT_SOFTNESS_BOOST).clamp(0., 1.);
         let mut k = match b.tip {
             Tip::Air | Tip::Blender => {
                 let falloff = (1. - d2 / (r * r)).max(0.);
@@ -172,7 +185,8 @@ impl Stamp {
                 // Chisel width spans across the stroke so flat drags lay a broad, crisp ribbon.
                 let major = across.abs();
                 let minor = along.abs();
-                ((r * 0.86 - major).min(r * 0.31 - minor) + 0.5) / (1. + r * 0.33 * softness)
+                ((r * FLAT_MAJOR_RATIO - major).min(r * FLAT_MINOR_RATIO - minor) + 0.5)
+                    / (1. + r * 0.33 * softness)
             }
             Tip::Bristle => {
                 let length_falloff =
@@ -341,8 +355,8 @@ impl Brush {
             pressure
         };
         let speed_factor = if self.velocity_taper > 0 && velocity > 0. {
-            let speed = (velocity / 2.2).clamp(0., 1.);
-            1. - 0.55 * speed * f64::from(self.velocity_taper) / 100.
+            let speed = (velocity / VELOCITY_REFERENCE_PX_MS).clamp(0., 1.);
+            1. - VELOCITY_TAPER_MAX * speed * f64::from(self.velocity_taper) / 100.
         } else {
             1.
         };
@@ -421,7 +435,10 @@ impl Brush {
                 let s = f64::from(self.scatter) / 100.;
                 let jitter_angle =
                     dab_hash(seed.wrapping_mul(3) ^ 0xA5A5_1234) * std::f64::consts::TAU;
-                let jitter_dist = dab_hash(seed.wrapping_mul(7) ^ 0x5A5A_5678) * radius * 0.75 * s;
+                let jitter_dist = dab_hash(seed.wrapping_mul(7) ^ 0x5A5A_5678)
+                    * radius
+                    * SCATTER_RADIUS_RATIO
+                    * s;
                 point += Vec2::from_angle(jitter_angle) * jitter_dist;
                 radius = (radius * (1. + (dab_hash(seed ^ 0x3C6E_F372) - 0.5) * 0.35 * s)).max(0.4);
                 angle += (dab_hash(seed ^ 0x1F83_D9AB) - 0.5) * 1.4 * s;

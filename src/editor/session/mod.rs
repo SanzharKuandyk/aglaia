@@ -12,6 +12,7 @@ mod finish;
 mod history;
 mod images;
 mod layers;
+mod oklab;
 #[cfg(test)]
 mod packet_tests;
 mod paths;
@@ -25,7 +26,7 @@ use history::{Change, History};
 pub use history::{RecordingState, Replay};
 pub use images::RasterJob;
 pub use region::{FillJob, FillMode, FillOptions, FillResult, Sampling};
-use stroke::Stroke;
+use stroke::{CoveragePool, Stroke};
 pub use transform::FloatingSelection;
 
 pub struct Session {
@@ -40,6 +41,7 @@ pub struct Session {
     active: LayerId,
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
+    coverage_pool: CoveragePool,
     floating: Option<FloatingSelection>,
     finish: Option<FinishDraft>,
     filtered: Option<Sample>,
@@ -70,6 +72,7 @@ impl Session {
             default_eraser_px: EditorConfig::default().eraser_diameter_px,
             eraser_override_px: None,
             stroke: None,
+            coverage_pool: CoveragePool::default(),
             floating: None,
             finish: None,
             filtered: None,
@@ -189,11 +192,13 @@ impl Session {
             return Err("Show the selected layer before drawing");
         }
         self.filtered = None;
-        self.stroke = Some(Stroke::new(
+        let pool = std::mem::take(&mut self.coverage_pool);
+        self.stroke = Some(Stroke::with_pool(
             self.active,
             brush,
             self.document.tile_count(),
             self.selection.clone(),
+            pool,
         ));
         self.input_sample(sample, false)
     }
@@ -346,13 +351,14 @@ impl Session {
     /// Keep pixels on the disposable pressure pad without retaining undo tiles.
     pub(crate) fn finish_sample(&mut self) {
         if let Some(stroke) = self.stroke.take() {
-            stroke.finish(&mut self.document);
+            stroke.finish_with_pool(&mut self.document, &mut self.coverage_pool);
         }
     }
 
     pub fn finish(&mut self) {
         if let Some(stroke) = self.stroke.take()
-            && let Some(change) = stroke.finish(&mut self.document)
+            && let Some(change) =
+                stroke.finish_with_pool(&mut self.document, &mut self.coverage_pool)
         {
             let label = match self.tool {
                 Tool::Line | Tool::Rectangle | Tool::Ellipse => self.tool.outline_label(),
@@ -365,7 +371,11 @@ impl Session {
 
     pub fn cancel(&mut self) {
         if let Some(stroke) = self.stroke.take() {
-            stroke.rollback(&mut self.document, &mut self.active);
+            stroke.rollback_with_pool(
+                &mut self.document,
+                &mut self.active,
+                &mut self.coverage_pool,
+            );
         }
     }
 

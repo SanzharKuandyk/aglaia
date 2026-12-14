@@ -13,6 +13,10 @@ use super::{
     stroke::paint_pixel,
 };
 
+mod morph;
+
+use morph::MorphScratch;
+
 /// Sampling defines the boundary mask. Paint always goes to the active raster layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sampling {
@@ -287,14 +291,17 @@ impl FillJob {
             return Ok(result);
         }
 
+        let mut morph = MorphScratch::default();
         if let Some(enclose) = &self.enclose {
             let mut open = vec![0u8; w * h];
             self.build_open_mask(&mut open, w);
             let gap = self.options.gap as usize;
-            let work = if gap > 0 {
-                erode_mask(&open, w, h, gap)
+            let mut eroded = Vec::new();
+            let work: &[u8] = if gap > 0 {
+                morph.erode_into(&open, &mut eroded, w, h, gap);
+                &eroded
             } else {
-                open.clone()
+                &open
             };
             // Seed exterior flood from all open pixels outside the lasso or on the boundary.
             let mut exterior = vec![0u8; w * h];
@@ -341,13 +348,13 @@ impl FillJob {
                 }
             }
             if gap > 0 {
-                filled = dilate_mask(&filled, w, h, gap);
+                morph.dilate_in_place(&mut filled, w, h, gap);
                 for (f, &o) in filled.iter_mut().zip(&open) {
                     *f &= o;
                 }
             }
             if self.options.expand > 0 {
-                filled = dilate_mask(&filled, w, h, self.options.expand as usize);
+                morph.dilate_in_place(&mut filled, w, h, self.options.expand as usize);
             }
             self.apply_mask(&filled, w, h, (x0, y0), None, &mut result)?;
             return Ok(result);
@@ -396,16 +403,14 @@ impl FillJob {
         let seed_x = (sx - x0) as usize;
         let seed_y = (sy - y0) as usize;
         let gap = self.options.gap as usize;
-        let mut work = if gap > 0 {
-            let eroded = erode_mask(&mask, w, h, gap);
-            if eroded[seed_y * w + seed_x] != 0 {
-                eroded
-            } else {
-                mask.clone()
-            }
+        let mut eroded = Vec::new();
+        let use_eroded = if gap > 0 {
+            morph.erode_into(&mask, &mut eroded, w, h, gap);
+            eroded[seed_y * w + seed_x] != 0
         } else {
-            mask.clone()
+            false
         };
+        let work: &mut [u8] = if use_eroded { &mut eroded } else { &mut mask };
         let mut filled = vec![0u8; w * h];
         let mut queue = VecDeque::from([(seed_x, seed_y)]);
         while let Some((x, y)) = queue.pop_front() {
@@ -436,14 +441,14 @@ impl FillJob {
                 }
             }
         }
-        if gap > 0 {
-            filled = dilate_mask(&filled, w, h, gap);
+        if use_eroded {
+            morph.dilate_in_place(&mut filled, w, h, gap);
             for (f, &m) in filled.iter_mut().zip(&mask) {
                 *f &= m;
             }
         }
         if self.options.expand > 0 {
-            filled = dilate_mask(&filled, w, h, self.options.expand as usize);
+            morph.dilate_in_place(&mut filled, w, h, self.options.expand as usize);
         }
         self.apply_mask(
             &filled,
@@ -549,106 +554,6 @@ fn colors_match(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
         && a[1].abs_diff(b[1]) <= tolerance
         && a[2].abs_diff(b[2]) <= tolerance
         && a[3].abs_diff(b[3]) <= tolerance
-}
-
-fn erode_mask(src: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
-    if radius == 0 || w == 0 || h == 0 {
-        return src.to_vec();
-    }
-    // Treat pixels outside the bounding box as open so the frame/lasso perimeter
-    // never behaves like an artificial ink wall.
-    let mut horiz = vec![0u8; w * h];
-    for y in 0..h {
-        let row = &src[y * w..(y + 1) * w];
-        let out = &mut horiz[y * w..(y + 1) * w];
-        let mut run = radius;
-        for x in 0..w {
-            run = if row[x] != 0 { run + 1 } else { 0 };
-            if run > radius {
-                out[x] = 1;
-            }
-        }
-        run = radius;
-        for x in (0..w).rev() {
-            run = if row[x] != 0 { run + 1 } else { 0 };
-            if run <= radius {
-                out[x] = 0;
-            }
-        }
-    }
-    let mut out = vec![0u8; w * h];
-    for x in 0..w {
-        let mut run = radius;
-        for y in 0..h {
-            run = if horiz[y * w + x] != 0 { run + 1 } else { 0 };
-            if run > radius {
-                out[y * w + x] = 1;
-            }
-        }
-        run = radius;
-        for y in (0..h).rev() {
-            run = if horiz[y * w + x] != 0 { run + 1 } else { 0 };
-            if run <= radius {
-                out[y * w + x] = 0;
-            }
-        }
-    }
-    out
-}
-
-fn dilate_mask(src: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
-    if radius == 0 || w == 0 || h == 0 {
-        return src.to_vec();
-    }
-    let mut horiz = vec![0u8; w * h];
-    for y in 0..h {
-        let row = &src[y * w..(y + 1) * w];
-        let out = &mut horiz[y * w..(y + 1) * w];
-        let mut countdown = 0usize;
-        for x in 0..w {
-            if row[x] != 0 {
-                countdown = radius + 1;
-            }
-            if countdown > 0 {
-                out[x] = 1;
-                countdown -= 1;
-            }
-        }
-        countdown = 0;
-        for x in (0..w).rev() {
-            if row[x] != 0 {
-                countdown = radius + 1;
-            }
-            if countdown > 0 {
-                out[x] = 1;
-                countdown -= 1;
-            }
-        }
-    }
-    let mut out = vec![0u8; w * h];
-    for x in 0..w {
-        let mut countdown = 0usize;
-        for y in 0..h {
-            if horiz[y * w + x] != 0 {
-                countdown = radius + 1;
-            }
-            if countdown > 0 {
-                out[y * w + x] = 1;
-                countdown -= 1;
-            }
-        }
-        countdown = 0;
-        for y in (0..h).rev() {
-            if horiz[y * w + x] != 0 {
-                countdown = radius + 1;
-            }
-            if countdown > 0 {
-                out[y * w + x] = 1;
-                countdown -= 1;
-            }
-        }
-    }
-    out
 }
 
 fn match_visible_layers(

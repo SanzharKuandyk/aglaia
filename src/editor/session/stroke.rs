@@ -8,7 +8,43 @@ use crate::{
     editor::{MAX_SEGMENT_PX, Selection},
 };
 
-use super::history::{Change, Patch};
+use super::{
+    history::{Change, Patch},
+    oklab::mix_oklab_premul,
+};
+
+const PICKUP_SAMPLE_SPREAD: f64 = 0.42;
+const SMUDGE_STRENGTH_SCALE: f64 = 0.58;
+const BLENDER_PULL_RATE: f64 = 0.28;
+const WET_DILUTION_BOOST: f64 = 0.42;
+const WET_PULL_RATE: f64 = 0.44;
+const WET_RECHARGE_RATE: f64 = 0.34;
+const MAX_POOLED_COVERAGE_TILES: usize = 32;
+
+/// Reusable pool of per-tile coverage masks so interactive strokes avoid
+/// repeatedly allocating and freeing 16 KB buffers on every pen-down.
+#[derive(Default)]
+pub(super) struct CoveragePool(Vec<Vec<u8>>);
+
+impl CoveragePool {
+    fn take(&mut self) -> Vec<u8> {
+        if let Some(mut buf) = self.0.pop() {
+            buf.fill(0);
+            buf
+        } else {
+            vec![0; TILE_BYTES / 4]
+        }
+    }
+
+    fn recycle(&mut self, map: BTreeMap<TileKey, Vec<u8>>) {
+        for (_, buf) in map {
+            if self.0.len() >= MAX_POOLED_COVERAGE_TILES {
+                break;
+            }
+            self.0.push(buf);
+        }
+    }
+}
 
 pub(super) fn paint_pixel(ink: [u8; 4], dst: [u8; 4], alpha_locked: bool) -> [u8; 4] {
     if !alpha_locked {
@@ -25,7 +61,7 @@ pub(super) fn paint_pixel(ink: [u8; 4], dst: [u8; 4], alpha_locked: bool) -> [u8
 
 /// Sample premultiplied RGBA under the brush footprint using a 5-point cross.
 fn sample_pickup(layer: &Layer, center: Point, radius: f64) -> [f64; 4] {
-    let spread = (radius * 0.42).max(0.5);
+    let spread = (radius * PICKUP_SAMPLE_SPREAD).max(0.5);
     let points = [
         center,
         center + Vec2::new(spread, 0.),
@@ -46,83 +82,8 @@ fn sample_pickup(layer: &Layer, center: Point, radius: f64) -> [f64; 4] {
     sum.map(|v| v / points.len() as f64)
 }
 
-fn srgb_to_linear(c: f64) -> f64 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_to_srgb(c: f64) -> f64 {
-    let c = c.clamp(0., 1.);
-    if c <= 0.003_130_8 {
-        12.92 * c
-    } else {
-        1.055 * c.powf(1. / 2.4) - 0.055
-    }
-}
-
-fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
-    let [r, g, b] = rgb.map(srgb_to_linear);
-    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
-    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
-    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
-    [
-        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
-        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
-        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
-    ]
-}
-
-fn oklab_to_srgb([l, a, b]: [f64; 3]) -> [f64; 3] {
-    let l_ = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let m_ = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let s_ = (l - 0.089_484_177_5 * a - 1.291_485_548_0 * b).powi(3);
-    [
-        linear_to_srgb(4.076_741_662_1 * l_ - 3.307_711_591_3 * m_ + 0.230_969_929_2 * s_),
-        linear_to_srgb(-1.268_438_004_6 * l_ + 2.609_757_401_1 * m_ - 0.341_319_396_5 * s_),
-        linear_to_srgb(-0.004_196_086_3 * l_ - 0.703_418_614_7 * m_ + 1.707_614_701_0 * s_),
-    ]
-}
-
-/// Perceptually blend two premultiplied colors in OKLab so warm-to-cool
-/// anime skin and hair transitions stay clean instead of going muddy gray.
-fn mix_oklab_premul(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
-    let t = t.clamp(0., 1.);
-    let out_a = (a[3] * (1. - t) + b[3] * t).clamp(0., 1.);
-    if out_a <= 1e-4 {
-        return [0.; 4];
-    }
-    if a[3] <= 1e-4 {
-        return [
-            b[0] / b[3] * out_a,
-            b[1] / b[3] * out_a,
-            b[2] / b[3] * out_a,
-            out_a,
-        ];
-    }
-    if b[3] <= 1e-4 {
-        return [
-            a[0] / a[3] * out_a,
-            a[1] / a[3] * out_a,
-            a[2] / a[3] * out_a,
-            out_a,
-        ];
-    }
-    let ca = srgb_to_oklab([a[0] / a[3], a[1] / a[3], a[2] / a[3]]);
-    let cb = srgb_to_oklab([b[0] / b[3], b[1] / b[3], b[2] / b[3]]);
-    let w = (b[3] * t) / out_a;
-    let mixed = oklab_to_srgb([
-        ca[0] * (1. - w) + cb[0] * w,
-        ca[1] * (1. - w) + cb[1] * w,
-        ca[2] * (1. - w) + cb[2] * w,
-    ]);
-    [mixed[0] * out_a, mixed[1] * out_a, mixed[2] * out_a, out_a]
-}
-
 fn smudge_pixel(pickup: [f64; 4], dst: [u8; 4], strength: f64, alpha_locked: bool) -> [u8; 4] {
-    let t = (strength * 0.58).clamp(0., 1.);
+    let t = (strength * SMUDGE_STRENGTH_SCALE).clamp(0., 1.);
     if t <= 0. {
         return dst;
     }
@@ -182,12 +143,23 @@ pub(super) struct Stroke {
     ribbon: Ribbon,
     before: Patch,
     coverage: BTreeMap<TileKey, Vec<u8>>,
+    pool: CoveragePool,
     tile_count: usize,
     clip: Option<Selection>,
 }
 
 impl Stroke {
     pub fn new(layer: LayerId, brush: Brush, tile_count: usize, clip: Option<Selection>) -> Self {
+        Self::with_pool(layer, brush, tile_count, clip, CoveragePool::default())
+    }
+
+    pub fn with_pool(
+        layer: LayerId,
+        brush: Brush,
+        tile_count: usize,
+        clip: Option<Selection>,
+        pool: CoveragePool,
+    ) -> Self {
         Self {
             layer,
             brush,
@@ -198,6 +170,7 @@ impl Stroke {
             ribbon: Default::default(),
             before: Patch::new(),
             coverage: BTreeMap::new(),
+            pool,
             tile_count,
             clip,
         }
@@ -245,6 +218,7 @@ impl Stroke {
         let clip_ref = &self.clip;
         let before = &mut self.before;
         let coverage = &mut self.coverage;
+        let pool = &mut self.pool;
         let tile_count = &mut self.tile_count;
 
         let mut apply_row = |layer: &mut Layer,
@@ -326,9 +300,7 @@ impl Stroke {
                     continue;
                 }
 
-                let mask = coverage
-                    .entry(key)
-                    .or_insert_with(|| vec![0; TILE_BYTES / 4]);
+                let mask = coverage.entry(key).or_insert_with(|| pool.take());
                 let mask = &mut mask[start / 4..start / 4 + n];
                 if !is_flow && mask.iter().zip(span).all(|(m, a)| m >= a) {
                     continue;
@@ -419,8 +391,9 @@ impl Stroke {
                             // Light pressure dilutes wet brushes into soft canvas blending;
                             // firmer pressure loads fresh pigment for single-brush blending.
                             let press = dab.pressure.clamp(0.05, 1.);
-                            let diluted_wet =
-                                (wet_amount + (1. - press) * 0.42 * wet_amount).clamp(0., 0.98);
+                            let diluted_wet = (wet_amount
+                                + (1. - press) * WET_DILUTION_BOOST * wet_amount)
+                                .clamp(0., 0.98);
                             let next_pickup = match active_pickup {
                                 None => {
                                     if is_blender {
@@ -432,12 +405,13 @@ impl Stroke {
                                 }
                                 Some(prev) => {
                                     if is_blender {
-                                        mix_oklab_premul(prev, sampled, 0.28)
+                                        mix_oklab_premul(prev, sampled, BLENDER_PULL_RATE)
                                     } else {
-                                        let pull = diluted_wet * 0.44 * sampled[3];
+                                        let pull = diluted_wet * WET_PULL_RATE * sampled[3];
                                         let pulled = mix_oklab_premul(prev, sampled, pull);
-                                        let charge =
-                                            (1. - diluted_wet) * 0.34 * (0.25 + 0.75 * press);
+                                        let charge = (1. - diluted_wet)
+                                            * WET_RECHARGE_RATE
+                                            * (0.25 + 0.75 * press);
                                         mix_oklab_premul(pulled, ink_p, charge)
                                     }
                                 }
@@ -486,7 +460,16 @@ impl Stroke {
         }
     }
 
-    pub fn finish(mut self, doc: &mut Document) -> Option<Change> {
+    pub fn finish(self, doc: &mut Document) -> Option<Change> {
+        let mut discard = CoveragePool::default();
+        self.finish_with_pool(doc, &mut discard)
+    }
+
+    pub fn finish_with_pool(
+        mut self,
+        doc: &mut Document,
+        recycle_to: &mut CoveragePool,
+    ) -> Option<Change> {
         if let Some(tail) = self.ribbon.tail(self.brush, doc.paint_bounds()) {
             // Restore only the end of this stroke. Re-evaluate intersecting fibers
             // together so a taper cannot erase the crossing below it.
@@ -535,6 +518,9 @@ impl Stroke {
             }
             tiles.get(key) != before.as_ref()
         });
+        let mut pool = self.pool;
+        pool.recycle(self.coverage);
+        *recycle_to = pool;
         if self.before.is_empty() {
             return None;
         }
@@ -544,6 +530,19 @@ impl Stroke {
     }
 
     pub fn rollback(self, doc: &mut Document, active: &mut LayerId) {
+        let mut discard = CoveragePool::default();
+        self.rollback_with_pool(doc, active, &mut discard);
+    }
+
+    pub fn rollback_with_pool(
+        self,
+        doc: &mut Document,
+        active: &mut LayerId,
+        recycle_to: &mut CoveragePool,
+    ) {
+        let mut pool = self.pool;
+        pool.recycle(self.coverage);
+        *recycle_to = pool;
         Change::Pixels(self.layer, self.before).exchange(doc, active)
     }
 }

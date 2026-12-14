@@ -108,7 +108,8 @@ pub(super) struct PlacedMip {
     source_id: u64,
     levels: Vec<(u32, ImageData)>,
     block: u32,
-    pub image: ImageData,
+    quality: ImageQuality,
+    pub brush: ImageBrush,
 }
 
 impl PlacedMip {
@@ -119,11 +120,14 @@ impl PlacedMip {
         } else {
             reduce_image(source, block)
         };
+        let quality = Self::filter_quality(sampling.quality);
+        let brush = ImageBrush::new(image.clone()).with_quality(quality);
         Self {
             source_id: source.data.id(),
-            levels: vec![(block, image.clone())],
+            levels: vec![(block, image)],
             block,
-            image,
+            quality,
+            brush,
         }
     }
 
@@ -133,7 +137,8 @@ impl PlacedMip {
             return;
         }
         let block = Self::clamp_block(source, sampling.block);
-        if self.block == block {
+        let quality = Self::filter_quality(sampling.quality);
+        if self.block == block && self.quality == quality {
             return;
         }
         let image = if let Some((_, cached)) = self.levels.iter().find(|(b, _)| *b == block) {
@@ -156,7 +161,16 @@ impl PlacedMip {
             built
         };
         self.block = block;
-        self.image = image;
+        self.quality = quality;
+        self.brush = ImageBrush::new(image).with_quality(quality);
+    }
+
+    fn filter_quality(requested: ImageQuality) -> ImageQuality {
+        if requested == ImageQuality::Low {
+            ImageQuality::Low
+        } else {
+            ImageQuality::Medium
+        }
     }
 
     fn clamp_block(source: &ImageData, requested: u32) -> u32 {
