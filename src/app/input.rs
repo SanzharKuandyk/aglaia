@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent, NamedKey};
 
 use crate::workspace::Request;
@@ -8,8 +10,21 @@ use crate::{
 
 use super::{App, Overlay, Page, root::AppEvents, widgets::PointerAreaAction};
 
+const FOCUS_CLICK_GUARD: Duration = Duration::from_millis(150);
+
 impl App {
     pub(super) fn canvas_pointer(&mut self, action: PointerAreaAction, practice: bool) {
+        if matches!(
+            action,
+            PointerAreaAction::Pressed { .. } | PointerAreaAction::PanPressed { .. }
+        ) && self
+            .focus_regained
+            .take()
+            .is_some_and(|at| at.elapsed() <= FOCUS_CLICK_GUARD)
+        {
+            self.drawing_editor().suppress();
+            return;
+        }
         if let PointerAreaAction::Pressed { point, .. } = action {
             self.notice.clear();
             if !practice
@@ -81,6 +96,7 @@ impl App {
     pub(super) fn event(&mut self, event: AppEvents) -> bool {
         match event {
             AppEvents::FocusChanged(false) => {
+                self.focus_regained = None;
                 self.layer_ui.drag = None;
                 self.layer_ui.close_blend();
                 self.hint = None;
@@ -93,8 +109,12 @@ impl App {
                 self.brushes.test_pad.cancel();
                 self.restore_pen_tool();
                 self.color.drag = None;
-                self.drawing_editor().cancel();
+                self.drawing_editor().focus_lost();
                 true
+            }
+            AppEvents::FocusChanged(true) => {
+                self.focus_regained = Some(Instant::now());
+                false
             }
             AppEvents::KeyboardEvent(e) if e.state == KeyState::Down => self.key(e),
             AppEvents::KeyboardEvent(e) if self.shortcuts.held == Some(e.code) => {
@@ -122,6 +142,7 @@ impl App {
         if e.is_composing {
             return false;
         }
+        self.focus_regained = None;
         self.pen.cancel_tap();
         self.hint = None;
         if self.layer_ui.blend_open && e.key == Key::Named(NamedKey::Escape) {
@@ -183,7 +204,14 @@ impl App {
             {
                 return true;
             }
-            if matches!(self.overlay, Overlay::None) && !self.drawing_editor().busy() {
+            if matches!(self.overlay, Overlay::None)
+                && !self.drawing_editor().busy()
+                && self.drawing_editor().session.floating().is_none()
+                && self.drawing_editor().session.finish_draft().is_none()
+            {
+                if self.drawing_editor().session.selection.take().is_some() {
+                    return true;
+                }
                 if self.page == Page::Settings {
                     self.page = Page::Canvas;
                 } else if self.viewport.focus_mode {
@@ -213,6 +241,9 @@ impl App {
                 {
                     self.drawing_editor().release();
                     self.drawing_editor().hold(Tool::Zoom);
+                    return true;
+                }
+                if self.mode_key(&e) {
                     return true;
                 }
                 let Some(key) = chord(&e) else { return false };

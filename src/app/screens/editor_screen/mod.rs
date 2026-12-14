@@ -90,6 +90,19 @@ impl EditorScreen {
         }
     }
 
+    pub fn focus_lost(&mut self) {
+        self.held = None;
+        self.gesture = Gesture::Idle;
+        self.pending_enclose = None;
+        self.session.cancel();
+    }
+
+    pub fn suppress(&mut self) {
+        if !self.busy() {
+            self.gesture = Gesture::Suppressed;
+        }
+    }
+
     pub fn cancel(&mut self) {
         self.held = None;
         self.gesture = Gesture::Idle;

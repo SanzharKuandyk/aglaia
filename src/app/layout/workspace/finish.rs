@@ -29,6 +29,37 @@ use super::locked;
 
 const PANEL_WIDTH: f64 = 258.;
 
+fn mode_chip(
+    key: &'static str,
+    text: &'static str,
+    active: bool,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    button(
+        flex_row((
+            label(key)
+                .text_size(9.5)
+                .color(if active { accent() } else { MUTED })
+                .line_break_mode(LineBreaking::Clip),
+            label(text)
+                .text_size(11.)
+                .color(if active { accent() } else { FG })
+                .line_break_mode(LineBreaking::Clip),
+        ))
+        .gap(3.px()),
+        move |a: &mut App| {
+            if !locked(a) {
+                click(a)
+            }
+        },
+    )
+    .height(26.px())
+    .padding(Padding::from_vh(2.px(), 5.px()))
+    .background_color(if active { selected_bg() } else { recessed_bg() })
+    .border(if active { accent() } else { hairline() }, 1.px())
+    .corner_radius(6.px())
+}
+
 fn chip(
     text: &'static str,
     active: bool,
@@ -339,23 +370,35 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
     let modes = [
         (
             FinishMode::Color,
+            "1",
             "Color",
-            "Shift Hue, Saturation & Lightness",
+            "1 · Shift Hue, Saturation & Lightness",
         ),
-        (FinishMode::Curve, "Curve", "Tone curve & cool/warm split"),
-        (FinishMode::Blur, "Blur", "Gaussian blur for bloom & bounce"),
+        (
+            FinishMode::Curve,
+            "2",
+            "Curve",
+            "2 · Tone curve & cool/warm split",
+        ),
+        (
+            FinishMode::Blur,
+            "3",
+            "Blur",
+            "3 · Gaussian blur for bloom & bounce",
+        ),
         (
             FinishMode::Gradient,
+            "4",
             "Map",
-            "Recolor values with a gradient ramp",
+            "4 · Recolor values with a gradient ramp",
         ),
     ];
     let tabs = flex_row(
         modes
             .into_iter()
-            .map(|(m, name, tip)| {
+            .map(|(m, key, name, tip)| {
                 hinted(
-                    chip(name, mode == m, move |a| {
+                    mode_chip(key, name, mode == m, move |a| {
                         a.editor.session.update_finish(|d| d.mode = m);
                     }),
                     name,
@@ -372,38 +415,64 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
             .height(1.px())
             .background_color(hairline())
     };
+    let footer_btn = |key: &'static str,
+                      text: &'static str,
+                      fg: Color,
+                      bg: Color,
+                      border: Color,
+                      click: fn(&mut App)| {
+        let badge = sized_box(
+            label(key)
+                .text_size(9.5)
+                .color(if border == accent() { accent() } else { MUTED })
+                .line_break_mode(LineBreaking::Clip),
+        )
+        .padding(Padding::from_vh(0.5.px(), 3.5.px()))
+        .background_color(recessed_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(3.5.px());
+        button(
+            flex_row((
+                badge,
+                label(text)
+                    .text_size(11.)
+                    .color(fg)
+                    .line_break_mode(LineBreaking::Clip),
+            ))
+            .gap(4.px()),
+            click,
+        )
+        .height(26.px())
+        .padding(Padding::from_vh(2.px(), 6.px()))
+        .background_color(bg)
+        .border(border, 1.px())
+        .corner_radius(6.px())
+    };
     let footer = flex_row((
-        button(
-            label("Reset").text_size(11.5).color(MUTED),
-            |a: &mut App| {
+        hinted(
+            footer_btn("R", "Reset", MUTED, raised_bg(), hairline(), |a| {
                 a.editor.session.update_finish(FinishDraft::reset_active);
-            },
-        )
-        .height(26.px())
-        .padding(Padding::from_vh(2.px(), 8.px()))
-        .background_color(raised_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(6.px()),
+            }),
+            "Reset finish",
+            "R · Reset active Finish adjustments",
+        ),
         FlexSpacer::Flex(1.),
-        button(label("Cancel").text_size(11.5).color(FG), |a: &mut App| {
-            a.editor.session.cancel_finish();
-        })
-        .height(26.px())
-        .padding(Padding::from_vh(2.px(), 8.px()))
-        .background_color(raised_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(6.px()),
-        button(
-            label("Apply").text_size(11.5).color(accent()),
-            |a: &mut App| a.editor.session.commit_finish(),
-        )
-        .height(26.px())
-        .padding(Padding::from_vh(2.px(), 10.px()))
-        .background_color(selected_bg())
-        .border(accent(), 1.px())
-        .corner_radius(6.px()),
+        hinted(
+            footer_btn("Esc", "Cancel", FG, raised_bg(), hairline(), |a| {
+                a.editor.session.cancel_finish();
+            }),
+            "Cancel finish",
+            "Esc · Discard Finish preview",
+        ),
+        hinted(
+            footer_btn("A", "Apply", accent(), selected_bg(), accent(), |a| {
+                a.editor.session.commit_finish();
+            }),
+            "Apply finish",
+            "A or Enter · Commit Finish adjustment to layer",
+        ),
     ))
-    .gap(5.px());
+    .gap(4.px());
 
     let card = flex_col((
         flex_row((

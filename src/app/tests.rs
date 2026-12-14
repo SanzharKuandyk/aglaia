@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use xilem::kurbo::{Point, Size};
+use xilem::kurbo::{Point, Rect, Size};
 
 use crate::editor::Tool;
 
@@ -716,4 +716,144 @@ fn thumbnails_follow_layer_content_through_history() {
     session.move_layer(-1);
     assert_eq!(session.current_layer().content_epoch, restored);
     assert_eq!(session.document.layers[1].content_epoch, first);
+}
+
+#[test]
+fn focus_switch_preserves_selection_transform_and_absorbs_refocus_click() {
+    use super::{root::AppEvents, widgets::PointerAreaAction};
+    let mut app = App::new();
+    app.editor.canvas.resize(Size::new(1000., 800.));
+    app.editor.session.begin(Point::new(400., 300.)).unwrap();
+    app.editor.session.extend(Point::new(500., 360.)).unwrap();
+    app.editor.session.finish();
+    app.editor.session.tool = Tool::Select;
+    app.editor.session.selection = Some(Rect::new(360., 260., 540., 400.).into());
+
+    // Losing and regaining OS window focus must keep the selection intact.
+    assert!(app.event(AppEvents::FocusChanged(false)));
+    assert!(app.editor.session.selection.is_some());
+    app.event(AppEvents::FocusChanged(true));
+    assert!(app.editor.session.selection.is_some());
+
+    // Clicking back onto the canvas to activate the window must not clear selection.
+    let outside = app.editor.canvas.transform() * Point::new(80., 80.);
+    app.pointer(PointerAreaAction::Pressed {
+        point: outside,
+        pressure: 1.,
+    });
+    app.pointer(PointerAreaAction::Released {
+        point: outside,
+        pressure: 1.,
+    });
+    assert!(app.editor.session.selection.is_some());
+
+    // Same for an active Transform session: Alt+Tab + refocus click keeps it live.
+    app.editor.session.begin_transform().unwrap();
+    app.editor.session.flip_floating(true);
+    assert!(app.event(AppEvents::FocusChanged(false)));
+    assert!(app.editor.session.floating().is_some());
+    app.event(AppEvents::FocusChanged(true));
+    app.pointer(PointerAreaAction::Pressed {
+        point: outside,
+        pressure: 1.,
+    });
+    app.pointer(PointerAreaAction::Released {
+        point: outside,
+        pressure: 1.,
+    });
+    assert!(app.editor.session.floating().is_some());
+    assert!(app.editor.session.floating().unwrap().flip_x);
+}
+
+#[test]
+fn mode_scoped_hotkeys_apply_flip_nudge_and_switch_finish_modes() {
+    use super::root::AppEvents;
+    use xilem::masonry::core::keyboard::{Code, Key, KeyboardEvent, Modifiers, NamedKey};
+
+    let mut app = App::new();
+    app.editor.canvas.resize(Size::new(1000., 800.));
+    app.editor.session.begin(Point::new(400., 300.)).unwrap();
+    app.editor.session.extend(Point::new(500., 360.)).unwrap();
+    app.editor.session.finish();
+    app.editor.session.tool = Tool::Lasso;
+    app.editor.session.selection = Some(Rect::new(360., 260., 540., 400.).into());
+
+    let press = |code: Code, key: Key| AppEvents::KeyboardEvent(KeyboardEvent::key_down(key, code));
+
+    // Selection mode (Lasso): T lifts into Transform.
+    assert!(app.event(press(Code::KeyT, Key::Character("t".into()))));
+    assert!(app.editor.session.floating().is_some());
+    let origin = app
+        .editor
+        .session
+        .floating()
+        .unwrap()
+        .image
+        .placement
+        .center;
+
+    // Transform mode: H/V flip, Arrows nudge (Shift = 10 px), R resets, A applies.
+    assert!(app.event(press(Code::KeyH, Key::Character("h".into()))));
+    assert!(app.event(press(Code::KeyV, Key::Character("v".into()))));
+    assert!(app.editor.session.floating().unwrap().flip_x);
+    assert!(app.editor.session.floating().unwrap().flip_y);
+
+    assert!(app.event(press(Code::ArrowRight, Key::Named(NamedKey::ArrowRight))));
+    let mut shift_down = KeyboardEvent::key_down(Key::Named(NamedKey::ArrowDown), Code::ArrowDown);
+    shift_down.modifiers = Modifiers::SHIFT;
+    assert!(app.event(AppEvents::KeyboardEvent(shift_down)));
+    let nudged = app
+        .editor
+        .session
+        .floating()
+        .unwrap()
+        .image
+        .placement
+        .center;
+    assert!((nudged.x - (origin.x + 1.)).abs() < 1e-6);
+    assert!((nudged.y - (origin.y + 10.)).abs() < 1e-6);
+
+    assert!(app.event(press(Code::KeyR, Key::Character("r".into()))));
+    assert!(app.editor.session.floating().unwrap().unchanged());
+
+    assert!(app.event(press(Code::ArrowRight, Key::Named(NamedKey::ArrowRight))));
+    assert!(app.event(press(Code::KeyA, Key::Character("a".into()))));
+    assert!(app.editor.session.floating().is_none());
+    assert_eq!(app.editor.session.past().next(), Some("Transform"));
+
+    // Selection mode: D and Esc both deselect; Brush mode keeps global keys intact.
+    app.editor.session.tool = Tool::Select;
+    app.editor.session.selection = Some(Rect::new(360., 260., 540., 400.).into());
+    assert!(app.event(press(Code::KeyD, Key::Character("d".into()))));
+    assert!(app.editor.session.selection.is_none());
+
+    app.editor.session.selection = Some(Rect::new(360., 260., 540., 400.).into());
+    assert!(app.event(press(Code::Escape, Key::Named(NamedKey::Escape))));
+    assert!(app.editor.session.selection.is_none());
+
+    app.editor.session.tool = Tool::Brush;
+    app.editor.session.selection = Some(Rect::new(360., 260., 540., 400.).into());
+    assert!(app.event(press(Code::KeyT, Key::Character("t".into()))));
+    assert_eq!(app.editor.tool(), Tool::Rectangle);
+    assert!(app.editor.session.floating().is_none());
+
+    // Finish mode: 2 switches to Curve, R resets, 3 switches to Blur, A commits.
+    app.editor.session.selection = None;
+    app.editor.session.begin_finish().unwrap();
+    assert!(app.event(press(Code::Digit2, Key::Character("2".into()))));
+    assert_eq!(
+        app.editor.session.finish_draft().unwrap().mode,
+        crate::editor::FinishMode::Curve
+    );
+    app.editor.session.update_finish(|d| d.curve.shadows = 25);
+    assert!(app.event(press(Code::KeyR, Key::Character("r".into()))));
+    assert_eq!(app.editor.session.finish_draft().unwrap().curve.shadows, 0);
+    assert!(app.event(press(Code::Digit3, Key::Character("3".into()))));
+    assert_eq!(
+        app.editor.session.finish_draft().unwrap().mode,
+        crate::editor::FinishMode::Blur
+    );
+    app.editor.session.update_finish(|d| d.blur_radius = 2);
+    assert!(app.event(press(Code::KeyA, Key::Character("a".into()))));
+    assert!(app.editor.session.finish_draft().is_none());
 }

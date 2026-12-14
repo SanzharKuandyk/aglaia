@@ -8,6 +8,7 @@ mod blend;
 pub(super) mod dock;
 mod finish;
 mod footer;
+mod mode_bar;
 
 pub(super) use footer::footer;
 
@@ -63,60 +64,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                     UnitPoint::TOP_RIGHT
                 })
         });
-    let selection_bar = (app.editor.session.selection.is_some()
-        && app.editor.session.floating().is_none()
-        && !app.viewport.focus_mode
-        && !locked(app))
-    .then(|| {
-        let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
-        let pill_btn = |text: &'static str, primary: bool, cmd: Command| {
-            button(
-                label(text)
-                    .text_size(11.5)
-                    .color(if primary { BASE } else { FG }),
-                move |a: &mut App| a.dispatch(cmd),
-            )
-            .height(26.px())
-            .padding(Padding::from_vh(3.px(), 9.px()))
-            .background_color(if primary { accent() } else { raised_bg() })
-            .border_width(0.px())
-            .corner_radius(6.px())
-        };
-        let card = flex_row((
-            hinted(
-                pill_btn("Transform", selecting, Transform),
-                "Transform selection",
-                "Ctrl+T or drag inside selection · Move, stretch, rotate or flip",
-            ),
-            selecting.then(|| {
-                hinted(
-                    pill_btn("Paint inside", false, Brush),
-                    "Paint inside selection",
-                    "B · Switch to Brush and paint clipped inside this mask",
-                )
-            }),
-            hinted(
-                pill_btn("Clear", false, Clear),
-                "Clear selected pixels",
-                "Backspace · Erase pixels inside selection",
-            ),
-            hinted(
-                pill_btn("Deselect", !selecting, Deselect),
-                "Deselect",
-                "Ctrl+D · Remove active selection mask",
-            ),
-        ))
-        .gap(5.px())
-        .padding(Padding::from_vh(5.px(), 7.px()))
-        .background_color(panel_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(9.px())
-        .box_shadow(floating_shadow());
-        sized_box(card)
-            .dims((Dim::MaxContent, Dim::MaxContent))
-            .padding(12.px())
-            .alignment(UnitPoint::BOTTOM)
-    });
+    let mode_bar = mode_bar::bar(app).map(|(card, align)| card.alignment(align));
     let center = flex_col((
         (!app.viewport.focus_mode).then(|| context(app)),
         (!app.viewport.focus_mode).then(|| {
@@ -138,7 +86,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             brushes,
             rendering,
             finishing,
-            selection_bar,
+            mode_bar,
         ))
         .flex(1.),
     ))
@@ -395,41 +343,14 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         };
         flex_row((
             label("Transform").text_size(12.).color(accent()),
-            (available >= 580.).then(|| label(dims).text_size(12.).color(MUTED)),
-            hinted(
-                pill("Flip H".into(), floating.flip_x, |a| {
-                    a.editor.session.flip_floating(true)
-                }),
-                "Flip horizontally",
-                "Mirror selected pixels left to right",
-            ),
-            hinted(
-                pill("Flip V".into(), floating.flip_y, |a| {
-                    a.editor.session.flip_floating(false)
-                }),
-                "Flip vertically",
-                "Mirror selected pixels top to bottom",
-            ),
-            (!floating.unchanged())
-                .then(|| pill("Reset".into(), false, |a| a.editor.session.reset_floating())),
-            hinted(
-                pill("Cancel".into(), false, |a| {
-                    a.editor.session.cancel_transform()
-                }),
-                "Cancel transform",
-                "Esc · Restore original pixels",
-            ),
-            hinted(
-                pill("Apply".into(), true, |a| {
-                    if let Err(error) = a.editor.session.commit_transform() {
-                        a.notice = error.into();
-                    }
-                }),
-                "Apply transform",
-                "Enter · Stamp transformed pixels onto layer",
-            ),
+            label(dims).text_size(12.).color(MUTED),
+            (available >= 620.).then(|| {
+                label("Drag edges to stretch · Arrows nudge (Shift 10 px)")
+                    .text_size(12.)
+                    .color(MUTED)
+            }),
         ))
-        .gap(6.px())
+        .gap(8.px())
         .boxed()
     } else if let Some(image) = s.current_layer().image()
         && !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate | Tool::Picker)

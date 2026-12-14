@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use xilem::{
-    kurbo::{Affine, Point, Rect},
+    kurbo::{Affine, Point, Rect, Vec2},
     peniko::{Blob, ImageAlphaType, ImageData, ImageFormat},
 };
 
@@ -227,6 +227,12 @@ impl Session {
             } else {
                 floating.flip_y = !floating.flip_y;
             }
+        }
+    }
+
+    pub fn nudge_floating(&mut self, delta: Vec2) {
+        if let Some(floating) = &mut self.floating {
+            floating.image.placement.center += delta;
         }
     }
 

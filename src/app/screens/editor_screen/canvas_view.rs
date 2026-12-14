@@ -297,7 +297,7 @@ impl CanvasView {
             * Affine::translate(-origin)
     }
 
-    pub(super) fn transform(&self) -> Affine {
+    pub(in crate::app) fn transform(&self) -> Affine {
         self.orientation()
             * Affine::translate(self.viewport.world_to_view_point(Point::ORIGIN).to_vec2())
             * Affine::scale(self.viewport.zoom())

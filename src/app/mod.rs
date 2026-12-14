@@ -1,4 +1,4 @@
-use std::{io::Error, iter, sync::Arc};
+use std::{io::Error, iter, sync::Arc, time::Instant};
 
 use xilem::{
     AppState, WindowId, WindowView,
@@ -26,6 +26,7 @@ mod files;
 mod input;
 mod layout;
 mod layouts;
+mod modes;
 mod preferences;
 mod quick_keys;
 mod reference;
@@ -129,6 +130,7 @@ pub struct App {
     shortcuts: ShortcutState,
     io: DocumentIo,
     layer_ui: LayerUi,
+    focus_regained: Option<Instant>,
     pub(super) hint: Option<widgets::hint::ActiveHint>,
 }
 
@@ -186,6 +188,7 @@ impl App {
             shortcuts: ShortcutState::default(),
             io: DocumentIo::default(),
             layer_ui: LayerUi::default(),
+            focus_regained: None,
             hint: None,
         }
     }
