@@ -259,6 +259,10 @@ fn display_changes_apply_without_editing_the_artwork() {
         assert_eq!(app.display.current.scheme, expected);
         assert!(!app.dirty());
     }
+    let back = action_bounds(root.get_subwindow_root(0), "← Back").center();
+    drag(&mut root, back, back);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.page, crate::app::Page::Canvas);
 }
 
 #[test]

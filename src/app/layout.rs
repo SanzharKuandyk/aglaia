@@ -583,8 +583,8 @@ fn new_document(app: &App) -> impl WidgetView<App> + use<> {
 pub(crate) fn theme() -> DefaultProperties {
     use xilem::masonry::{
         core::{PropertyStack, Selector},
-        properties::{Background, BorderColor, SelectionColor},
-        widgets::{Button, TextInput},
+        properties::{Background, BorderColor, Collapsible, SelectionColor},
+        widgets::{Button, ScrollBar, TextInput},
     };
     let mut theme = xilem::masonry::theme::default_property_set();
     let focus = Selector::new().with_focused(true);
@@ -619,5 +619,8 @@ pub(crate) fn theme() -> DefaultProperties {
     fields.push_layer(focus, accent);
     fields.push_layer(Selector::new().with_disabled(true), Background::Color(BASE));
     theme.insert_stack::<TextInput>(fields);
+    let mut scrollbars = PropertyStack::new();
+    scrollbars.push_layer(Selector::new(), Collapsible(true));
+    theme.insert_stack::<ScrollBar>(scrollbars);
     theme
 }

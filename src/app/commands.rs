@@ -128,6 +128,9 @@ impl App {
             }
             Settings => {
                 self.flush_activity(false);
+                if self.page != Page::Settings {
+                    self.previous_page = self.page;
+                }
                 self.page = Page::Settings;
             }
             Training => {
@@ -165,7 +168,7 @@ impl App {
             }
             Tablet => {
                 self.brushes.test_pad.clear();
-                self.pen.draft = self.pen.settings;
+                self.pen.begin_edit();
                 self.overlay = Overlay::Tablet;
             }
             Studio => {

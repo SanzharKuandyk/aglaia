@@ -1,189 +1,413 @@
-//! Live display preferences. Use the actual application palette for the previews.
+//! Live display preferences. Uses elevated cards on a recessed page backdrop
+//! for clear visual hierarchy and returns to whichever page opened Settings.
+use xilem::masonry::properties::AutoHideScrollBar;
+
 use crate::app::preferences::{Preferences, Scheme, Startup, Surround};
 
 use super::*;
 
 fn theme_card(scheme: Scheme, selected: bool) -> impl WidgetView<App> {
     let colors = scheme.palette();
-    let swatch = flex_row((
+    // Mini workspace preview showing top bar, recessed canvas, and accent dock.
+    let preview = flex_col((
         sized_box(label(""))
-            .dims((12.px(), 26.px()))
-            .background_color(colors.selected)
-            .corner_radius(3.px()),
-        sized_box(label(""))
-            .height(26.px())
-            .background_color(BASE)
-            .corner_radius(3.px())
-            .flex(1.),
-        sized_box(label(""))
-            .dims((22.px(), 26.px()))
-            .background_color(colors.accent)
-            .corner_radius(3.px()),
+            .height(6.px())
+            .background_color(colors.raised)
+            .corner_radius(2.px()),
+        flex_row((
+            sized_box(label(""))
+                .dims((10.px(), 26.px()))
+                .background_color(colors.selected)
+                .corner_radius(3.px()),
+            sized_box(label(""))
+                .height(26.px())
+                .background_color(colors.recessed)
+                .border(colors.hairline, 1.px())
+                .corner_radius(3.px())
+                .flex(1.),
+            sized_box(label(""))
+                .dims((22.px(), 26.px()))
+                .background_color(colors.accent)
+                .corner_radius(3.px()),
+        ))
+        .gap(4.px()),
     ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(4.px());
-    let sample = flex_row((
+
+    let footer = flex_row((
         sized_box(label(""))
-            .dims(14.px())
-            .corner_radius(7.px())
+            .dims(10.px())
+            .corner_radius(5.px())
             .background_color(colors.accent),
-        label(scheme.name()).text_size(13.).color(FG),
+        label(scheme.name())
+            .text_size(13.)
+            .color(if selected { colors.accent } else { FG }),
+        FlexSpacer::Flex(1.),
+        selected.then(|| label("✓").text_size(12.).color(colors.accent)),
     ))
-    .gap(7.px());
+    .gap(6.px());
+
     button(
-        flex_col((swatch, sample))
+        flex_col((preview, footer))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(8.px()),
         move |app: &mut App| app.set_display(|p| p.scheme = scheme),
     )
-    .height(86.px())
+    .height(88.px())
     .padding(10.px())
-    .corner_radius(7.px())
+    .corner_radius(9.px())
     .background_color(if selected {
         colors.selected
     } else {
         colors.panel
     })
-    .border(if selected { colors.accent } else { RAISED }, 1.px())
+    .border(
+        if selected {
+            colors.accent
+        } else {
+            colors.hairline
+        },
+        if selected { 1.5.px() } else { 1.px() },
+    )
 }
 
-fn row(title: &'static str, options: impl WidgetView<App>) -> impl WidgetView<App> {
+fn segment(
+    text: &'static str,
+    selected: bool,
+    click: impl Fn(&mut App) + Send + Sync + 'static,
+) -> impl WidgetView<App> {
+    button(
+        label(text)
+            .text_size(12.)
+            .color(if selected { BASE } else { MUTED })
+            .line_break_mode(LineBreaking::Clip),
+        click,
+    )
+    .height(26.px())
+    .padding(Padding::from_vh(3.px(), 9.px()))
+    .background_color(if selected {
+        accent()
+    } else {
+        Color::TRANSPARENT
+    })
+    .border_width(0.px())
+    .corner_radius(5.px())
+}
+
+fn tray(content: impl WidgetView<App>) -> impl WidgetView<App> {
+    sized_box(content)
+        .padding(3.px())
+        .background_color(recessed_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(7.px())
+}
+
+fn setting_row(
+    title: &'static str,
+    detail: &'static str,
+    control_view: impl WidgetView<App>,
+) -> impl WidgetView<App> {
     flex_row((
-        label(title).text_size(13.).color(FG),
-        FlexSpacer::Flex(1.),
-        options,
+        flex_col((
+            label(title).text_size(13.).color(FG),
+            label(detail).text_size(11.5).color(MUTED),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(2.px())
+        .flex(1.),
+        control_view,
     ))
-    .gap(8.px())
+    .gap(12.px())
 }
 
 fn toggle(on: bool, update: fn(&mut Preferences, bool)) -> impl WidgetView<App> {
-    flex_row(
-        [("Off", false), ("On", true)]
-            .into_iter()
-            .map(|(label, value)| {
-                sized_box(control(label, on == value, move |a| {
-                    a.set_display(|p| update(p, value))
-                }))
-                .width(60.px())
-            })
-            .collect::<Vec<_>>(),
+    tray(
+        flex_row(
+            [("Off", false), ("On", true)]
+                .into_iter()
+                .map(|(text, value)| {
+                    sized_box(segment(text, on == value, move |a| {
+                        a.set_display(|p| update(p, value))
+                    }))
+                    .width(50.px())
+                })
+                .collect::<Vec<_>>(),
+        )
+        .gap(2.px()),
     )
-    .gap(4.px())
+}
+
+fn tool_link(
+    glyph: Icon,
+    title: &'static str,
+    detail: &'static str,
+    command: Command,
+) -> impl WidgetView<App> {
+    button(
+        flex_row((
+            sized_box(icons::tinted(glyph, title, accent()))
+                .dims(30.px())
+                .padding(6.px())
+                .background_color(selected_bg())
+                .corner_radius(7.px()),
+            flex_col((
+                label(title).text_size(13.).color(FG),
+                label(detail)
+                    .text_size(11.5)
+                    .color(MUTED)
+                    .line_break_mode(LineBreaking::Clip),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .gap(2.px())
+            .flex(1.),
+            label("Open ›").text_size(12.).color(MUTED),
+        ))
+        .gap(10.px()),
+        move |a: &mut App| a.dispatch(command),
+    )
+    .height(54.px())
+    .padding(Padding::from_vh(8.px(), 10.px()))
+    .background_color(recessed_bg())
+    .border(hairline(), 1.px())
+    .corner_radius(8.px())
+}
+
+fn section_card(
+    title: &'static str,
+    subtitle: &'static str,
+    body: impl WidgetView<App>,
+) -> impl WidgetView<App> {
+    flex_col((
+        flex_col((
+            label(title).text_size(15.5).color(FG),
+            label(subtitle).text_size(11.5).color(MUTED),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(2.px()),
+        sized_box(label(""))
+            .height(1.px())
+            .background_color(hairline()),
+        body,
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(12.px())
+    .padding(16.px())
+    .background_color(panel_bg())
+    .border(hairline(), 1.px())
+    .corner_radius(10.px())
+    .box_shadow(floating_shadow())
 }
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let prefs = app.display.current;
+    let back_target = match app.previous_page {
+        Page::Home => "← Back to Home",
+        Page::Training => "← Back to Training",
+        Page::Canvas | Page::Settings => "← Back",
+    };
+
     let themes = Scheme::ALL
         .into_iter()
         .map(|scheme| theme_card(scheme, prefs.scheme == scheme).flex(1.))
         .collect::<Vec<_>>();
-    let surround = Surround::ALL
-        .into_iter()
-        .map(|shade| {
-            sized_box(control(shade.name(), prefs.surround == shade, move |a| {
-                a.set_display(|p| p.surround = shade)
-            }))
-            .width(60.px())
-        })
-        .collect::<Vec<_>>();
-    let outline = [("Black", false), ("White", true)]
-        .into_iter()
-        .map(|(label, light)| {
-            sized_box(control(label, prefs.light_selection == light, move |a| {
-                a.set_display(|p| p.light_selection = light)
-            }))
-            .width(60.px())
-        })
-        .collect::<Vec<_>>();
-    let options = flex_col((
-        label("Canvas").text_size(17.).color(FG),
-        row("Canvas surround", flex_row(surround).gap(4.px())),
-        row("Selection outline", flex_row(outline).gap(4.px())),
-        row(
-            "Brush & eraser ring",
-            toggle(prefs.show_ring, |p, on| p.show_ring = on),
-        ),
-        row(
-            "Canvas status bar",
-            toggle(prefs.show_footer, |p, on| p.show_footer = on),
-        ),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(10.px())
-    .padding(16.px())
-    .background_color(panel_bg())
-    .corner_radius(10.px());
 
-    let startup = [
-        ("Home", Startup::Home),
-        ("Recent work", Startup::Recent),
-        ("New canvas", Startup::Canvas),
-    ]
-    .into_iter()
-    .map(|(name, mode)| {
-        control(name, prefs.startup == mode, move |a| {
-            a.set_display(|p| p.startup = mode)
-        })
-        .flex(1.)
-    })
-    .collect::<Vec<_>>();
-    let general = flex_col((
-        label("On startup").text_size(17.).color(FG),
-        flex_row(startup).gap(6.px()),
-        label("Recent work skips hidden and private projects.")
-            .text_size(12.)
-            .color(MUTED),
-        label("Tools & input").text_size(17.).color(FG),
-        flex_row((
-            control("Pen & touch", false, |a| a.dispatch(Tablet)).flex(1.),
-            control("Quick keys", false, |a| a.dispatch(QuickKeys)).flex(1.),
-            control("Edit layout", false, |a| a.dispatch(Layouts)).flex(1.),
+    let surround = tray(
+        flex_row(
+            Surround::ALL
+                .into_iter()
+                .map(|shade| {
+                    sized_box(segment(shade.name(), prefs.surround == shade, move |a| {
+                        a.set_display(|p| p.surround = shade)
+                    }))
+                    .width(52.px())
+                })
+                .collect::<Vec<_>>(),
+        )
+        .gap(2.px()),
+    );
+
+    let outline = tray(
+        flex_row(
+            [("Black", false), ("White", true)]
+                .into_iter()
+                .map(|(text, light)| {
+                    sized_box(segment(text, prefs.light_selection == light, move |a| {
+                        a.set_display(|p| p.light_selection = light)
+                    }))
+                    .width(54.px())
+                })
+                .collect::<Vec<_>>(),
+        )
+        .gap(2.px()),
+    );
+
+    let canvas_card = section_card(
+        "Canvas & viewport",
+        "Visual framing and subtle workspace guides.",
+        flex_col((
+            setting_row(
+                "Canvas surround",
+                "Backdrop shade behind the page",
+                surround,
+            ),
+            setting_row(
+                "Selection outline",
+                "Contrast color for marquee and lasso",
+                outline,
+            ),
+            setting_row(
+                "Brush & eraser ring",
+                "Show tip size cursor while painting",
+                toggle(prefs.show_ring, |p, on| p.show_ring = on),
+            ),
+            setting_row(
+                "Canvas status bar",
+                "Zoom, rotation and shortcut bar below",
+                toggle(prefs.show_footer, |p, on| p.show_footer = on),
+            ),
         ))
-        .gap(6.px()),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(13.px())
-    .padding(16.px())
-    .background_color(panel_bg())
-    .corner_radius(10.px());
-    let sections = if app.viewport.width >= 960. {
-        flex_row((general.flex(1.), options.flex(1.)))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(12.px()),
+    );
+
+    let startup = tray(
+        flex_row(
+            [
+                ("Home", Startup::Home),
+                ("Recent work", Startup::Recent),
+                ("New canvas", Startup::Canvas),
+            ]
+            .into_iter()
+            .map(|(name, mode)| {
+                segment(name, prefs.startup == mode, move |a| {
+                    a.set_display(|p| p.startup = mode)
+                })
+                .flex(1.)
+            })
+            .collect::<Vec<_>>(),
+        )
+        .gap(3.px()),
+    );
+
+    let tools_card = section_card(
+        "Startup & input",
+        "Where Insomnia opens and how your pen, keys and dock behave.",
+        flex_col((
+            flex_col((
+                label("On startup").text_size(12.5).color(FG),
+                startup,
+                label("Recent work skips hidden and private projects.")
+                    .text_size(11.5)
+                    .color(MUTED),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(6.px()),
+            sized_box(label(""))
+                .height(1.px())
+                .background_color(hairline().with_alpha(0.6)),
+            flex_col((
+                tool_link(
+                    Icon::Pressure,
+                    "Pen & touch",
+                    "Interactive pressure curves, named profiles & touch",
+                    Tablet,
+                ),
+                tool_link(
+                    Icon::Keyboard,
+                    "Quick keys",
+                    "Search shortcuts and record custom macros",
+                    QuickKeys,
+                ),
+                tool_link(
+                    Icon::Panel,
+                    "Edit layout",
+                    "Dock side, panel order, brush rows & wheel size",
+                    Layouts,
+                ),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(7.px()),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(12.px()),
+    );
+
+    let theme_section = section_card(
+        "Appearance",
+        "Applies instantly across every panel without changing your artwork.",
+        flex_row(themes).gap(10.px()),
+    );
+
+    let columns = if app.viewport.width >= 900. {
+        flex_row((tools_card.flex(1.), canvas_card.flex(1.)))
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .gap(16.px())
             .boxed()
     } else {
-        flex_col((general, options))
+        flex_col((tools_card, canvas_card))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .gap(16.px())
+            .gap(14.px())
             .boxed()
     };
-    let body = flex_col((
-        flex_row((
-            label("Editor settings").text_size(21.).color(FG),
-            FlexSpacer::Flex(1.),
-            control("Reset display", false, |a| {
+
+    let header_bar = flex_row((
+        button(
+            label(back_target).text_size(12.5).color(FG),
+            |a: &mut App| {
+                a.page = match a.previous_page {
+                    Page::Settings => Page::Canvas,
+                    other => other,
+                };
+            },
+        )
+        .height(32.px())
+        .padding(Padding::from_vh(5.px(), 12.px()))
+        .background_color(panel_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(7.px()),
+        label("Settings").text_size(20.).color(FG),
+        FlexSpacer::Flex(1.),
+        button(
+            label("Reset display").text_size(12.).color(MUTED),
+            |a: &mut App| {
                 a.set_display(|p| {
                     *p = Preferences {
                         startup: p.startup,
                         ..Preferences::default()
                     }
                 })
-            }),
-            control("Canvas", true, |a| a.dispatch(Canvas)),
-        ))
-        .gap(8.px()),
-        label("Theme").text_size(14.).color(MUTED),
-        flex_row(themes).gap(8.px()),
-        sections,
-        label("Changes apply immediately. Your artwork stays the same.")
-            .text_size(12.)
-            .color(MUTED),
+            },
+        )
+        .height(32.px())
+        .padding(Padding::from_vh(5.px(), 11.px()))
+        .background_color(panel_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(7.px()),
     ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(if app.viewport.short { 10.px() } else { 16.px() });
-    portal(body.padding(if app.viewport.compact {
-        16.px()
-    } else {
-        32.px()
-    }))
-    .constrain_horizontal(true)
+    .gap(10.px());
+
+    let content_width =
+        (app.viewport.width - if app.viewport.compact { 32. } else { 64. }).clamp(460., 960.);
+    let inner = sized_box(
+        flex_col((header_bar, theme_section, columns))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(if app.viewport.short { 12.px() } else { 16.px() }),
+    )
+    .width(content_width.px());
+
+    let centered = flex_row((FlexSpacer::Flex(1.), inner, FlexSpacer::Flex(1.))).padding(
+        if app.viewport.compact {
+            16.px()
+        } else {
+            28.px()
+        },
+    );
+
+    sized_box(
+        portal(centered)
+            .constrain_horizontal(true)
+            .prop(AutoHideScrollBar(true)),
+    )
+    .background_color(recessed_bg())
 }

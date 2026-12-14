@@ -40,6 +40,7 @@ fn render_workspace_offscreen() {
             "blend",
             "brushes",
             "finish",
+            "history",
             "drag-layer",
             "close",
             "layout",
@@ -76,6 +77,13 @@ fn render_workspace_offscreen() {
                 app.brushes.previews.prepare(&app.brushes.shelf);
             }
             match name {
+                "history" => {
+                    for _ in 0..7 {
+                        app.dispatch(super::Visibility);
+                    }
+                    app.editor.travel(false, 2);
+                    app.overlay = Overlay::Timeline;
+                }
                 "finish" => {
                     let _ = app.editor.session.begin_finish();
                     app.editor.session.update_finish(|d| {

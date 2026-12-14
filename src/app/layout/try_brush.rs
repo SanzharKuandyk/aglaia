@@ -15,8 +15,9 @@ use crate::{
 
 use super::*;
 
-const WIDTH: u32 = 884;
-const HEIGHT: u32 = 160;
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 880;
+const PAD_SCALE: f64 = 0.5;
 const INK: [u8; 4] = [232, 240, 242, 255];
 
 pub(in crate::app) struct TestPad {
@@ -65,11 +66,8 @@ impl TestPad {
         self.calibration.cancel();
     }
 
-    fn transform(size: Size) -> Affine {
-        Affine::scale_non_uniform(
-            size.width / f64::from(WIDTH),
-            size.height / f64::from(HEIGHT),
-        )
+    fn transform(_size: Size) -> Affine {
+        Affine::scale(PAD_SCALE)
     }
 
     fn point(&self, point: Point) -> Point {
@@ -153,7 +151,7 @@ impl TestPad {
                 self.session.brush = brush;
                 self.session.begin_sample(
                     Sample::with_stylus(self.point(point), pressure, stylus),
-                    self.size.width / f64::from(WIDTH),
+                    PAD_SCALE,
                 )
             }
             Moved { point, pressure } => self.session.input_sample(
@@ -213,22 +211,22 @@ pub(super) fn drawing_pad(
                 if let Pressed { pressure, .. } | Moved { pressure, .. } = action {
                     app.brushes.test_pad.pressure = pressure
                 }
-                let settings = if matches!(app.overlay, Overlay::Tablet) {
+                let adjusted = if matches!(app.overlay, Overlay::Tablet) {
                     if matches!(action, Pressed { .. }) {
                         app.notice.clear();
                     }
                     if app.pen.source == Some(PointerType::Pen) {
                         app.brushes.test_pad.calibration.record(action);
                     }
-                    app.pen.draft
+                    app.pen.draft.adjust(action)
                 } else {
-                    app.pen.settings
+                    app.pen.settings.adjust(action)
                 };
-                if let Err(error) = app.brushes.test_pad.pointer_with_stylus(
-                    settings.adjust(action),
-                    app.pen.stylus,
-                    brush,
-                ) {
+                if let Err(error) =
+                    app.brushes
+                        .test_pad
+                        .pointer_with_stylus(adjusted, app.pen.stylus, brush)
+                {
                     app.brushes.test_pad.cancel();
                     app.notice = error.into();
                 }

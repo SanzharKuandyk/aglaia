@@ -2,7 +2,7 @@
 //! of any open document or practice sheet.
 use std::mem;
 
-use xilem::kurbo::Point;
+use xilem::kurbo::{Point, Size};
 use xilem::masonry::core::PointerType;
 
 use crate::{
@@ -16,12 +16,21 @@ mod pressure;
 
 pub(super) use pressure::{Calibration, Curve, Response};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PressureProfile {
+    pub name: String,
+    pub curve: Response,
+}
+
 #[derive(Default)]
 pub(super) struct PenInput {
     pub settings: TabletSettings,
     pub draft: TabletSettings,
     pub source: Option<PointerType>,
     pub stylus: Stylus,
+    pub curve_size: Size,
+    pub dragging_point: Option<usize>,
+    pub profile_name: String,
     changed: bool,
     pending_tap: Option<(Point, f64)>,
     eraser: Option<PenEraser>,
@@ -39,14 +48,21 @@ impl PenInput {
             && let Some(settings) = TabletSettings::decode(text)
         {
             if self.settings == self.draft {
-                self.draft = settings;
+                self.draft = settings.clone();
             }
             self.settings = settings;
         }
     }
 
+    pub fn begin_edit(&mut self) {
+        self.draft = self.settings.clone();
+        self.dragging_point = None;
+        self.profile_name = self.draft.active_profile.clone().unwrap_or_default();
+    }
+
     pub fn apply(&mut self) -> String {
-        self.settings = self.draft;
+        self.settings = self.draft.clone();
+        self.dragging_point = None;
         self.changed = true;
         self.settings.encode()
     }
@@ -226,11 +242,13 @@ pub(super) enum TouchMode {
     Ignore,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TabletSettings {
     pub touch: TouchMode,
     pub curve: Response,
     pub rotate: bool,
+    pub active_profile: Option<String>,
+    pub profiles: Vec<PressureProfile>,
 }
 
 impl Default for TabletSettings {
@@ -239,12 +257,33 @@ impl Default for TabletSettings {
             touch: TouchMode::Navigate,
             curve: Response::Linear,
             rotate: true,
+            active_profile: None,
+            profiles: Vec::new(),
         }
     }
 }
 
+fn sanitize_profile_name(raw: &str) -> Result<String, &'static str> {
+    let name: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(32)
+        .collect();
+    if name.is_empty() {
+        return Err("Enter a name for this pressure profile.");
+    }
+    if matches!(
+        name.to_ascii_lowercase().as_str(),
+        "soft" | "linear" | "firm" | "fixed"
+    ) {
+        return Err("That name is reserved by a built-in preset.");
+    }
+    Ok(name)
+}
+
 impl TabletSettings {
-    pub fn adjust(self, mut input: PointerAreaAction) -> PointerAreaAction {
+    pub fn adjust(&self, mut input: PointerAreaAction) -> PointerAreaAction {
         use PointerAreaAction::*;
         match &mut input {
             Pressed { pressure, .. }
@@ -260,46 +299,142 @@ impl TabletSettings {
         input
     }
 
-    pub fn encode(self) -> String {
-        let response = match self.curve {
-            Response::Custom(c) => format!("Custom {} {}", c.midpoint, c.full),
-            preset => format!("{preset:?}"),
-        };
-        format!("tablet-2 {:?} {response} {}\n", self.touch, self.rotate)
+    pub fn select_builtin(&mut self, response: Response) {
+        self.curve = response;
+        self.active_profile = None;
+    }
+
+    pub fn select_profile(&mut self, name: &str) {
+        if let Some(profile) = self.profiles.iter().find(|p| p.name == name) {
+            self.curve = profile.curve;
+            self.active_profile = Some(profile.name.clone());
+        }
+    }
+
+    pub fn save_profile(&mut self, raw_name: &str) -> Result<String, &'static str> {
+        let name = sanitize_profile_name(raw_name)?;
+        if let Some(existing) = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            existing.name = name.clone();
+            existing.curve = self.curve;
+        } else {
+            self.profiles.push(PressureProfile {
+                name: name.clone(),
+                curve: self.curve,
+            });
+        }
+        self.active_profile = Some(name.clone());
+        Ok(name)
+    }
+
+    pub fn delete_profile(&mut self, name: &str) {
+        self.profiles.retain(|p| p.name != name);
+        if self.active_profile.as_deref() == Some(name) {
+            self.active_profile = None;
+        }
+    }
+
+    pub fn encode(&self) -> String {
+        let mut out = format!(
+            "tablet-3 {:?} {} {}\n",
+            self.touch,
+            self.rotate,
+            self.curve.encode()
+        );
+        if let Some(active) = &self.active_profile {
+            out.push_str(&format!("active {active}\n"));
+        }
+        for profile in &self.profiles {
+            out.push_str(&format!(
+                "profile {} {}\n",
+                profile.curve.encode(),
+                profile.name
+            ));
+        }
+        out
     }
 
     pub fn decode(text: &str) -> Option<Self> {
-        let mut fields = text.split_whitespace();
-        let custom = match fields.next()? {
-            "tablet-1" => false,
-            "tablet-2" => true,
-            _ => return None,
-        };
-        let touch = match fields.next()? {
-            "Navigate" => TouchMode::Navigate,
-            "Draw" => TouchMode::Draw,
-            "AsPen" => TouchMode::AsPen,
-            "Ignore" => TouchMode::Ignore,
-            _ => return None,
-        };
-        let curve = match fields.next()? {
-            "Soft" => Response::Soft,
-            "Linear" => Response::Linear,
-            "Firm" => Response::Firm,
-            "Fixed" if custom => Response::Fixed,
-            "Custom" if custom => Response::Custom(Curve::checked(
-                fields.next()?.parse().ok()?,
-                fields.next()?.parse().ok()?,
-            )?),
-            _ => return None,
-        };
-        let rotate = fields.next()?.parse().ok()?;
-        fields.next().is_none().then_some(Self {
-            touch,
-            curve,
-            rotate,
-        })
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let first = lines.next()?;
+        let mut fields = first.split_whitespace();
+        let version = fields.next()?;
+        match version {
+            "tablet-1" | "tablet-2" => {
+                let custom = version == "tablet-2";
+                let touch = parse_touch(fields.next()?)?;
+                let curve = Response::decode_from(&mut fields, custom)?;
+                let rotate = fields.next()?.parse().ok()?;
+                (fields.next().is_none() && lines.next().is_none()).then_some(Self {
+                    touch,
+                    curve,
+                    rotate,
+                    active_profile: None,
+                    profiles: Vec::new(),
+                })
+            }
+            "tablet-3" => {
+                let touch = parse_touch(fields.next()?)?;
+                let rotate = fields.next()?.parse().ok()?;
+                let curve = Response::decode_from(&mut fields, true)?;
+                if fields.next().is_some() {
+                    return None;
+                }
+                let mut active_profile = None;
+                let mut profiles = Vec::new();
+                for line in lines {
+                    if let Some(rest) = line.strip_prefix("active ") {
+                        let name = sanitize_profile_name(rest).ok()?;
+                        active_profile = Some(name);
+                    } else {
+                        let rest = line.strip_prefix("profile ")?;
+                        let (curve, name) = parse_profile_line(rest)?;
+                        profiles.push(PressureProfile { name, curve });
+                    }
+                }
+                if let Some(active) = &active_profile
+                    && !profiles.iter().any(|p| p.name == *active)
+                {
+                    active_profile = None;
+                }
+                Some(Self {
+                    touch,
+                    curve,
+                    rotate,
+                    active_profile,
+                    profiles,
+                })
+            }
+            _ => None,
+        }
     }
+}
+
+fn parse_touch(token: &str) -> Option<TouchMode> {
+    match token {
+        "Navigate" => Some(TouchMode::Navigate),
+        "Draw" => Some(TouchMode::Draw),
+        "AsPen" => Some(TouchMode::AsPen),
+        "Ignore" => Some(TouchMode::Ignore),
+        _ => None,
+    }
+}
+
+fn parse_profile_line(rest: &str) -> Option<(Response, String)> {
+    let rest = rest.trim_start();
+    let (curve, tail) = if let Some(after) = rest.strip_prefix("Points ") {
+        let (spec, name) = after.split_once(' ')?;
+        (Response::Custom(Curve::decode(spec)?), name)
+    } else {
+        let (kind, name) = rest.split_once(' ')?;
+        let mut iter = std::iter::once(kind);
+        (Response::decode_from(&mut iter, true)?, name)
+    };
+    let name = sanitize_profile_name(tail).ok()?;
+    Some((curve, name))
 }
 
 #[test]
@@ -310,34 +445,55 @@ fn tablet_settings_are_bounded_and_round_trip() {
         Response::Linear,
         Response::Firm,
         Response::Fixed,
-        Response::Custom(Curve {
-            midpoint: 60,
-            full: 50,
-        }),
+        Response::Custom(Curve::checked(60, 50).unwrap()),
     ] {
         let settings = TabletSettings {
             touch: TouchMode::Draw,
             curve,
             rotate: false,
+            active_profile: None,
+            profiles: Vec::new(),
         };
-        assert_eq!(TabletSettings::decode(&settings.encode()), Some(settings));
+        assert_eq!(
+            TabletSettings::decode(&settings.encode()),
+            Some(settings.clone())
+        );
         let Moved { pressure, .. } = settings.adjust(Moved {
             point: (0., 0.).into(),
             pressure: 0.25,
         }) else {
             unreachable!()
         };
-        assert_eq!(
-            pressure,
-            match curve {
-                Response::Soft => 0.5,
-                Response::Linear => 0.25,
-                Response::Firm => 0.0625,
-                Response::Fixed => 1.,
-                Response::Custom(_) => 0.6,
-            }
+        assert!(
+            (pressure
+                - match curve {
+                    Response::Soft => 0.5,
+                    Response::Linear => 0.25,
+                    Response::Firm => 0.0625,
+                    Response::Fixed => 1.,
+                    Response::Custom(_) => 0.6,
+                })
+            .abs()
+                < 1e-6
         );
     }
+
+    // Named profiles with spaces and multi-point curves round-trip through tablet-3.
+    let mut named = TabletSettings::default();
+    let mut curve = Curve::linear();
+    curve.add_point(25, 42).unwrap();
+    curve.add_point(75, 88).unwrap();
+    named.curve = Response::Custom(curve);
+    named.save_profile("Fine Lineart").unwrap();
+    named.curve = Response::Soft;
+    named.save_profile("Soft Sketch").unwrap();
+    named.select_profile("Fine Lineart");
+    assert_eq!(TabletSettings::decode(&named.encode()), Some(named.clone()));
+
+    // Legacy tablet-2 custom curves still decode cleanly.
+    let legacy = TabletSettings::decode("tablet-2 Draw Custom 60 50 false").unwrap();
+    assert!((legacy.curve.map(0.25) - 0.6).abs() < 1e-6);
+
     assert!(TabletSettings::decode("tablet-1 Draw Linear false garbage").is_none());
     assert!(TabletSettings::decode("tablet-2 Draw Custom 95 0 false").is_none());
 }

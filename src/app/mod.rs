@@ -112,6 +112,7 @@ pub struct App {
     editor: EditorScreen,
     config: EditorConfig,
     page: Page,
+    previous_page: Page,
     form: NewDocumentForm,
     frame: FrameForm,
     overlay: Overlay,
@@ -163,6 +164,7 @@ impl App {
             editor,
             config: EditorConfig::default(),
             page: Page::Canvas,
+            previous_page: Page::Canvas,
             display: DisplaySettings::default(),
             frame: Default::default(),
             form: NewDocumentForm {
