@@ -43,13 +43,14 @@ impl App {
                 return;
             }
         }
+        let stylus = self.pen.stylus;
         let editor = self.drawing_editor();
         let before = editor.session.revision();
         let marking = matches!(
             editor.tool(),
             Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
         );
-        if let Err(error) = editor.handle(action) {
+        if let Err(error) = editor.handle_with_stylus(action, stylus) {
             self.notice = error.into()
         } else if marking && editor.session.revision() != before {
             if practice && let Some(p) = self.practice.as_mut() {
@@ -64,6 +65,7 @@ impl App {
             AppEvents::FocusChanged(false) => {
                 self.layer_drag = None;
                 self.layer_ui.close_blend();
+                self.hint = None;
                 self.prefix.clear();
                 self.picking_layer = false;
                 self.held_key = None;
@@ -90,8 +92,13 @@ impl App {
             return false;
         }
         self.pen.cancel_tap();
+        self.hint = None;
         if self.layer_ui.blend_open && e.key == Key::Named(NamedKey::Escape) {
             self.layer_ui.close_blend();
+            return true;
+        }
+        if self.layer_ui.brushes_open && e.key == Key::Named(NamedKey::Escape) {
+            self.layer_ui.brushes_open = false;
             return true;
         }
         if self.layer_drag.is_some() {

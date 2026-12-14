@@ -4,7 +4,7 @@ use xilem::kurbo::{BezPath, Point, Rect, Vec2};
 
 use crate::{
     app::widgets::PointerAreaAction,
-    brush::Sample,
+    brush::{Sample, Stylus},
     document::MAX_PATH_POINTS,
     editor::{Selection, Tool},
 };
@@ -95,15 +95,28 @@ impl EditorScreen {
         Ok(true)
     }
 
+    #[cfg(test)]
     pub fn handle(&mut self, event: PointerAreaAction) -> Result<(), &'static str> {
+        self.handle_with_stylus(event, Stylus::default())
+    }
+
+    pub fn handle_with_stylus(
+        &mut self,
+        event: PointerAreaAction,
+        stylus: Stylus,
+    ) -> Result<(), &'static str> {
         use PointerAreaAction::*;
+        let doc_stylus = Stylus {
+            azimuth: self.canvas.document_azimuth(stylus.azimuth),
+            ..stylus
+        };
         match event {
             PanPressed { point } if !self.busy() => self.gesture = Gesture::Pan(point),
             Pressed { point, pressure } if !self.busy() => {
-                self.gesture = self.press(point, pressure)?
+                self.gesture = self.press(point, pressure, doc_stylus)?
             }
-            Moved { point, pressure } => self.drag(point, pressure, false)?,
-            Released { point, pressure } => self.drag(point, pressure, true)?,
+            Moved { point, pressure } => self.drag(point, pressure, doc_stylus, false)?,
+            Released { point, pressure } => self.drag(point, pressure, doc_stylus, true)?,
             Navigate {
                 anchor,
                 delta,
@@ -126,7 +139,12 @@ impl EditorScreen {
         Ok(())
     }
 
-    fn press(&mut self, point: Point, pressure: f64) -> Result<Gesture, &'static str> {
+    fn press(
+        &mut self,
+        point: Point,
+        pressure: f64,
+        stylus: Stylus,
+    ) -> Result<Gesture, &'static str> {
         let at = self.canvas.document_point(point);
         let inside = self.session.document.paint_bounds().contains(at);
         let layer = self.session.current_layer();
@@ -187,8 +205,10 @@ impl EditorScreen {
             }
             Tool::Brush if layer.is_vector() => Ok(Gesture::Ink(vec![at])),
             Tool::Brush | Tool::Eraser => {
-                self.session
-                    .begin_at_scale(at, pressure, self.canvas.viewport.zoom())?;
+                self.session.begin_sample(
+                    Sample::with_stylus(at, pressure, stylus),
+                    self.canvas.viewport.zoom(),
+                )?;
                 Ok(Gesture::Idle)
             }
         }
@@ -211,7 +231,13 @@ impl EditorScreen {
         }
     }
 
-    fn drag(&mut self, point: Point, pressure: f64, end: bool) -> Result<(), &'static str> {
+    fn drag(
+        &mut self,
+        point: Point,
+        pressure: f64,
+        stylus: Stylus,
+        end: bool,
+    ) -> Result<(), &'static str> {
         use Gesture::*;
         let at = self.canvas.document_point(point);
         let bounds = self.session.document.paint_bounds();
@@ -262,15 +288,9 @@ impl EditorScreen {
                 let target = if end {
                     at
                 } else {
-                    let next = Sample {
-                        position: at,
-                        pressure,
-                    };
+                    let next = Sample::with_stylus(at, pressure, stylus);
                     next.stabilized(
-                        Sample {
-                            position: last,
-                            pressure,
-                        },
+                        Sample::at(last, pressure),
                         self.session.brush.smoothing,
                         zoom,
                     )
@@ -294,7 +314,8 @@ impl EditorScreen {
                 }
             }
             Idle => {
-                self.session.input(at, pressure, end)?;
+                self.session
+                    .input_sample(Sample::with_stylus(at, pressure, stylus), end)?;
                 if end {
                     self.session.finish()
                 }

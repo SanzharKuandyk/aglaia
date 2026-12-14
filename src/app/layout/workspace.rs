@@ -25,6 +25,26 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 .padding(8.px())
                 .alignment(at)
         });
+    let brushes = (app.layer_ui.brushes_open && !app.focus_mode && !locked(app)).then(|| {
+        sized_box(studio::grid(app))
+            .dims((Dim::MaxContent, Dim::MaxContent))
+            .padding(8.px())
+            .alignment(if layout.left {
+                UnitPoint::TOP_RIGHT
+            } else {
+                UnitPoint::TOP_LEFT
+            })
+    });
+    let rendering = (visible && app.layer_ui.blend_open && !locked(app)).then(|| {
+        sized_box(blend::menu(app))
+            .dims((Dim::MaxContent, Dim::MaxContent))
+            .padding(8.px())
+            .alignment(if layout.left {
+                UnitPoint::BOTTOM_LEFT
+            } else {
+                UnitPoint::BOTTOM_RIGHT
+            })
+    });
     let center = flex_col((
         (!app.focus_mode).then(|| context(app)),
         (!app.focus_mode).then(|| {
@@ -42,6 +62,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 app.layer_ui.value_check,
             ),
             reference,
+            brushes,
+            rendering,
         ))
         .flex(1.),
     ))
@@ -82,18 +104,29 @@ fn divider() -> impl WidgetView<App> {
 }
 
 fn tools(app: &App) -> impl WidgetView<App> + use<> {
-    let tool = |cmd: Command, tool, glyph| {
+    let key = |cmd: Command| app.keys.binding(cmd).chord.clone();
+    let tool = |cmd: Command, tool, glyph, desc: &'static str| {
         let on = app.editor.tool() == tool
             || (tool == Tool::Line && matches!(app.editor.tool(), Tool::Rectangle | Tool::Ellipse));
-        button(
-            sized_box(icons::symbol(glyph, cmd.tool_label(), on)).dims(18.px()),
-            move |a: &mut App| a.dispatch(cmd),
+        let chord = key(cmd);
+        let detail = if chord.is_empty() {
+            desc.to_owned()
+        } else {
+            format!("{chord} · {desc}")
+        };
+        hinted(
+            button(
+                sized_box(icons::symbol(glyph, cmd.tool_label(), on)).dims(18.px()),
+                move |a: &mut App| a.dispatch(cmd),
+            )
+            .dims(32.px())
+            .padding(7.px())
+            .background_color(if on { selected_bg() } else { panel_bg() })
+            .border_width(0.px())
+            .corner_radius(6.px()),
+            cmd.tool_label(),
+            detail,
         )
-        .dims(32.px())
-        .padding(7.px())
-        .background_color(if on { selected_bg() } else { panel_bg() })
-        .border_width(0.px())
-        .corner_radius(6.px())
     };
     let swatch = |[r, g, b, _]: [u8; 4], at| {
         sized_box(label(" "))
@@ -103,36 +136,68 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
             .corner_radius(5.px())
             .alignment(at)
     };
-    let ink = button(
-        sized_box(zstack((
-            swatch(app.secondary, UnitPoint::BOTTOM_RIGHT),
-            swatch(app.editor.session.brush.ink, UnitPoint::TOP_LEFT),
-        )))
-        .dims(32.px()),
-        |a: &mut App| a.dispatch(Colors),
-    )
-    .padding(0.px())
-    .border_width(0.px())
-    .background_color(panel_bg());
+    let ink = hinted(
+        button(
+            sized_box(zstack((
+                swatch(app.secondary, UnitPoint::BOTTOM_RIGHT),
+                swatch(app.editor.session.brush.ink, UnitPoint::TOP_LEFT),
+            )))
+            .dims(32.px()),
+            |a: &mut App| a.dispatch(Colors),
+        )
+        .padding(0.px())
+        .border_width(0.px())
+        .background_color(panel_bg()),
+        "Color mixer",
+        format!("{} · Pick shades and light variants", key(Colors)),
+    );
     flex_col((
         vec![
-            tool(Brush, Tool::Brush, Icon::Brush),
-            tool(Eraser, Tool::Eraser, Icon::Eraser),
+            tool(Brush, Tool::Brush, Icon::Brush, "Paint with active brush"),
+            tool(
+                Eraser,
+                Tool::Eraser,
+                Icon::Eraser,
+                "Erase pixels or vector paths",
+            ),
         ],
         divider(),
-        tool(Line, Tool::Line, Icon::Line),
-        tool(Fill, Tool::Fill, Icon::Fill),
-        tool(Picker, Tool::Picker, Icon::Picker),
-        tool(Select, Tool::Select, Icon::Select),
-        tool(Object, Tool::Object, Icon::Object),
-        tool(Lasso, Tool::Lasso, Icon::Lasso),
+        tool(Line, Tool::Line, Icon::Line, "Straight lines and shapes"),
+        tool(Fill, Tool::Fill, Icon::Fill, "Fill enclosed region"),
+        tool(
+            Picker,
+            Tool::Picker,
+            Icon::Picker,
+            "Sample color from canvas",
+        ),
+        tool(Select, Tool::Select, Icon::Select, "Rectangular selection"),
+        tool(
+            Object,
+            Tool::Object,
+            Icon::Object,
+            "Move or transform images & paths",
+        ),
+        tool(Lasso, Tool::Lasso, Icon::Lasso, "Freehand selection"),
         divider(),
-        tool(Hand, Tool::Hand, Icon::Hand),
-        tool(Rotate, Tool::Rotate, Icon::Rotate),
+        tool(Hand, Tool::Hand, Icon::Hand, "Pan across the canvas"),
+        tool(Rotate, Tool::Rotate, Icon::Rotate, "Rotate canvas view"),
         divider(),
-        icon(Icon::Grid, "Brush library", false, |a| a.dispatch(Brushes)),
+        hinted(
+            icon(
+                Icon::Grid,
+                "Brush library",
+                app.layer_ui.brushes_open,
+                |a| a.dispatch(Brushes),
+            ),
+            "Brush library",
+            format!("{} · Browse and switch brushes", key(Brushes)),
+        ),
         ink,
-        icon(Icon::Swap, "Swap colors", false, |a| a.dispatch(Swap)),
+        hinted(
+            icon(Icon::Swap, "Swap colors", false, |a| a.dispatch(Swap)),
+            "Swap colors",
+            format!("{} · Switch primary and secondary ink", key(Swap)),
+        ),
         FlexSpacer::Flex(1.),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)

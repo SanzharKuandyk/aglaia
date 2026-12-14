@@ -38,6 +38,7 @@ fn render_workspace_offscreen() {
         for name in [
             "editor",
             "blend",
+            "brushes",
             "drag-layer",
             "close",
             "layout",
@@ -65,6 +66,11 @@ fn render_workspace_offscreen() {
             app.overlay = Overlay::None;
             app.layer_ui.blend_open = name == "blend";
             app.layer_ui.blend_preview = None;
+            app.layer_ui.brushes_open = name == "brushes";
+            if app.layer_ui.brushes_open {
+                app.shelf.open();
+                app.previews.prepare(&app.shelf);
+            }
             match name {
                 "save-project" => app.dispatch(super::Save),
                 "library" => app.dispatch(super::Library),

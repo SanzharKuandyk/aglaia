@@ -229,6 +229,18 @@ impl CanvasView {
         self.transform().inverse() * point
     }
 
+    pub fn document_azimuth(&self, screen_azimuth: f64) -> f64 {
+        let dir = Vec2::from_angle(screen_azimuth);
+        let inv = self.transform().inverse();
+        let origin = inv * Point::ORIGIN;
+        let mapped = inv * Point::new(dir.x, dir.y) - origin;
+        if mapped.hypot2() > 1e-12 {
+            mapped.atan2()
+        } else {
+            screen_azimuth
+        }
+    }
+
     pub fn zoom(&mut self, anchor: Point, factor: f64) {
         self.auto_fit = false;
         self.viewport

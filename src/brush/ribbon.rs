@@ -1,5 +1,5 @@
 //! Continuous, direction-following ink. A stroke joins corresponding fibers
-//! instead of rotating a comb of overlapping stamps at every input sample.
+//! along smooth cubic Hermite curves instead of rotating overlapping stamps.
 use xilem::kurbo::{Point, Rect, Vec2};
 
 use super::Quality;
@@ -15,9 +15,9 @@ struct Knot {
 #[derive(Default)]
 pub(crate) struct Ribbon {
     last: Option<Knot>,
-    // A terminal pass only needs links near the pen-up point. Retain geometry
-    // so crossing an earlier part of the stroke preserves the underlying ink.
-    links: Vec<(Knot, Knot)>,
+    // Retain geometry plus previous knot position for smooth Catmull-Rom tangents
+    // and pen-up taper re-evaluation across crossings.
+    links: Vec<(Option<Point>, Knot, Knot)>,
     leg_start: usize,
 }
 
@@ -114,14 +114,19 @@ impl Ribbon {
         }
         let response = (distance / (brush.diameter as f64 * 0.28)).clamp(0.18, 1.);
         axis = (start.axis * (1. - response) + axis * response).normalize();
+        let prev = if self.links.len() > self.leg_start {
+            self.links.last().map(|(_, a, _)| a.sample.position)
+        } else {
+            None
+        };
         let end = Knot {
             sample: to,
             axis,
             length: start.length + distance,
         };
         self.last = Some(end);
-        self.links.push((start, end));
-        draw_link(brush, start, end, bounds, f64::INFINITY, emit);
+        self.links.push((prev, start, end));
+        draw_link(brush, prev, start, end, bounds, f64::INFINITY, emit);
         Ok(())
     }
 
@@ -137,7 +142,7 @@ impl Ribbon {
             .intersect(bounds);
         let width = area.width() as usize;
         let mut mask = vec![0; width * area.height() as usize];
-        for (index, &(a, b)) in self.links.iter().enumerate() {
+        for (index, &(prev, a, b)) in self.links.iter().enumerate() {
             let margin = brush.diameter as f64 * 0.5 + 2.;
             if Rect::from_points(a.sample.position, b.sample.position)
                 .inflate(margin, margin)
@@ -152,7 +157,7 @@ impl Ribbon {
             } else {
                 f64::INFINITY
             };
-            draw_link(brush, a, b, area, finish, &mut |y, x, row| {
+            draw_link(brush, prev, a, b, area, finish, &mut |y, x, row| {
                 let i = (y - area.y0 as i32) as usize * width + (x - area.x0 as i32) as usize;
                 for (dst, &src) in mask[i..].iter_mut().zip(row) {
                     *dst = (*dst).max(src)
@@ -179,8 +184,22 @@ fn fade_length(brush: Brush) -> f64 {
     (brush.diameter as f64 * 2.2).clamp(14., 72.)
 }
 
+fn hermite(p0: Point, m0: Vec2, p1: Point, m1: Vec2, t: f64) -> Point {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2. * t3 - 3. * t2 + 1.;
+    let h10 = t3 - 2. * t2 + t;
+    let h01 = -2. * t3 + 3. * t2;
+    let h11 = t3 - t2;
+    Point::new(
+        h00 * p0.x + h10 * m0.x + h01 * p1.x + h11 * m1.x,
+        h00 * p0.y + h10 * m0.y + h01 * p1.y + h11 * m1.y,
+    )
+}
+
 fn draw_link(
     brush: Brush,
+    prev: Option<Point>,
     a: Knot,
     b: Knot,
     bounds: Rect,
@@ -189,17 +208,43 @@ fn draw_link(
 ) {
     let span = b.length - a.length;
     let resolution = match brush.quality {
-        Quality::Fast => 24.,
-        Quality::Balanced => 12.,
-        Quality::Fine => 6.,
+        Quality::Fast => 20.,
+        Quality::Balanced => 10.,
+        Quality::Fine => 5.,
     };
-    let steps = (span / resolution).ceil() as usize;
+    let chord = b.sample.position - a.sample.position;
+    let chord_len = chord.hypot();
+    let m0 = prev.map_or(chord, |p| {
+        // Follow incoming direction on smooth bends; pivot cleanly on sharp reversals.
+        let incoming = a.sample.position - p;
+        let in_len = incoming.hypot();
+        if in_len <= 1e-6 || chord_len <= 1e-6 {
+            return chord;
+        }
+        let cos = (incoming.dot(chord) / (in_len * chord_len)).clamp(-1., 1.);
+        if cos <= 0. {
+            return chord;
+        }
+        let blended = incoming / in_len + chord / chord_len;
+        if blended.hypot2() <= 1e-9 {
+            return chord;
+        }
+        let tangent = blended.normalize() * chord_len;
+        chord + (tangent - chord) * (cos * 0.75)
+    });
+    let bend = (m0 - chord).hypot();
+    let min_steps = if bend > 0.75 { 3 } else { 1 };
+    let steps = ((span / resolution).ceil() as usize).max(min_steps);
     let envelope = |t: f64| {
         let pressure =
             (a.sample.pressure + (b.sample.pressure - a.sample.pressure) * t).clamp(0., 1.);
-        let radius = (brush.diameter as f64 * 0.5)
-            * (1. - brush.sensitivity as f64 / 100. * (1. - pressure));
-        let center = a.sample.position.lerp(b.sample.position, t);
+        let velocity = (a.sample.velocity + (b.sample.velocity - a.sample.velocity) * t).max(0.);
+        let radius = brush.radius(pressure, velocity);
+        let center = if prev.is_some() && bend > 0.2 {
+            hermite(a.sample.position, m0, b.sample.position, chord, t)
+        } else {
+            a.sample.position.lerp(b.sample.position, t)
+        };
         let axis = a.axis + (b.axis - a.axis) * t;
         (center, axis, radius)
     };
@@ -255,7 +300,11 @@ impl Segment {
         if rect.area() == 0. {
             return;
         }
-        let mut row = [0u8; 288];
+        // Wide directional brushes up to TOOL_DIAMETER plus half-pixel rounding.
+        let mut row = [0u8; *crate::config::TOOL_DIAMETER.end() as usize + 64];
+        if rect.width() as usize > row.len() {
+            return;
+        }
         let softness = 1. - brush.hardness as f64 / 100.;
         let gain = self.opacity * brush.opacity as f64 * 2.55;
         let taper = fade_length(brush);
@@ -282,5 +331,45 @@ impl Segment {
             }
             emit(y, rect.x0 as i32, span)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_bends_curve_outside_straight_chord() {
+        let brush = Brush {
+            tip: Tip::Flick,
+            diameter: 8,
+            ..Brush::default()
+        };
+        let bounds = Rect::new(0., 0., 128., 128.);
+        let mut ribbon = Ribbon::default();
+        let mut grid = [0u8; 128 * 128];
+        let mut paint = |y: i32, x: i32, row: &[u8]| {
+            for (i, &v) in row.iter().enumerate() {
+                let idx = y as usize * 128 + (x as usize + i);
+                grid[idx] = grid[idx].max(v);
+            }
+        };
+        ribbon
+            .extend(brush, Sample::at((16., 40.).into(), 1.), bounds, &mut paint)
+            .unwrap();
+        ribbon
+            .extend(brush, Sample::at((56., 40.).into(), 1.), bounds, &mut paint)
+            .unwrap();
+        ribbon
+            .extend(brush, Sample::at((88., 72.).into(), 1.), bounds, &mut paint)
+            .unwrap();
+        // Along the curved arc from (56,40) -> (88,72), incoming horizontal tangent
+        // keeps the stroke above the straight diagonal midpoint (72, 56).
+        let straight_top = grid[49 * 128 + 72];
+        let straight_bottom = grid[63 * 128 + 72];
+        assert!(
+            straight_top > straight_bottom,
+            "expected Hermite curve to bow toward incoming tangent: top={straight_top}, bottom={straight_bottom}"
+        );
     }
 }

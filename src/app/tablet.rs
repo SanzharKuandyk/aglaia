@@ -5,7 +5,10 @@ use std::mem;
 use xilem::kurbo::Point;
 use xilem::masonry::core::PointerType;
 
-use crate::{brush::Sample, editor::Tool};
+use crate::{
+    brush::{Sample, Stylus},
+    editor::Tool,
+};
 
 use super::{App, Overlay, Page, widgets::PointerAreaAction};
 
@@ -18,6 +21,7 @@ pub(super) struct PenInput {
     pub settings: TabletSettings,
     pub draft: TabletSettings,
     pub source: Option<PointerType>,
+    pub stylus: Stylus,
     changed: bool,
     pending_tap: Option<(Point, f64)>,
     eraser: Option<PenEraser>,
@@ -75,6 +79,7 @@ impl App {
             return false;
         }
         let curve = self.pen.settings.curve;
+        let stylus = self.pen.stylus;
         let editor = self.drawing_editor();
         if !editor.session.drawing() {
             return match editor.selection_motion(events) {
@@ -86,14 +91,19 @@ impl App {
                 }
             };
         }
+        let doc_stylus = Stylus {
+            azimuth: editor.canvas.document_azimuth(stylus.azimuth),
+            ..stylus
+        };
         let samples = events.iter().map(|event| {
             let PointerAreaAction::Moved { point, pressure } = *event else {
                 unreachable!()
             };
-            Sample {
-                position: editor.canvas.document_point(point),
-                pressure: curve.map(pressure),
-            }
+            Sample::with_stylus(
+                editor.canvas.document_point(point),
+                curve.map(pressure),
+                doc_stylus,
+            )
         });
         if let Err(error) = editor.session.input_packet(samples) {
             self.notice = error.into();
@@ -102,6 +112,7 @@ impl App {
     }
 
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
+        self.hint = None;
         if self.layer_ui.blend_open
             && matches!(
                 action,

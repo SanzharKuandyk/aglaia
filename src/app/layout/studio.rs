@@ -74,6 +74,26 @@ fn sample(brush: Brush) -> Document {
     );
     let travel = SAMPLE_SIZE.width - 2. * END_PADDING;
     let center = SAMPLE_SIZE.height / 2.;
+    // Seed soft color pools behind wet / blender brushes so their mixing shows on the card.
+    if brush.is_wet() {
+        let mut seed = Brush {
+            tip: Tip::Air,
+            diameter: 56,
+            opacity: 85,
+            hardness: 15,
+            ink: [110, 148, 212, 255],
+            ..Brush::default()
+        };
+        s.brush = seed;
+        let _ = s.begin_pressure((END_PADDING + travel * 0.22, center).into(), 1.);
+        let _ = s.extend_pressure((END_PADDING + travel * 0.42, center).into(), 1.);
+        s.finish_sample();
+        seed.ink = [226, 134, 118, 255];
+        s.brush = seed;
+        let _ = s.begin_pressure((END_PADDING + travel * 0.56, center).into(), 1.);
+        let _ = s.extend_pressure((END_PADDING + travel * 0.78, center).into(), 1.);
+        s.finish_sample();
+    }
     s.brush = brush;
     for i in 0..=SAMPLE_STEPS {
         let t = i as f64 / SAMPLE_STEPS as f64;
@@ -137,6 +157,8 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         (Tip::Wash, "Wash"),
         (Tip::Flat, "Flat"),
         (Tip::Air, "Air"),
+        (Tip::Bristle, "Bristle"),
+        (Tip::Blender, "Blend"),
         (Tip::Pastel, "Pastel"),
         (Tip::Rake, "Rake"),
         (Tip::Lock, "Lock"),
@@ -145,7 +167,7 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         (Tip::Flick, "Flick"),
     ];
     let tips = tips
-        .chunks(6)
+        .chunks(7)
         .map(|row| {
             flex_row(
                 row.iter()
@@ -207,28 +229,73 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                     .corner_radius(8.px())
                     .boxed()
             },
-            parameter("Size", brush.diameter, 1, *TOOL_DIAMETER.end(), |b, v| {
-                b.diameter = v
+            flex_row((
+                parameter("Size", brush.diameter, 1, *TOOL_DIAMETER.end(), |b, v| {
+                    b.diameter = v
+                })
+                .flex(1.),
+                parameter("Hardness", brush.hardness as u32, 0, 100, |b, v| {
+                    b.hardness = v as u8
+                })
+                .flex(1.),
+            ))
+            .gap(10.px()),
+            flex_row((
+                parameter("Opacity", brush.opacity as u32, 1, 100, |b, v| {
+                    b.opacity = v as u8
+                })
+                .flex(1.),
+                parameter("Flow", brush.flow as u32, 1, 100, |b, v| b.flow = v as u8).flex(1.),
+            ))
+            .gap(10.px()),
+            flex_row((
+                parameter("Wet mix", brush.wet as u32, 0, 100, |b, v| b.wet = v as u8).flex(1.),
+                parameter("Grain", brush.grain as u32, 0, 100, |b, v| {
+                    b.grain = v as u8
+                })
+                .flex(1.),
+            ))
+            .gap(10.px()),
+            flex_row((
+                parameter("Size press.", brush.sensitivity as u32, 0, 100, |b, v| {
+                    b.sensitivity = v as u8
+                })
+                .flex(1.),
+                parameter(
+                    "Op. press.",
+                    brush.opacity_pressure as u32,
+                    0,
+                    100,
+                    |b, v| b.opacity_pressure = v as u8,
+                )
+                .flex(1.),
+            ))
+            .gap(10.px()),
+            flex_row((
+                parameter("Tilt", brush.tilt_shading as u32, 0, 100, |b, v| {
+                    b.tilt_shading = v as u8
+                })
+                .flex(1.),
+                parameter("Velocity", brush.velocity_taper as u32, 0, 100, |b, v| {
+                    b.velocity_taper = v as u8
+                })
+                .flex(1.),
+            ))
+            .gap(10.px()),
+            flex_row((
+                parameter("Scatter", brush.scatter as u32, 0, 100, |b, v| {
+                    b.scatter = v as u8
+                })
+                .flex(1.),
+                parameter("Color jitter", brush.jitter as u32, 0, 100, |b, v| {
+                    b.jitter = v as u8
+                })
+                .flex(1.),
+            ))
+            .gap(10.px()),
+            parameter("Smoothing", brush.smoothing as u32, 0, 100, |b, v| {
+                b.smoothing = v as u8
             }),
-            parameter("Opacity", brush.opacity as u32, 1, 100, |b, v| {
-                b.opacity = v as u8
-            }),
-            parameter("Hardness", brush.hardness as u32, 0, 100, |b, v| {
-                b.hardness = v as u8
-            }),
-            parameter("Pressure", brush.sensitivity as u32, 0, 100, |b, v| {
-                b.sensitivity = v as u8
-            }),
-            parameter("Grain", brush.grain as u32, 0, 100, |b, v| {
-                b.grain = v as u8
-            }),
-            parameter(
-                "Stroke smoothing",
-                brush.smoothing as u32,
-                0,
-                100,
-                |b, v| b.smoothing = v as u8,
-            ),
             flex_row(quality).gap(6.px()),
             label(app.notice.clone()).text_size(13.).color(accent()),
             flex_row((

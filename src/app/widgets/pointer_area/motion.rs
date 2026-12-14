@@ -7,7 +7,10 @@ use std::{
 
 use xilem::masonry::core::EventCtx;
 
-use crate::config::{Desktop, Profile};
+use crate::{
+    brush::Stylus,
+    config::{Desktop, Profile},
+};
 
 use super::{PointerAreaAction, PointerPacket};
 
@@ -16,6 +19,7 @@ pub(super) type Motion = MotionBatch<{ Desktop::MOTION_CAPACITY }, { Desktop::MO
 #[derive(Default)]
 pub(super) struct MotionBatch<const CAPACITY: usize, const INTERVAL_US: u64> {
     pending: Vec<PointerAreaAction>,
+    stylus: Stylus,
     last_send: Option<Instant>,
 }
 
@@ -25,6 +29,16 @@ impl<const CAPACITY: usize, const INTERVAL_US: u64> MotionBatch<CAPACITY, INTERV
     const INTERVAL: Duration = Duration::from_micros(INTERVAL_US);
 
     pub(super) fn push(&mut self, ctx: &mut EventCtx<'_>, sample: PointerAreaAction) {
+        self.push_with_stylus(ctx, sample, self.stylus);
+    }
+
+    pub(super) fn push_with_stylus(
+        &mut self,
+        ctx: &mut EventCtx<'_>,
+        sample: PointerAreaAction,
+        stylus: Stylus,
+    ) {
+        self.stylus = stylus;
         if self.enqueue(sample, Instant::now()) {
             self.flush(ctx);
         } else if self.pending.len() == 1 {
@@ -55,10 +69,14 @@ impl<const CAPACITY: usize, const INTERVAL_US: u64> MotionBatch<CAPACITY, INTERV
     }
 
     pub(super) fn take(&mut self) -> Option<PointerPacket> {
+        let stylus = self.stylus;
         match self.pending.len() {
             0 => None,
-            1 => self.pending.pop().map(PointerPacket::Single),
-            _ => Some(PointerPacket::Motion(mem::take(&mut self.pending))),
+            1 => self
+                .pending
+                .pop()
+                .map(|action| PointerPacket::Single(action, stylus)),
+            _ => Some(PointerPacket::Motion(mem::take(&mut self.pending), stylus)),
         }
     }
 
@@ -86,11 +104,11 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
     let mut motion = Motion::default();
     let start = Instant::now();
     assert!(motion.enqueue(sample(0.1), start));
-    assert!(matches!(motion.take(), Some(PointerPacket::Single(_))));
+    assert!(matches!(motion.take(), Some(PointerPacket::Single(..))));
     assert!(!motion.enqueue(sample(0.9), start));
     assert!(!motion.enqueue(sample(0.3), start));
     assert!(motion.enqueue(sample(0.6), start + Motion::INTERVAL));
-    let Some(PointerPacket::Motion(packet)) = motion.take() else {
+    let Some(PointerPacket::Motion(packet, _)) = motion.take() else {
         panic!("missing pressure samples");
     };
     let pressures: Vec<_> = packet

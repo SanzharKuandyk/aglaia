@@ -10,12 +10,15 @@ use xilem::{
     style::Style,
     view::{
         FlexExt, FlexSpacer, ZStackExt, button, flex_col, flex_row, label, portal, resize_observer,
-        sized_box, zstack,
+        sized_box, transformed, zstack,
     },
 };
 
 use crate::{
-    app::widgets::backdrop::Backdrop,
+    app::widgets::{
+        backdrop::Backdrop,
+        hint::{ActiveHint, Hint, Passive},
+    },
     config::Command::{self, *},
     editor::Tool,
     workspace::Location,
@@ -75,6 +78,56 @@ pub(super) const PALETTE: [[u8; 3]; 7] = [
     [212, 139, 203],
     [255, 255, 255],
 ];
+
+pub(super) fn hinted<V: WidgetView<App>>(
+    view: V,
+    title: &'static str,
+    detail: impl Into<String>,
+) -> impl WidgetView<App> {
+    Hint {
+        child: view,
+        title,
+        detail: detail.into(),
+    }
+}
+
+fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64, f64)) {
+    let estimated_w = 196.;
+    let estimated_h = if hint.detail.is_empty() { 30. } else { 46. };
+    let anchor = hint.anchor;
+    let (mut x, mut y) = if anchor.x0 < 56. {
+        (anchor.x1 + 8., anchor.y0)
+    } else if anchor.y0 < 76. {
+        (anchor.center().x - estimated_w * 0.5, anchor.y1 + 6.)
+    } else if anchor.y1 > app.window_height - 84. {
+        (
+            anchor.center().x - estimated_w * 0.5,
+            anchor.y0 - estimated_h - 6.,
+        )
+    } else if anchor.x0 > app.window_width * 0.55 {
+        (anchor.x0 - estimated_w - 8., anchor.y0)
+    } else {
+        (anchor.x1 + 8., anchor.y0)
+    };
+    x = x.clamp(8., (app.window_width - estimated_w - 8.).max(8.));
+    y = y.clamp(8., (app.window_height - estimated_h - 8.).max(8.));
+    let has_detail = !hint.detail.is_empty();
+    let card = flex_col((
+        label(hint.title).text_size(12.).color(FG),
+        has_detail.then(|| label(hint.detail.clone()).text_size(11.).color(MUTED)),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .gap(2.px())
+    .padding(Padding::from_vh(5.px(), 9.px()))
+    .background_color(raised_bg())
+    .border(hairline(), 1.px())
+    .corner_radius(7.px())
+    .box_shadow(floating_shadow());
+    (
+        Passive(sized_box(card).dims((Dim::MaxContent, Dim::MaxContent))),
+        (x, y),
+    )
+}
 
 pub(super) fn control(
     text: impl Into<String>,
@@ -163,7 +216,6 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
             .practice
             .as_ref()
             .map(|p| training::save(app, p).boxed()),
-        Overlay::Brushes => Some(studio::grid(app).boxed()),
         Overlay::Tablet => Some(tablet::content(app).boxed()),
         Overlay::Colors => Some(mixer::content(app).boxed()),
         Overlay::Reference => Some(super::reference::dialog_view(app).boxed()),
@@ -258,6 +310,16 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
                 covered: modal,
             },
             toast,
+            (!modal)
+                .then(|| {
+                    app.hint.as_ref().map(|h| {
+                        let (view, offset) = tooltip(app, h);
+                        transformed(view)
+                            .translate(offset)
+                            .alignment(UnitPoint::TOP_LEFT)
+                    })
+                })
+                .flatten(),
             dim,
             overlay,
         )),
@@ -330,7 +392,13 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     flex_row((
         pages,
         (app.page != Page::Training).then(|| tab("Files", false, Library)),
-        drawing.then(|| icon(Icon::Save, "Save", false, |a| a.dispatch(Save))),
+        drawing.then(|| {
+            hinted(
+                icon(Icon::Save, "Save", false, |a| a.dispatch(Save)),
+                "Save",
+                "Ctrl+S · Save current draft",
+            )
+        }),
         FlexSpacer::Flex(1.),
         drawing.then(|| {
             flex_row((
@@ -367,37 +435,62 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             }
         }),
         (drawing && !app.narrow).then(|| {
-            icon(
-                Icon::Value,
-                "Grayscale value check",
-                app.layer_ui.value_check,
-                |a| a.dispatch(ValueCheck),
+            hinted(
+                icon(
+                    Icon::Value,
+                    "Grayscale value check",
+                    app.layer_ui.value_check,
+                    |a| a.dispatch(ValueCheck),
+                ),
+                "Value check",
+                ", U · View canvas luminance in grayscale",
             )
         }),
         (drawing && !app.narrow).then(|| {
-            icon(Icon::Reference, "Reference", app.reference.visible, |a| {
-                a.dispatch(ToggleReference)
-            })
+            hinted(
+                icon(Icon::Reference, "Reference", app.reference.visible, |a| {
+                    a.dispatch(ToggleReference)
+                }),
+                "Reference",
+                ", R · Toggle floating reference image",
+            )
         }),
-        icon(Icon::Keyboard, "Quick keys", false, |a| {
-            a.dispatch(QuickKeys)
-        }),
+        hinted(
+            icon(Icon::Keyboard, "Quick keys", false, |a| {
+                a.dispatch(QuickKeys)
+            }),
+            "Quick keys",
+            "Ctrl+K · Search shortcuts and macros",
+        ),
         (!drawing || !app.narrow).then(|| {
             if drawing {
-                icon(Icon::Settings, "Settings", false, |a| a.dispatch(Settings)).boxed()
+                hinted(
+                    icon(Icon::Settings, "Settings", false, |a| a.dispatch(Settings)),
+                    "Settings",
+                    "Ctrl+, · Theme, display and startup",
+                )
+                .boxed()
             } else {
                 tab("Settings", app.page == Page::Settings, Settings).boxed()
             }
         }),
         drawing.then(|| {
-            icon(Icon::Focus, "Focus mode", app.focus_mode, |a| {
-                a.dispatch(Focus)
-            })
+            hinted(
+                icon(Icon::Focus, "Focus mode", app.focus_mode, |a| {
+                    a.dispatch(Focus)
+                }),
+                "Focus mode",
+                "Tab · Hide panels for full canvas",
+            )
         }),
         (drawing && !app.focus_mode).then(|| {
-            icon(Icon::Panel, "Dock", app.show_inspector, |a| {
-                a.dispatch(Panel)
-            })
+            hinted(
+                icon(Icon::Panel, "Dock", app.show_inspector, |a| {
+                    a.dispatch(Panel)
+                }),
+                "Dock",
+                "L · Show or hide color, brushes and layers",
+            )
         }),
     ))
     .gap(4.px())

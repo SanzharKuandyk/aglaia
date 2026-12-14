@@ -30,10 +30,7 @@ fn packet_lookahead_matches_each_individual_sample() {
         let mut samples = (0..130)
             .map(|i| {
                 let t = f64::from(i) / 8.;
-                Sample {
-                    position: (112. + t, 115. + t.sin()).into(),
-                    pressure: 1.,
-                }
+                Sample::at((112. + t, 115. + t.sin()).into(), 1.)
             })
             .collect::<Vec<_>>();
         for (x, y, p) in [
@@ -48,10 +45,7 @@ fn packet_lookahead_matches_each_individual_sample() {
             (50., 55., 0.8),
             (80., 59., 0.8),
         ] {
-            samples.push(Sample {
-                position: (x, y).into(),
-                pressure: p,
-            });
+            samples.push(Sample::at((x, y).into(), p));
         }
         for packet in samples.chunks(29) {
             for sample in packet {

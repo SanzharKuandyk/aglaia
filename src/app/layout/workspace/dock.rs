@@ -7,7 +7,9 @@ use xilem::{
     masonry::{
         imaging::Painter,
         layout::{AsUnit, UnitPoint},
-        properties::{BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment},
+        properties::{
+            AutoHideScrollBar, BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment,
+        },
     },
     peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat},
     style::Style,
@@ -34,7 +36,7 @@ use crate::{
 use super::super::{layer_drag, panel_drag};
 use super::{
     App, FG, Icon, MUTED, Overlay, SLIDER_HEIGHT, accent, bar_bg, base_bg, blend, color,
-    floating_shadow, hairline, icons, locked, panel_bg, scrub, selected_bg, studio,
+    floating_shadow, hairline, hinted, icons, locked, panel_bg, scrub, selected_bg, studio,
 };
 
 const INSET: f64 = 6.;
@@ -324,7 +326,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             move |a: &mut App| {
                 if !locked(a) {
                     a.dispatch(Brushes);
-                    if matches!(a.overlay, Overlay::Brushes) {
+                    if a.layer_ui.brushes_open {
                         a.shelf.filter(category);
                     }
                 }
@@ -439,12 +441,14 @@ fn row_contents(
     let badge = layer_badge(layer);
     flex_row((
         clipped.then(|| {
-            sized_box(icons::tinted(
-                Icon::Clip,
-                "Clipped to layer below",
-                if selected { accent() } else { MUTED },
-            ))
-            .dims(12.px())
+            sized_box(label(""))
+                .dims((3.px(), 16.px()))
+                .background_color(if selected {
+                    accent()
+                } else {
+                    MUTED.with_alpha(0.6)
+                })
+                .corner_radius(2.px())
         }),
         sized_box(thumbnail(app, layer))
             .dims((30.px(), 20.px()))
@@ -472,7 +476,7 @@ fn row_contents(
         }),
         layer
             .fill_reference
-            .then(|| sized_box(icons::symbol(Icon::Flag, "Fill reference", true)).dims(14.px())),
+            .then(|| sized_box(icons::symbol(Icon::Flag, "Fill reference", true)).dims(13.px())),
         layer.locked.then(lock_mark),
         sized_box(icons::tinted(Icon::Grip, "Drag layer", MUTED)).dims(13.px()),
     ))
@@ -590,11 +594,23 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                 .color(accent())
         }),
         FlexSpacer::Flex(1.),
-        dock_icon(Icon::Copy, "Duplicate layer", false, |a| {
-            a.dispatch(Duplicate)
-        }),
-        dock_icon(Icon::Add, "New layer", false, |a| a.dispatch(LayerMenu)),
-        dock_icon(Icon::Bin, "Delete layer", false, |a| a.dispatch(Delete)),
+        hinted(
+            dock_icon(Icon::Copy, "Duplicate layer", false, |a| {
+                a.dispatch(Duplicate)
+            }),
+            "Duplicate layer",
+            "Ctrl+J",
+        ),
+        hinted(
+            dock_icon(Icon::Add, "New layer", false, |a| a.dispatch(LayerMenu)),
+            "New layer",
+            ", T · Raster, vector, shadow or light",
+        ),
+        hinted(
+            dock_icon(Icon::Bin, "Delete layer", false, |a| a.dispatch(Delete)),
+            "Delete layer",
+            "Delete",
+        ),
     ))
     .gap(if show_count { 5.px() } else { ROW_GAP.px() })
     .height(LAYER_HEADER.px())
@@ -605,50 +621,65 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     flex_col((
         header,
         blend::controls(app),
-        zstack((
-            flex_col((
-                sized_box(
-                    scrub("Opacity", layer.opacity as u32, 0..=100, "%", |a, v| {
-                        if !locked(a) {
-                            a.editor.session.layer_opacity(v as u8);
-                        }
-                    })
-                    .disabled(is_locked)
-                    .height(OPACITY_ROW.px()),
-                ),
-                portal(zstack((
-                    flex_col(rows)
-                        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                        .gap(ROW_GAP.px()),
-                    foreground,
-                )))
-                .constrain_horizontal(true)
-                .flex(1.),
-            ))
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .gap(LAYER_GAP.px()),
-            (app.layer_ui.blend_open && !is_locked)
-                .then(|| sized_box(blend::menu(app)).alignment(UnitPoint::TOP)),
-        ))
+        sized_box(
+            scrub("Opacity", layer.opacity as u32, 0..=100, "%", |a, v| {
+                if !locked(a) {
+                    a.editor.session.layer_opacity(v as u8);
+                }
+            })
+            .disabled(is_locked)
+            .height(OPACITY_ROW.px()),
+        ),
+        portal(zstack((
+            flex_col(rows)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .gap(ROW_GAP.px()),
+            foreground,
+        )))
+        .constrain_horizontal(true)
+        .prop(AutoHideScrollBar(true))
         .flex(1.),
         flex_row((
-            dock_icon(Icon::Up, "Move layer up", false, |a| a.dispatch(Up)),
-            dock_icon(Icon::Down, "Move layer down", false, |a| a.dispatch(Down)),
-            dock_icon(Icon::Edit, "Rename layer", false, |a| a.dispatch(Rename)),
-            layer
-                .image()
-                .is_none()
-                .then(|| dock_icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear))),
+            hinted(
+                dock_icon(Icon::Up, "Move layer up", false, |a| a.dispatch(Up)),
+                "Move layer up",
+                "Ctrl+]",
+            ),
+            hinted(
+                dock_icon(Icon::Down, "Move layer down", false, |a| a.dispatch(Down)),
+                "Move layer down",
+                "Ctrl+[",
+            ),
+            hinted(
+                dock_icon(Icon::Edit, "Rename layer", false, |a| a.dispatch(Rename)),
+                "Rename layer",
+                ", N",
+            ),
+            layer.image().is_none().then(|| {
+                hinted(
+                    dock_icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear)),
+                    "Clear pixels",
+                    "Backspace",
+                )
+            }),
             layer.is_raster().then(|| {
-                dock_icon(
-                    Icon::Alpha,
-                    "Lock transparent pixels",
-                    layer.alpha_locked,
-                    |a| a.dispatch(AlphaLock),
+                hinted(
+                    dock_icon(
+                        Icon::Alpha,
+                        "Lock transparent pixels",
+                        layer.alpha_locked,
+                        |a| a.dispatch(AlphaLock),
+                    ),
+                    "Alpha lock",
+                    ", D · Paint only inside existing pixels",
                 )
             }),
             FlexSpacer::Flex(1.),
-            dock_icon(Icon::Side, "Switch panel side", false, |a| a.dispatch(Dock)),
+            hinted(
+                dock_icon(Icon::Side, "Switch panel side", false, |a| a.dispatch(Dock)),
+                "Switch panel side",
+                ", L · Flip dock left or right",
+            ),
         ))
         .height(CONTROL.px())
         .gap(ROW_GAP.px()),

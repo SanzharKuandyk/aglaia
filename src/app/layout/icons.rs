@@ -42,7 +42,6 @@ pub(super) enum Icon {
     Flag,
     Clip,
     Value,
-    Check,
     Add,
     Bin,
     MoveProject,
@@ -64,9 +63,11 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Self::Flag => "M5 21 V4 Q8 2 12 4 T20 4 V15 Q16 17 12 15 T5 15",
-            Self::Clip => "M6 5 V15 H18 M13 10 L18 15 L13 20",
+            // A base layer line with an arrow clipping down onto it.
+            Self::Clip => "M4 19 H20 M8 4 V13 H16 M13 10 L16 13 L13 16",
+            // Half-shaded circle representing luminance / grayscale inspection.
             Self::Value => {
-                "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 3 V21 M12 7 L16 11 M12 12 L18 18 M12 17 L15 20"
+                "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 3 V21 M12 7 L16 11 M12 12 L18 18"
             }
             Self::Settings => {
                 "M3 6 H8 M12 6 H21 M3 12 H14 M18 12 H21 M3 18 H6 M10 18 H21 M8 4 H12 V8 H8 Z M14 10 H18 V14 H14 Z M6 16 H10 V20 H6 Z"
@@ -118,7 +119,6 @@ impl Icon {
             Self::Lock => "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 V10 M12 15 V17",
             Self::Unlock => "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 M12 15 V17",
             Self::Grip => "M9 5 V6 M15 5 V6 M9 11 V12 M15 11 V12 M9 17 V18 M15 17 V18",
-            Self::Check => "M4 12 L9 17 L20 6",
             Self::ChevronRight => "M9 5 L15 12 L9 19",
             Self::Layers => "M2 8 L12 3 L22 8 L12 13 Z M2 12 L12 17 L22 12 M2 16 L12 21 L22 16",
             Self::MoveProject => {
@@ -248,7 +248,6 @@ mod tests {
             Flag,
             Clip,
             Value,
-            Check,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())
         }

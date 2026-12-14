@@ -100,7 +100,6 @@ enum Overlay {
     Resize,
     Tablet,
     Studio(Brush),
-    Brushes,
     ReviewPractice,
     SavePractice,
     Timeline,
@@ -128,6 +127,7 @@ enum ColorDrag {
 pub(super) struct LayerUi {
     pub blend_open: bool,
     pub blend_preview: Option<Blend>,
+    pub brushes_open: bool,
     pub value_check: bool,
 }
 
@@ -169,6 +169,7 @@ pub struct App {
     picking_layer: bool,
     layer_drag: Option<layout::LayerDrag>,
     layer_ui: LayerUi,
+    pub(super) hint: Option<widgets::hint::ActiveHint>,
     panel_heights: [f64; 3],
     layers_only: bool,
     layouts: Layouts,
@@ -261,6 +262,7 @@ impl App {
             picking_layer: false,
             layer_drag: None,
             layer_ui: LayerUi::default(),
+            hint: None,
             panel_heights: [0.; 3],
             layers_only: false,
             layouts: Layouts::default(),
@@ -374,7 +376,7 @@ impl App {
 
     fn select_brush(&mut self, index: usize) {
         self.shelf.choose(index, &mut self.editor.session.brush);
-        if matches!(self.overlay, Overlay::Brushes) {
+        if self.layer_ui.brushes_open {
             self.shelf.browse(Some(self.shelf.active().category));
         }
         self.editor.session.tool = Tool::Brush;

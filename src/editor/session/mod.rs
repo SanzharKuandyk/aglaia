@@ -137,6 +137,11 @@ impl Session {
         pressure: f64,
         view_scale: f64,
     ) -> Result<(), &'static str> {
+        self.begin_sample(Sample::at(at, pressure), view_scale)
+    }
+
+    pub fn begin_sample(&mut self, sample: Sample, view_scale: f64) -> Result<(), &'static str> {
+        let at = sample.position;
         if self.drawing() || !self.contains(at) {
             return Ok(());
         }
@@ -180,7 +185,7 @@ impl Session {
             self.document.tile_count(),
             self.selection.clone(),
         ));
-        self.extend_pressure(at, pressure)
+        self.input_sample(sample, false)
     }
 
     fn contains(&self, p: Point) -> bool {
@@ -239,10 +244,7 @@ impl Session {
             self.selection.clone(),
         );
         for position in points {
-            let sample = Sample {
-                position,
-                pressure: 1.,
-            };
+            let sample = Sample::at(position, 1.);
             if let Err(error) = stroke.paint(&mut self.document, sample) {
                 stroke.rollback(&mut self.document, &mut self.active);
                 return Err(error);
@@ -264,16 +266,14 @@ impl Session {
     }
 
     pub fn input(&mut self, at: Point, pressure: f64, released: bool) -> Result<(), &'static str> {
+        self.input_sample(Sample::at(at, pressure), released)
+    }
+
+    pub fn input_sample(&mut self, sample: Sample, released: bool) -> Result<(), &'static str> {
         if !self.drawing() {
             return Ok(());
         }
-        let sample = self.filter_input(
-            Sample {
-                position: at,
-                pressure,
-            },
-            released,
-        );
+        let sample = self.filter_input(sample, released);
         self.apply_sample(sample, released, Neighbors::Stream)
     }
 

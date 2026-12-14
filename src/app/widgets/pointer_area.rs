@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::f64::consts::FRAC_PI_2;
 
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::kurbo::{Axis, Point, Size, Vec2};
@@ -17,7 +18,7 @@ use xilem::masonry::layout::{LenReq, Length};
 use xilem::view::PointerButton;
 use xilem::{Pod, ViewCtx};
 
-use crate::{App, app::TouchMode};
+use crate::{App, app::TouchMode, brush::Stylus};
 
 mod cursor;
 mod device;
@@ -76,10 +77,11 @@ pub enum PointerAreaAction {
 // A packet is one application update, regardless of the device polling rate.
 #[derive(Debug)]
 pub enum PointerPacket {
-    Single(PointerAreaAction),
-    Motion(Vec<PointerAreaAction>),
+    Single(PointerAreaAction, Stylus),
+    Motion(Vec<PointerAreaAction>, Stylus),
     Down {
         source: PointerType,
+        stylus: Stylus,
         cancel_previous: bool,
         action: Option<PointerAreaAction>,
     },
@@ -88,14 +90,19 @@ pub enum PointerPacket {
 impl PointerPacket {
     fn dispatch(self, app: &mut App, mut callback: impl FnMut(&mut App, PointerAreaAction)) {
         match self {
-            Self::Single(action) => callback(app, action),
-            Self::Motion(actions) => {
+            Self::Single(action, stylus) => {
+                app.pen.stylus = stylus;
+                callback(app, action);
+            }
+            Self::Motion(actions, stylus) => {
+                app.pen.stylus = stylus;
                 for action in actions {
                     callback(app, action);
                 }
             }
             Self::Down {
                 source,
+                stylus,
                 cancel_previous,
                 action,
             } => {
@@ -103,6 +110,7 @@ impl PointerPacket {
                     callback(app, PointerAreaAction::Cancelled);
                 }
                 app.pen.source = Some(source);
+                app.pen.stylus = stylus;
                 if let Some(action) = action {
                     callback(app, action);
                 }
@@ -120,12 +128,33 @@ pub struct PointerArea {
     contact_button: Option<PointerButton>,
     capture_interrupted: bool,
     pressure: f64,
+    stylus: Stylus,
+    last_motion: Option<(Point, u64)>,
     touch_mode: Option<TouchMode>,
     track_source: bool,
     window_coordinates: bool,
     wheel_zoom: bool,
     touch: Touch,
     motion: Motion,
+}
+
+fn orientation_stylus(state: &PointerState, velocity: f64) -> Stylus {
+    let altitude = f64::from(state.orientation.altitude);
+    let azimuth = f64::from(state.orientation.azimuth);
+    let tilt = if altitude.is_finite() {
+        (1. - altitude.clamp(0., FRAC_PI_2) / FRAC_PI_2).clamp(0., 1.)
+    } else {
+        0.
+    };
+    Stylus {
+        tilt,
+        azimuth: if azimuth.is_finite() { azimuth } else { 0. },
+        velocity: if velocity.is_finite() {
+            velocity.clamp(0., 20.)
+        } else {
+            0.
+        },
+    }
 }
 
 fn pressure(pointer: PointerInfo, raw: f32) -> f64 {
@@ -160,17 +189,19 @@ impl PointerArea {
         cancel_previous: bool,
         action: Option<PointerAreaAction>,
     ) {
+        let stylus = self.stylus;
         let packet = match (self.track_source, cancel_previous, action) {
             (true, cancel_previous, action) => PointerPacket::Down {
                 source,
+                stylus,
                 cancel_previous,
                 action,
             },
             (false, true, Some(action)) => {
-                PointerPacket::Motion(vec![PointerAreaAction::Cancelled, action])
+                PointerPacket::Motion(vec![PointerAreaAction::Cancelled, action], stylus)
             }
-            (false, true, None) => PointerPacket::Single(PointerAreaAction::Cancelled),
-            (false, false, Some(action)) => PointerPacket::Single(action),
+            (false, true, None) => PointerPacket::Single(PointerAreaAction::Cancelled, stylus),
+            (false, false, Some(action)) => PointerPacket::Single(action, stylus),
             (false, false, None) => return,
         };
         ctx.submit_action::<PointerPacket>(packet);
@@ -369,11 +400,21 @@ impl Widget for PointerArea {
                 }
                 self.pressure = pressure(*pointer, current.pressure);
                 for sample in coalesced.iter().chain(std::iter::once(current)) {
+                    let pt = position(ctx, ctx.local_position(sample.position));
+                    let velocity = self
+                        .last_motion
+                        .and_then(|(prev, prev_time)| {
+                            let dt_ns = sample.time.saturating_sub(prev_time);
+                            (dt_ns > 0).then(|| pt.distance(prev) / (dt_ns as f64 / 1_000_000.))
+                        })
+                        .unwrap_or(self.stylus.velocity);
+                    self.last_motion = Some((pt, sample.time));
+                    self.stylus = orientation_stylus(sample, velocity);
                     let action = PointerAreaAction::Moved {
-                        point: position(ctx, ctx.local_position(sample.position)),
+                        point: pt,
                         pressure: pressure(*pointer, sample.pressure),
                     };
-                    self.motion.push(ctx, action);
+                    self.motion.push_with_stylus(ctx, action, self.stylus);
                 }
             }
             PointerEvent::Gesture(PointerGestureEvent { state, gesture, .. })
@@ -475,6 +516,8 @@ impl Widget for PointerArea {
                 self.capture_interrupted = false;
                 self.pressure = pressure(*pointer, state.pressure);
                 let point = position(ctx, ctx.local_position(state.position));
+                self.stylus = orientation_stylus(state, 0.);
+                self.last_motion = Some((point, state.time));
                 let action = if *button == Some(PointerButton::Auxiliary) {
                     PointerAreaAction::PanPressed { point }
                 } else if *button == Some(PointerButton::PenEraser) {
@@ -503,6 +546,7 @@ impl Widget for PointerArea {
                 self.contact = None;
                 self.contact_button = None;
                 self.capture_interrupted = false;
+                self.last_motion = None;
                 let point = position(ctx, ctx.local_position(state.position));
                 self.motion.finish(
                     ctx,
@@ -713,11 +757,13 @@ where
     ) -> MessageResult<()> {
         match message.take_message::<PointerPacket>() {
             Some(action) => {
-                if let PointerPacket::Motion(samples) = action.as_ref()
-                    && let Some(handle) = self.motion
-                    && handle(app, samples)
-                {
-                    return MessageResult::Action(());
+                if let PointerPacket::Motion(samples, stylus) = action.as_ref() {
+                    app.pen.stylus = *stylus;
+                    if let Some(handle) = self.motion
+                        && handle(app, samples)
+                    {
+                        return MessageResult::Action(());
+                    }
                 }
                 action.dispatch(app, &self.callback);
                 MessageResult::Action(())
@@ -781,6 +827,7 @@ mod tests {
         app.pen.source = Some(PointerType::Touch);
         let packet = PointerPacket::Down {
             source: contact_source(&event),
+            stylus: Default::default(),
             cancel_previous: true,
             action: Some(PointerAreaAction::EraserPressed {
                 point: Point::ORIGIN,

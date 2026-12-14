@@ -43,7 +43,38 @@ impl App {
         {
             return;
         }
-        self.layer_ui.close_blend();
+        self.hint = None;
+        if !matches!(
+            command,
+            ClipLayer
+                | MarkReference
+                | LockLayer
+                | AlphaLock
+                | LayerAbove
+                | LayerBelow
+                | Visibility
+                | Up
+                | Down
+                | Duplicate
+                | NewLayer
+                | ValueCheck
+        ) {
+            self.layer_ui.close_blend();
+        }
+        if matches!(
+            command,
+            Home | Training
+                | Settings
+                | Studio
+                | Layouts
+                | QuickKeys
+                | Library
+                | New
+                | Open
+                | Export
+        ) {
+            self.layer_ui.brushes_open = false;
+        }
         self.collection.starting = false;
         self.pen.cancel_tap();
         self.picking_layer =
@@ -144,9 +175,11 @@ impl App {
                 self.overlay = Overlay::Studio(s.brush)
             }
             Brushes => {
-                self.shelf.open();
-                self.previews.prepare(&self.shelf);
-                self.overlay = Overlay::Brushes
+                self.layer_ui.brushes_open = !self.layer_ui.brushes_open;
+                if self.layer_ui.brushes_open {
+                    self.shelf.open();
+                    self.previews.prepare(&self.shelf);
+                }
             }
             Resize => {
                 self.frame = FrameForm::from_doc(&s.document);

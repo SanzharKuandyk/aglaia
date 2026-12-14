@@ -447,8 +447,7 @@ fn exercise_ui(timed: bool) {
                 drag(&mut root, pencil, pencil);
                 pump(&mut root, &mut app);
                 assert_eq!(app.shelf.active().name, "Pencil");
-                app.dispatch(Brushes);
-                pump(&mut root, &mut app);
+                assert!(app.layer_ui.brushes_open);
                 controls.clear();
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
                 let hair = controls

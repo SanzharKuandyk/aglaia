@@ -7,7 +7,7 @@ use xilem::{
 use crate::{
     app::tablet::{Calibration, TouchMode},
     app::widgets::{PointerAreaAction, PointerAreaView},
-    brush::Brush,
+    brush::{Brush, Sample, Stylus},
     document::Document,
     editor::Session,
     render::Images,
@@ -26,8 +26,8 @@ pub(in crate::app) struct TestPad {
     session: Session,
     images: Images,
     size: Size,
-    recording: Vec<PointerAreaAction>,
-    last: Vec<PointerAreaAction>,
+    recording: Vec<(PointerAreaAction, Stylus)>,
+    last: Vec<(PointerAreaAction, Stylus)>,
 }
 
 fn test_session() -> Session {
@@ -90,28 +90,38 @@ impl TestPad {
             size: self.size,
             ..Self::default()
         };
-        for &event in &self.last {
-            sample.apply(event, brush)?;
+        for &(event, stylus) in &self.last {
+            sample.apply(event, stylus, brush)?;
         }
         self.session = sample.session;
         self.images = Images::default();
         Ok(())
     }
 
+    #[cfg(test)]
     fn pointer(&mut self, action: PointerAreaAction, brush: Brush) -> Result<(), &'static str> {
+        self.pointer_with_stylus(action, Stylus::default(), brush)
+    }
+
+    fn pointer_with_stylus(
+        &mut self,
+        action: PointerAreaAction,
+        stylus: Stylus,
+        brush: Brush,
+    ) -> Result<(), &'static str> {
         use PointerAreaAction::*;
-        self.apply(action, brush)?;
+        self.apply(action, stylus, brush)?;
         match action {
             Pressed { .. } | TouchPressed { .. } => {
                 self.recording.clear();
-                self.recording.push(action);
+                self.recording.push((action, stylus));
             }
             Moved { .. } | Released { .. } if !self.recording.is_empty() => {
                 if self.recording.len() >= 512 {
                     self.recording.clear();
                     self.last.clear();
                 } else {
-                    self.recording.push(action);
+                    self.recording.push((action, stylus));
                     if matches!(action, Released { .. }) {
                         self.last.clear();
                         std::mem::swap(&mut self.recording, &mut self.last);
@@ -123,7 +133,12 @@ impl TestPad {
         Ok(())
     }
 
-    fn apply(&mut self, action: PointerAreaAction, mut brush: Brush) -> Result<(), &'static str> {
+    fn apply(
+        &mut self,
+        action: PointerAreaAction,
+        stylus: Stylus,
+        mut brush: Brush,
+    ) -> Result<(), &'static str> {
         use PointerAreaAction::*;
         if matches!(action, Cancelled) {
             self.cancel();
@@ -136,15 +151,20 @@ impl TestPad {
             Pressed { point, pressure } | TouchPressed { point, pressure } => {
                 brush.ink = INK;
                 self.session.brush = brush;
-                self.session.begin_at_scale(
-                    self.point(point),
-                    pressure,
+                self.session.begin_sample(
+                    Sample::with_stylus(self.point(point), pressure, stylus),
                     self.size.width / f64::from(WIDTH),
                 )
             }
-            Moved { point, pressure } => self.session.input(self.point(point), pressure, false),
+            Moved { point, pressure } => self.session.input_sample(
+                Sample::with_stylus(self.point(point), pressure, stylus),
+                false,
+            ),
             Released { point, pressure } => {
-                self.session.input(self.point(point), pressure, true)?;
+                self.session.input_sample(
+                    Sample::with_stylus(self.point(point), pressure, stylus),
+                    true,
+                )?;
                 self.session.finish_sample();
                 Ok(())
             }
@@ -204,7 +224,10 @@ pub(super) fn drawing_pad(
                 } else {
                     app.pen.settings
                 };
-                if let Err(error) = app.test_pad.pointer(settings.adjust(action), brush) {
+                if let Err(error) =
+                    app.test_pad
+                        .pointer_with_stylus(settings.adjust(action), app.pen.stylus, brush)
+                {
                     app.test_pad.cancel();
                     app.notice = error.into();
                 }

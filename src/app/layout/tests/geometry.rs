@@ -406,11 +406,12 @@ fn hover_survives_library_and_status_changes_without_rebuilding_artwork() {
     replay::hover(&mut root, physical(area.center()));
     root.handle_text_event(TextEvent::key_down(Key::Character("p".into())));
     pump(&mut root, &mut app, true);
-    assert!(matches!(app.overlay, Overlay::Brushes));
+    assert!(app.layer_ui.brushes_open);
     let under_dialog = area.center() + (40., 20.);
     replay::hover(&mut root, physical(under_dialog));
     root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
     pump(&mut root, &mut app, true);
+    assert!(!app.layer_ui.brushes_open);
     assert_eq!(app.editor.tool(), Tool::Eraser);
     let cursor = find_widget(root.get_subwindow_root(0), &|w| {
         w.downcast::<PointerArea>().is_some() && bounds(w) == area
@@ -648,6 +649,25 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     let _ = root.redraw();
     assert_eq!(pump(&mut root, &mut app, false), 0);
     assert_eq!(app.editor.canvas.scene_builds, builds);
+    // Dock controls remain interactive while the Rendering panel is open.
+    let clip = action_bounds(root.get_subwindow_root(0), "Clip to layer below").center();
+    drag(&mut root, clip, clip);
+    pump(&mut root, &mut app, true);
+    assert!(app.layer_ui.blend_open);
+    assert!(app.editor.session.current_layer().clipped);
+    let unclip = action_bounds(root.get_subwindow_root(0), "Release clipping").center();
+    drag(&mut root, unclip, unclip);
+    pump(&mut root, &mut app, true);
+    assert!(!app.editor.session.current_layer().clipped);
+    // Holding hover over a tool reveals its delayed tooltip hint.
+    let brush_tool = action_bounds(root.get_subwindow_root(0), "Brush").center();
+    replay::hover(&mut root, brush_tool);
+    assert_eq!(pump(&mut root, &mut app, false), 0);
+    assert!(app.hint.is_none());
+    root.handle_window_event(WindowEvent::AnimFrame(Duration::from_millis(600)));
+    let _ = root.redraw();
+    assert!(pump(&mut root, &mut app, false) > 0);
+    assert_eq!(app.hint.as_ref().map(|h| h.title), Some("Brush"));
     let choice = action_bounds(root.get_subwindow_root(0), "Multiply").center();
     drag(&mut root, choice, choice);
     pump(&mut root, &mut app, true);

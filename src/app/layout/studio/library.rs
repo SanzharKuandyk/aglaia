@@ -1,19 +1,34 @@
-//! A family rail on desktop and a compact category strip on small windows.
+//! Non-modal floating Brush Library panel anchored beside the tool rail.
+//! Selecting a brush updates the live tool without dimming or blocking the canvas.
+
 use xilem::{
     WidgetView,
-    masonry::{layout::AsUnit, properties::types::CrossAxisAlignment},
+    masonry::{
+        layout::AsUnit,
+        properties::{LineBreaking, Padding, types::CrossAxisAlignment},
+    },
     style::Style,
     view::{FlexExt, FlexSpacer, button, flex_col, flex_row, label, sized_box},
 };
 
-use crate::{app::App, brush::Shelf, config::Command};
+use crate::{
+    app::{
+        App,
+        widgets::slide::{Offset, Slide},
+    },
+    brush::Shelf,
+    config::Command,
+};
 
-use super::super::{FG, MUTED, RAISED, accent, cancel, control, modal, panel_bg, selected_bg};
+use super::super::{
+    FG, MUTED, accent, control, floating_shadow, hairline, panel_bg, raised_bg, recessed_bg,
+    selected_bg,
+};
 use super::{CATEGORIES, preview};
 
 struct Layout {
     width: f64,
-    height: f64,
+    columns: usize,
     card_width: f64,
     card_height: f64,
     sample_height: f64,
@@ -21,51 +36,53 @@ struct Layout {
 }
 
 const DESKTOP: Layout = Layout {
-    width: 780.,
-    height: 576.,
-    card_width: 192.,
-    card_height: 128.,
-    sample_height: 70.,
+    width: 404.,
+    columns: 2,
+    card_width: 186.,
+    card_height: 104.,
+    sample_height: 52.,
     name_limit: 19,
 };
+
 const COMPACT: Layout = Layout {
-    width: 490.,
-    height: 504.,
-    card_width: 141.,
-    card_height: 103.,
-    sample_height: 47.,
-    name_limit: 14,
+    width: 430.,
+    columns: 3,
+    card_width: 132.,
+    card_height: 86.,
+    sample_height: 46.,
+    name_limit: 13,
 };
 
-fn rail(app: &App) -> impl WidgetView<App> + use<> {
-    let filters = CATEGORIES.map(|(name, category)| {
-        let selected = app.shelf.category == category;
-        let count = app
-            .shelf
-            .entries()
+fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
+    let make_row = |slice: &[(&'static str, Option<crate::brush::Category>)]| {
+        let buttons = slice
             .iter()
-            .filter(|r| category.is_none_or(|c| r.category == c))
-            .count();
-        button(
-            flex_row((
-                label(name)
-                    .text_size(13.)
-                    .color(if selected { accent() } else { FG }),
-                FlexSpacer::Flex(1.),
-                label(count.to_string()).text_size(12.).color(MUTED),
-            )),
-            move |a: &mut App| a.shelf.filter(category),
-        )
-        .height(36.px())
-        .padding(9.px())
-        .background_color(if selected { selected_bg() } else { panel_bg() })
-        .border_width(0.px())
-        .corner_radius(7.px())
-    });
-    flex_col(Vec::from(filters))
+            .map(|&(name, category)| {
+                let selected = app.shelf.category == category;
+                button(
+                    label(name)
+                        .text_size(11.5)
+                        .color(if selected { accent() } else { FG })
+                        .line_break_mode(LineBreaking::Clip),
+                    move |a: &mut App| a.shelf.filter(category),
+                )
+                .height(25.px())
+                .padding(Padding::from_vh(2.px(), 6.px()))
+                .background_color(if selected {
+                    selected_bg()
+                } else {
+                    recessed_bg()
+                })
+                .border(if selected { accent() } else { hairline() }, 1.px())
+                .corner_radius(6.px())
+                .flex(1.)
+            })
+            .collect::<Vec<_>>();
+        flex_row(buttons).gap(4.px())
+    };
+    flex_col((make_row(&CATEGORIES[..4]), make_row(&CATEGORIES[4..])))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(4.px())
-        .width(112.px())
 }
 
 fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<> {
@@ -82,7 +99,7 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
     let caption = if size == base {
         format!("{size} px")
     } else {
-        format!("{size} px · base {base}")
+        format!("{size} px · {base}")
     };
     let name: String = recipe.name.chars().take(layout.name_limit).collect();
     button(
@@ -90,21 +107,26 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
             sized_box(preview(settings)).height(layout.sample_height.px()),
             flex_row((
                 label(name)
-                    .text_size(13.)
+                    .text_size(12.)
                     .color(if selected { accent() } else { FG })
+                    .line_break_mode(LineBreaking::Clip)
                     .flex(1.),
-                selected.then(|| label("✓").text_size(14.).color(accent())),
+                selected.then(|| label("✓").text_size(12.5).color(accent())),
             )),
-            label(caption).text_size(11.5).color(MUTED),
+            label(caption).text_size(10.5).color(MUTED),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(2.px()),
         move |a: &mut App| a.select_brush(index),
     )
-    .background_color(if selected { selected_bg() } else { RAISED })
-    .border(if selected { accent() } else { RAISED }, 1.px())
-    .corner_radius(9.px())
-    .padding(9.px())
+    .background_color(if selected {
+        selected_bg()
+    } else {
+        recessed_bg()
+    })
+    .border(if selected { accent() } else { hairline() }, 1.px())
+    .corner_radius(8.px())
+    .padding(7.px())
     .dims((layout.card_width.px(), layout.card_height.px()))
 }
 
@@ -119,62 +141,56 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     let rows = page
-        .chunks(Shelf::COLUMNS)
+        .chunks(layout.columns)
         .map(|row| {
             let cards = row
                 .iter()
                 .map(|&i| card(app, i, layout))
                 .collect::<Vec<_>>();
-            flex_row(cards).gap(8.px())
+            flex_row(cards).gap(6.px())
         })
         .collect::<Vec<_>>();
     let title = format!(
-        "{}   ·   {} px",
+        "{} · {} px",
         shelf.active().name,
         app.editor.session.brush.diameter
     );
     let total = shelf.pages();
+    let rule = || {
+        sized_box(label(""))
+            .height(1.px())
+            .background_color(hairline())
+    };
     let body = flex_col((
         flex_row((
-            label("Brush library").text_size(19.).color(FG),
-            label(title).text_size(12.5).color(accent()).flex(1.),
-            control("Close", false, cancel),
+            label("Brushes").text_size(14.).color(FG),
+            label(title)
+                .text_size(11.5)
+                .color(accent())
+                .line_break_mode(LineBreaking::Clip)
+                .flex(1.),
+            button(label("Close").text_size(11.5).color(FG), |a: &mut App| {
+                a.layer_ui.brushes_open = false;
+            })
+            .height(25.px())
+            .padding(Padding::from_vh(2.px(), 8.px()))
+            .background_color(raised_bg())
+            .border(hairline(), 1.px())
+            .corner_radius(6.px()),
         ))
-        .gap(16.px()),
-        (!wide).then(|| {
-            let filters = CATEGORIES.map(|(name, category)| {
-                let selected = shelf.category == category;
-                button(
-                    label(name)
-                        .text_size(12.)
-                        .color(if selected { accent() } else { FG }),
-                    move |a: &mut App| a.shelf.filter(category),
-                )
-                .height(28.px())
-                .padding(5.px())
-                .corner_radius(5.px())
-                .border_width(0.px())
-                .background_color(if selected { selected_bg() } else { RAISED })
-                .flex(1.)
-            });
-            flex_row(Vec::from(filters)).gap(4.px())
-        }),
-        flex_row((
-            wide.then(|| rail(app)),
-            flex_col((
-                page.is_empty().then(|| {
-                    label("Create a brush to save it here.")
-                        .text_size(13.)
-                        .color(MUTED)
-                }),
-                rows,
-            ))
-            .gap(8.px())
-            .flex(1.),
+        .gap(8.px()),
+        category_chips(app),
+        rule(),
+        flex_col((
+            page.is_empty().then(|| {
+                label("Create a brush to save it here.")
+                    .text_size(12.)
+                    .color(MUTED)
+            }),
+            rows,
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
-        .gap(16.px())
-        .flex(1.),
+        .gap(6.px()),
+        rule(),
         flex_row((
             (total > 1).then(|| {
                 control("Prev", false, |a| {
@@ -182,7 +198,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
                 })
             }),
             label(format!("Page {} / {total}", shelf.page + 1))
-                .text_size(12.)
+                .text_size(11.5)
                 .color(MUTED),
             (total > 1).then(|| {
                 control("Next", false, move |a| {
@@ -190,11 +206,20 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
                 })
             }),
             FlexSpacer::Flex(1.),
-            control("+ Create brush", true, |a| a.run_key(Command::Studio)),
+            control("+ Create brush", true, |a| {
+                a.layer_ui.brushes_open = false;
+                a.dispatch(Command::Studio);
+            }),
         ))
-        .gap(8.px()),
+        .gap(6.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(if wide { 16.px() } else { 8.px() });
-    modal(layout.width, layout.height.px().into(), body)
+    .gap(8.px())
+    .padding(11.px())
+    .width(layout.width.px())
+    .background_color(panel_bg())
+    .corner_radius(10.px())
+    .border(hairline(), 1.px())
+    .box_shadow(floating_shadow());
+    Slide(body, Offset::Enter)
 }
