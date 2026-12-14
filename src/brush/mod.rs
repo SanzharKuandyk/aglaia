@@ -11,7 +11,9 @@ mod storage;
 pub use catalog::Category;
 pub(crate) use ribbon::Ribbon;
 pub use shelf::{Recipe, Shelf};
-pub(crate) use stamp::{Neighbors, SpanStep, jitter_ink};
+pub(crate) use stamp::{
+    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Neighbors, SpanStep, jitter_ink,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tip {
@@ -64,6 +66,10 @@ pub struct Brush {
     pub scatter: u8,
     /// Subtle warm/cool hue and value variation per dab for organic brushwork.
     pub jitter: u8,
+    /// Tip roundness percentage (15–100%). Lower values flatten the tip into a chisel or ellipse.
+    pub roundness: u8,
+    /// Fixed tip angle in degrees (1–180°). `0` follows stroke direction and stylus azimuth.
+    pub angle: u16,
     pub quality: Quality,
     pub smoothing: u8,
 }
@@ -85,6 +91,8 @@ impl Default for Brush {
             velocity_taper: 0,
             scatter: 0,
             jitter: 0,
+            roundness: 100,
+            angle: 0,
             quality: Quality::Balanced,
             smoothing: 0,
         }

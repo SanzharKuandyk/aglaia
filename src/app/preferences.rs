@@ -131,6 +131,13 @@ pub(super) enum Startup {
     Canvas,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CursorStyle {
+    #[default]
+    Shape,
+    Circle,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Preferences {
     pub startup: Startup,
@@ -139,6 +146,8 @@ pub(super) struct Preferences {
     pub light_selection: bool,
     pub show_ring: bool,
     pub show_footer: bool,
+    pub cursor_style: CursorStyle,
+    pub cursor_dot: bool,
 }
 
 impl Default for Preferences {
@@ -150,6 +159,8 @@ impl Default for Preferences {
             light_selection: false,
             show_ring: true,
             show_footer: true,
+            cursor_style: CursorStyle::Shape,
+            cursor_dot: true,
         }
     }
 }
@@ -157,13 +168,15 @@ impl Default for Preferences {
 impl Preferences {
     fn encode(self) -> String {
         format!(
-            "{} {} {} {} {} {:?}\n",
+            "{} {} {} {} {} {:?} {:?} {}\n",
             self.scheme.name(),
             self.surround.name(),
             self.light_selection,
             self.show_ring,
             self.show_footer,
-            self.startup
+            self.startup,
+            self.cursor_style,
+            self.cursor_dot,
         )
     }
 
@@ -182,6 +195,15 @@ impl Preferences {
                 Some("Recent") => Startup::Recent,
                 Some("Canvas") => Startup::Canvas,
                 _ => return None,
+            },
+            cursor_style: match fields.next() {
+                None | Some("Shape") => CursorStyle::Shape,
+                Some("Circle") => CursorStyle::Circle,
+                _ => return None,
+            },
+            cursor_dot: match fields.next() {
+                None => true,
+                Some(raw) => raw.parse().ok()?,
             },
         };
         fields.next().is_none().then_some(prefs)

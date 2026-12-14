@@ -14,8 +14,8 @@ use xilem::{
 
 use crate::App;
 use crate::app::TouchMode;
-use crate::app::preferences::Preferences;
-use crate::app::widgets::{PointerAreaView, PointerCursor, handles::Handles};
+use crate::app::preferences::{CursorStyle, Preferences};
+use crate::app::widgets::{PointerAreaView, PointerCursor, TipOutline, handles::Handles};
 use crate::document::{Blend, Document};
 use crate::editor::Tool;
 use crate::render::{Images, draw_ink};
@@ -82,7 +82,13 @@ impl CanvasView {
                 PointerCursor::Icon(CursorIcon::Crosshair)
             }
             Tool::Brush | Tool::Line | Tool::Rectangle | Tool::Ellipse => PointerCursor::Brush {
-                radius,
+                outline: TipOutline::from_brush(
+                    editor.session.brush,
+                    radius,
+                    editor.canvas.angle,
+                    prefs.cursor_style == CursorStyle::Shape,
+                    prefs.cursor_dot,
+                ),
                 preview_center: size_preview,
             },
             Tool::Eraser if editor.session.current_layer().is_vector() => {
@@ -91,6 +97,7 @@ impl CanvasView {
             Tool::Eraser => PointerCursor::Eraser {
                 radius,
                 accent: prefs.scheme.palette().accent,
+                show_dot: prefs.cursor_dot,
                 preview_center: size_preview,
             },
             Tool::Zoom => PointerCursor::Icon(CursorIcon::ZoomIn),

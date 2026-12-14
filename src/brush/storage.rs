@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use super::{Brush, Category, Quality, Recipe, Shelf, Tip};
 
-const HEADER: &str = "INSOMNIA-BRUSHES-3";
+const HEADER: &str = "INSOMNIA-BRUSHES-4";
 
 // The v1 writer included its bundled brushes in this exact order.
 const LEGACY_STARTERS: [&str; 9] = [
@@ -30,7 +30,7 @@ impl Shelf {
             let b = recipe.brush;
             writeln!(
                 text,
-                "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 recipe.name,
                 b.tip,
                 b.diameter,
@@ -47,6 +47,8 @@ impl Shelf {
                 b.velocity_taper,
                 b.scatter,
                 b.jitter,
+                b.roundness,
+                b.angle,
             )
             .expect("writing to String");
         }
@@ -56,7 +58,8 @@ impl Shelf {
     pub fn decode(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let version = match lines.next()? {
-            HEADER => 3,
+            HEADER => 4,
+            "INSOMNIA-BRUSHES-3" => 3,
             "INSOMNIA-BRUSHES-2" => 2,
             "INSOMNIA-BRUSHES-1" => 1,
             _ => return None,
@@ -132,6 +135,14 @@ fn parse_recipe(line: &str, version: u8) -> Option<Recipe> {
         brush.velocity_taper = parse_percent(fields.next(), 0)?;
         brush.scatter = parse_percent(fields.next(), 0)?;
         brush.jitter = parse_percent(fields.next(), 0)?;
+        if version >= 4 {
+            brush.roundness = parse_percent(fields.next(), 15)?;
+            let angle: u16 = fields.next()?.parse().ok()?;
+            if angle > 180 {
+                return None;
+            }
+            brush.angle = angle;
+        }
     } else if matches!(tip, Tip::Air | Tip::Wash) {
         brush.opacity_pressure = 70;
     }
@@ -170,6 +181,8 @@ fn v3_brushes_round_trip_pro_dynamics() {
         velocity_taper: 25,
         scatter: 18,
         jitter: 22,
+        roundness: 45,
+        angle: 35,
         quality: Quality::Fine,
         smoothing: 30,
         ..Brush::default()

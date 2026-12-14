@@ -117,14 +117,14 @@ const TILT_STRETCH_MAX: f64 = 1.45;
 const TILT_SQUEEZE_MAX: f64 = 0.32;
 const TILT_SQUEEZE_FLOOR: f64 = 0.45;
 const TILT_SOFTNESS_BOOST: f64 = 0.28;
-const FLAT_MAJOR_RATIO: f64 = 0.86;
-const FLAT_MINOR_RATIO: f64 = 0.31;
+pub(crate) const FLAT_MAJOR_RATIO: f64 = 0.86;
+pub(crate) const FLAT_MINOR_RATIO: f64 = 0.31;
 const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
 const VELOCITY_TAPER_MAX: f64 = 0.55;
 const SCATTER_RADIUS_RATIO: f64 = 0.75;
 
 // Seeded bristle offsets, relative half-widths and intensities across a bristle brush.
-const BRISTLES: [(f64, f64, f64); 9] = [
+pub(crate) const BRISTLES: [(f64, f64, f64); 9] = [
     (-0.78, 0.14, 0.72),
     (-0.56, 0.17, 0.94),
     (-0.37, 0.13, 0.80),
@@ -139,6 +139,7 @@ const BRISTLES: [(f64, f64, f64); 9] = [
 impl Stamp {
     fn is_isotropic(&self) -> bool {
         !matches!(self.brush.tip, Tip::Flat | Tip::Bristle)
+            && self.brush.roundness >= 100
             && !(self.brush.tilt_shading > 0 && self.tilt > TILT_THRESHOLD)
     }
 
@@ -162,10 +163,18 @@ impl Stamp {
         // Rotate into local (along, across) frame for oriented tips and tilt ellipses.
         let along = dx * self.cos + dy * self.sin;
         let across = -dx * self.sin + dy * self.cos;
+        let roundness = (f64::from(b.roundness) / 100.).clamp(0.15, 1.);
         let (ex, ey) = if tilt_amount > 0.02 {
             let stretch = 1. + TILT_STRETCH_MAX * tilt_amount;
             let squeeze = (1. - TILT_SQUEEZE_MAX * tilt_amount).max(TILT_SQUEEZE_FLOOR);
-            (along / stretch, across / squeeze)
+            let minor = if matches!(b.tip, Tip::Flat | Tip::Bristle) {
+                stretch
+            } else {
+                stretch * roundness
+            };
+            (along / minor, across / squeeze)
+        } else if !matches!(b.tip, Tip::Flat | Tip::Bristle) && roundness < 1. {
+            (along / roundness, across)
         } else {
             (along, across)
         };
@@ -185,12 +194,13 @@ impl Stamp {
                 // Chisel width spans across the stroke so flat drags lay a broad, crisp ribbon.
                 let major = across.abs();
                 let minor = along.abs();
-                ((r * FLAT_MAJOR_RATIO - major).min(r * FLAT_MINOR_RATIO - minor) + 0.5)
+                ((r * FLAT_MAJOR_RATIO - major).min(r * FLAT_MINOR_RATIO * roundness - minor) + 0.5)
                     / (1. + r * 0.33 * softness)
             }
             Tip::Bristle => {
-                let length_falloff =
-                    ((r * 0.72 - along.abs() + 0.5) / (1. + r * 0.4 * softness)).clamp(0., 1.);
+                let length_falloff = ((r * 0.72 * roundness - along.abs() + 0.5)
+                    / (1. + r * 0.4 * softness))
+                    .clamp(0., 1.);
                 if length_falloff <= 0. {
                     0.
                 } else {
@@ -415,13 +425,19 @@ impl Brush {
         // The previous segment already deposited its final stamp. A tap
         // and a stationary change in pressure still need one stamp each.
         let steps = ((distance / interval).ceil() as usize).max(1);
-        let base_angle = heading.map_or(FRAC_PI_4, |h| h.atan2());
+        let base_angle = if self.angle > 0 {
+            f64::from(self.angle).to_radians()
+        } else {
+            heading.map_or(FRAC_PI_4, |h| h.atan2())
+        };
         for i in 1..=steps {
             let t = i as f64 / steps as f64;
             let pressure = (from.pressure + (to.pressure - from.pressure) * t).clamp(0., 1.);
             let tilt = (from.tilt + (to.tilt - from.tilt) * t).clamp(0., 1.);
             let velocity = (from.velocity + (to.velocity - from.velocity) * t).max(0.);
-            let azimuth = if tilt > 0.08 {
+            let azimuth = if self.angle > 0 {
+                base_angle
+            } else if tilt > 0.08 {
                 from.azimuth + (to.azimuth - from.azimuth) * t
             } else {
                 base_angle

@@ -2,7 +2,7 @@
 //! for clear visual hierarchy and returns to whichever page opened Settings.
 use xilem::masonry::properties::AutoHideScrollBar;
 
-use crate::app::preferences::{Preferences, Scheme, Startup, Surround};
+use crate::app::preferences::{CursorStyle, Preferences, Scheme, Startup, Surround};
 
 use super::*;
 
@@ -242,6 +242,38 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .gap(2.px()),
     );
 
+    let cursor_mode = tray(
+        flex_row(
+            [
+                (
+                    "Shape",
+                    prefs.show_ring && prefs.cursor_style == CursorStyle::Shape,
+                    true,
+                    CursorStyle::Shape,
+                ),
+                (
+                    "Circle",
+                    prefs.show_ring && prefs.cursor_style == CursorStyle::Circle,
+                    true,
+                    CursorStyle::Circle,
+                ),
+                ("Cross", !prefs.show_ring, false, prefs.cursor_style),
+            ]
+            .into_iter()
+            .map(|(text, selected, ring, style)| {
+                sized_box(segment(text, selected, move |a| {
+                    a.set_display(|p| {
+                        p.show_ring = ring;
+                        p.cursor_style = style;
+                    })
+                }))
+                .width(54.px())
+            })
+            .collect::<Vec<_>>(),
+        )
+        .gap(2.px()),
+    );
+
     let canvas_card = section_card(
         "Canvas & viewport",
         "Visual framing and subtle workspace guides.",
@@ -257,9 +289,14 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 outline,
             ),
             setting_row(
-                "Brush & eraser ring",
-                "Show tip size cursor while painting",
-                toggle(prefs.show_ring, |p, on| p.show_ring = on),
+                "Brush cursor",
+                "Show real tip shape, simple circle or crosshair",
+                cursor_mode,
+            ),
+            setting_row(
+                "Center dot",
+                "Show a precision pinpoint inside the brush outline",
+                toggle(prefs.cursor_dot, |p, on| p.cursor_dot = on),
             ),
             setting_row(
                 "Canvas status bar",

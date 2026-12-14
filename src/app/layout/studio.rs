@@ -1,4 +1,4 @@
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
 use xilem::{
     core::memoize,
@@ -8,6 +8,7 @@ use xilem::{
 };
 
 use crate::{
+    app::widgets::{TipOutline, draw_tip_outline},
     brush::{Brush, Category, Quality, Tip},
     config::TOOL_DIAMETER,
     document::Document,
@@ -149,6 +150,31 @@ pub(super) fn named_preview(brush: Brush, name: String) -> impl WidgetView<App> 
     })
 }
 
+fn tip_preview(brush: Brush) -> impl WidgetView<App> + use<> {
+    let tint = accent();
+    let outline = TipOutline::from_brush(brush, 26., 0., true, true);
+    let angle = outline.fixed_angle.unwrap_or(FRAC_PI_4);
+    sized_box(
+        canvas(move |_: &mut App, _, scene, size| {
+            let mut painter = Painter::new(scene);
+            painter.fill_rect(size.to_rect(), BASE);
+            draw_tip_outline(
+                &mut painter,
+                size.to_rect().center(),
+                outline,
+                angle,
+                0.,
+                tint,
+                1.4,
+            );
+        })
+        .alt_text("Brush tip outline preview"),
+    )
+    .dims(80.px())
+    .border(hairline(), 1.px())
+    .corner_radius(8.px())
+}
+
 pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
     let tips = [
         (Tip::Pencil, "Pencil"),
@@ -228,11 +254,17 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
             if app.brushes.test_pad.manual {
                 try_brush::pad(brush, app.pen.settings.touch).boxed()
             } else {
-                sized_box(preview(brush))
-                    .height(80.px())
-                    .background_color(BASE)
-                    .corner_radius(8.px())
-                    .boxed()
+                flex_row((
+                    tip_preview(brush),
+                    sized_box(preview(brush))
+                        .height(80.px())
+                        .background_color(BASE)
+                        .border(hairline(), 1.px())
+                        .corner_radius(8.px())
+                        .flex(1.),
+                ))
+                .gap(8.px())
+                .boxed()
             },
             flex_row((
                 parameter("Size", brush.diameter, 1, *TOOL_DIAMETER.end(), |b, v| {
@@ -295,6 +327,23 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                 parameter("Color jitter", brush.jitter as u32, 0, 100, |b, v| {
                     b.jitter = v as u8
                 })
+                .flex(1.),
+            ))
+            .gap(10.px()),
+            flex_row((
+                parameter("Roundness", brush.roundness as u32, 15, 100, |b, v| {
+                    b.roundness = v as u8
+                })
+                .flex(1.),
+                scrub(
+                    "Angle",
+                    u32::from(brush.angle),
+                    0..=180,
+                    "°",
+                    |app, next| adjust(app, |b| b.angle = next as u16),
+                )
+                .automatic(brush.angle == 0)
+                .height(22.px())
                 .flex(1.),
             ))
             .gap(10.px()),

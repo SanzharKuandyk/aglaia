@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::kurbo::{Axis, Point, Size, Vec2};
@@ -25,7 +25,7 @@ mod device;
 mod motion;
 mod touch;
 
-pub use cursor::PointerCursor;
+pub use cursor::{PointerCursor, TipOutline, draw_tip_outline};
 use motion::Motion;
 use touch::{Finger, Touch};
 
@@ -123,6 +123,7 @@ impl PointerPacket {
 pub struct PointerArea {
     cursor: Option<PointerCursor>,
     cursor_at: Cell<Option<Point>>,
+    travel_angle: f64,
     pointer_hover: bool,
     suppress_center: bool,
     contact: Option<PointerInfo>,
@@ -297,6 +298,16 @@ impl PointerArea {
         };
         // Keep the last position for tool changes without sending an App action for hover.
         let old_icon = self.cursor_icon();
+        if let (Some(prev), Some(next)) = (self.cursor_at.get(), at) {
+            let delta = next - prev;
+            if delta.hypot2() >= 4. {
+                let target = delta.atan2();
+                let diff = (target - self.travel_angle + std::f64::consts::PI)
+                    .rem_euclid(std::f64::consts::TAU)
+                    - std::f64::consts::PI;
+                self.travel_angle += diff * 0.35;
+            }
+        }
         if at.is_some() {
             self.suppress_center = true;
         }
@@ -640,10 +651,29 @@ impl Widget for PointerArea {
             return;
         };
         let bounds = ctx.border_box();
+        let angle = if self.travel_angle == 0. {
+            FRAC_PI_4
+        } else {
+            self.travel_angle
+        };
         if let Some(center) = self.cursor_at.get() {
-            cursor.paint(painter, bounds, center);
+            cursor.paint(
+                painter,
+                bounds,
+                center,
+                angle,
+                self.stylus.tilt,
+                self.stylus.azimuth,
+            );
         } else if cursor.preview_at_center() && !self.suppress_center {
-            cursor.paint(painter, bounds, bounds.center());
+            cursor.paint(
+                painter,
+                bounds,
+                bounds.center(),
+                angle,
+                self.stylus.tilt,
+                self.stylus.azimuth,
+            );
         }
     }
 
