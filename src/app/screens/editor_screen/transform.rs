@@ -3,7 +3,7 @@
 
 use xilem::{
     Color,
-    kurbo::{Affine, Circle, Line, Point, Stroke},
+    kurbo::{Affine, Circle, Line, Point, RoundedRect, Stroke},
     masonry::imaging::{Painter, record::Scene},
 };
 
@@ -12,12 +12,17 @@ use crate::document::{
     PlacedImage, Placement,
     image::{MAX_SCALE, MIN_SCALE},
 };
+use crate::editor::FloatingSelection;
 
 pub(super) struct ImageDrag {
     start: Point,
     original: Placement,
+    orig_scale_x: f64,
+    orig_scale_y: f64,
     pub mode: Drag,
     pub preview: Placement,
+    pub scale_x: f64,
+    pub scale_y: f64,
 }
 
 impl ImageDrag {
@@ -32,26 +37,99 @@ impl ImageDrag {
         Some(Self {
             start: at,
             original,
+            orig_scale_x: original.scale,
+            orig_scale_y: original.scale,
             mode,
             preview: original,
+            scale_x: original.scale,
+            scale_y: original.scale,
         })
+    }
+
+    pub fn begin_floating(floating: &FloatingSelection, at: Point, zoom: f64) -> Option<Self> {
+        let handles = Handles::with_edges(
+            floating.image.rect(),
+            floating.image.placement.center,
+            floating.box_transform(),
+            zoom,
+        );
+        let mode = handles.hit(at, zoom)?;
+        let original = floating.image.placement;
+        Some(Self {
+            start: at,
+            original,
+            orig_scale_x: floating.scale_x,
+            orig_scale_y: floating.scale_y,
+            mode,
+            preview: original,
+            scale_x: floating.scale_x,
+            scale_y: floating.scale_y,
+        })
+    }
+
+    /// Start moving a newly lifted floating selection immediately from `at`.
+    pub fn begin_floating_move(floating: &FloatingSelection, at: Point) -> Self {
+        let original = floating.image.placement;
+        Self {
+            start: at,
+            original,
+            orig_scale_x: floating.scale_x,
+            orig_scale_y: floating.scale_y,
+            mode: Drag::Move,
+            preview: original,
+            scale_x: floating.scale_x,
+            scale_y: floating.scale_y,
+        }
     }
 
     pub fn update(&mut self, at: Point) {
         let mut p = self.original;
+        let mut sx = self.orig_scale_x;
+        let mut sy = self.orig_scale_y;
         match self.mode {
             Drag::Move => p.center += at - self.start,
             Drag::Rotate => p.angle += (at - p.center).atan2() - (self.start - p.center).atan2(),
             Drag::Scale { pivot } => {
                 // Project the drag onto the diagonal. The opposite corner stays
-                // still, and a sideways wobble doesn't change the aspect ratio.
+                // still, and a sideways wobble preserves aspect ratio.
                 let diagonal = (p.center - pivot) * 2.;
-                let ratio = 1. + (at - self.start).dot(diagonal) / diagonal.hypot2();
-                p.scale = (p.scale * ratio).clamp(MIN_SCALE, MAX_SCALE);
-                p.center = pivot + (p.center - pivot) * (p.scale / self.original.scale);
+                let denom = diagonal.hypot2();
+                if denom > 1e-6 {
+                    let ratio = 1. + (at - self.start).dot(diagonal) / denom;
+                    let clamped_x = (self.orig_scale_x * ratio).clamp(MIN_SCALE, MAX_SCALE);
+                    let applied = clamped_x / self.orig_scale_x;
+                    let clamped_y = (self.orig_scale_y * applied).clamp(MIN_SCALE, MAX_SCALE);
+                    let final_ratio = clamped_y / self.orig_scale_y;
+                    sx = (self.orig_scale_x * final_ratio).clamp(MIN_SCALE, MAX_SCALE);
+                    sy = (self.orig_scale_y * final_ratio).clamp(MIN_SCALE, MAX_SCALE);
+                    p.scale = sx;
+                    p.center = pivot + (p.center - pivot) * final_ratio;
+                }
+            }
+            Drag::Stretch { pivot, horizontal } => {
+                // Project the drag along the edge normal so the opposite edge stays anchored.
+                let span = (p.center - pivot) * 2.;
+                let denom = span.hypot2();
+                if denom > 1e-6 {
+                    let ratio = 1. + (at - self.start).dot(span) / denom;
+                    let applied = if horizontal {
+                        let next = (self.orig_scale_x * ratio).clamp(MIN_SCALE, MAX_SCALE);
+                        let factor = next / self.orig_scale_x;
+                        sx = next;
+                        factor
+                    } else {
+                        let next = (self.orig_scale_y * ratio).clamp(MIN_SCALE, MAX_SCALE);
+                        let factor = next / self.orig_scale_y;
+                        sy = next;
+                        factor
+                    };
+                    p.center = pivot + (p.center - pivot) * applied;
+                }
             }
         }
         self.preview = p;
+        self.scale_x = sx;
+        self.scale_y = sy;
     }
 }
 
@@ -64,7 +142,18 @@ pub(super) fn draw_handles(
     dragging: bool,
 ) {
     let handles = Handles::new(image, zoom);
+    draw_handle_set(painter, handles, camera, accent, dragging);
+}
+
+pub(super) fn draw_handle_set(
+    painter: &mut Painter<'_, Scene>,
+    handles: Handles,
+    camera: Affine,
+    accent: Color,
+    dragging: bool,
+) {
     let corners = handles.corners.map(|point| camera * point);
+    let sides = handles.sides.map(|point| camera * point);
     let rotation = camera * handles.rotation;
     let edge = Color::from_rgba8(15, 21, 30, if dragging { 120 } else { 190 });
     let guide = if dragging {
@@ -88,11 +177,25 @@ pub(super) fn draw_handles(
     if dragging {
         return;
     }
+    if handles.with_sides {
+        for i in 0..4 {
+            let dir = corners[(i + 1) % 4] - corners[i];
+            if dir.hypot() < 26. {
+                continue;
+            }
+            let angle = dir.atan2();
+            let xf = Affine::translate(sides[i].to_vec2()) * Affine::rotate(angle);
+            let outer = RoundedRect::new(-7.5, -3.5, 7.5, 3.5, 3.5);
+            let inner = RoundedRect::new(-6.2, -2.3, 6.2, 2.3, 2.3);
+            painter.fill(outer, edge).transform(xf).draw();
+            painter.fill(inner, Color::WHITE).transform(xf).draw();
+        }
+    }
     for center in corners.into_iter().chain([rotation]) {
-        painter.fill(Circle::new(center, 4.25), edge).draw();
+        painter.fill(Circle::new(center, 4.75), edge).draw();
         painter
             .fill(
-                Circle::new(center, 3.0),
+                Circle::new(center, 3.4),
                 if center == rotation {
                     accent
                 } else {
@@ -108,7 +211,8 @@ mod tests {
     use std::{f64::consts::FRAC_PI_2, sync::Arc};
 
     use xilem::{
-        kurbo::{Point, Size},
+        kurbo::{Point, Rect, Size},
+        masonry::core::CursorIcon,
         peniko::{Blob, ImageAlphaType, ImageData, ImageFormat},
     };
 
@@ -121,6 +225,25 @@ mod tests {
     };
 
     use super::Handles;
+
+    #[test]
+    fn side_handles_stretch_width_and_show_directional_resize_arrows() {
+        let handles = Handles::with_edges(
+            Rect::new(0., 0., 100., 60.),
+            Point::new(50., 30.),
+            xilem::kurbo::Affine::IDENTITY,
+            1.,
+        );
+        // Right/left sides show horizontal resize; top/bottom show vertical resize.
+        assert_eq!(handles.cursor(handles.sides[1]), CursorIcon::EwResize);
+        assert_eq!(handles.cursor(handles.sides[3]), CursorIcon::EwResize);
+        assert_eq!(handles.cursor(handles.sides[0]), CursorIcon::NsResize);
+        assert_eq!(handles.cursor(handles.sides[2]), CursorIcon::NsResize);
+        // Corners show diagonal resize arrows; interior shows Move.
+        assert_eq!(handles.cursor(handles.corners[0]), CursorIcon::NwseResize);
+        assert_eq!(handles.cursor(handles.corners[1]), CursorIcon::NeswResize);
+        assert_eq!(handles.cursor(Point::new(50., 30.)), CursorIcon::Move);
+    }
 
     #[test]
     fn object_gestures_use_camera_and_commit_once_on_release() {

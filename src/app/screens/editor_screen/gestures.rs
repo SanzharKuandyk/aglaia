@@ -171,8 +171,7 @@ impl EditorScreen {
         if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
             && let Some(floating) = self.session.floating()
         {
-            if let Some(drag) =
-                ImageDrag::begin(&floating.image, at, self.canvas.viewport.zoom(), true)
+            if let Some(drag) = ImageDrag::begin_floating(floating, at, self.canvas.viewport.zoom())
             {
                 return Ok(Gesture::Float(drag));
             }
@@ -187,8 +186,26 @@ impl EditorScreen {
             }),
             Tool::Hand => Ok(Gesture::Pan(point)),
             Tool::Rotate => Ok(Gesture::Rotate(point)),
-            Tool::Lasso => Ok(Gesture::Lasso(LassoTrace::new(at))),
-            Tool::Select => Ok(Gesture::Select(at, at)),
+            Tool::Lasso | Tool::Select => {
+                // Clicking inside an active selection immediately lifts painted
+                // pixels into a live 8-handle transform (no Ctrl+T required).
+                if let Some(selection) = &self.session.selection
+                    && selection.contains(at.x.floor() as i32, at.y.floor() as i32)
+                    && layer.is_raster()
+                    && layer.visible
+                    && !layer.locked
+                    && !layer.alpha_locked
+                    && self.session.begin_transform().is_ok()
+                {
+                    let floating = self.session.floating().expect("just created");
+                    return Ok(Gesture::Float(ImageDrag::begin_floating_move(floating, at)));
+                }
+                if tool == Tool::Lasso {
+                    Ok(Gesture::Lasso(LassoTrace::new(at)))
+                } else {
+                    Ok(Gesture::Select(at, at))
+                }
+            }
             Tool::Fill if self.session.fill_options.mode == FillMode::Enclose => {
                 Ok(Gesture::Enclose(LassoTrace::new(at)))
             }
@@ -221,6 +238,14 @@ impl EditorScreen {
             }
             _ if layer.locked => Err("Unlock the layer first"),
             _ if !layer.visible => Err("Show the selected layer first"),
+            Tool::Object if layer.is_raster() => {
+                if self.session.begin_transform().is_ok() {
+                    let floating = self.session.floating().expect("just created");
+                    Ok(Gesture::Float(ImageDrag::begin_floating_move(floating, at)))
+                } else {
+                    Err("No painted pixels on this layer to move")
+                }
+            }
             Tool::Object => self.pick_path(at),
             _ if layer.image().is_some() => Err("Rasterize the image or paint on a new layer"),
             Tool::Eraser if layer.is_vector() => {
@@ -307,7 +332,6 @@ impl EditorScreen {
                 trace.extend(at, zoom)?;
                 if end {
                     self.session.selection = Some(Selection::lasso(&trace.points, bounds)?);
-                    self.session.tool = Tool::Brush;
                 }
             }
             Enclose(trace) => {
@@ -321,7 +345,6 @@ impl EditorScreen {
                 if end {
                     let region = Rect::from_points(*start, at).expand().intersect(bounds);
                     self.session.selection = (region.area() > 0.).then(|| region.into());
-                    self.session.tool = Tool::Brush;
                 }
             }
             Ink(points) => {
@@ -352,6 +375,8 @@ impl EditorScreen {
                 drag.update(at);
                 if end && let Some(floating) = self.session.floating_mut() {
                     floating.image.placement = drag.preview;
+                    floating.scale_x = drag.scale_x;
+                    floating.scale_y = drag.scale_y;
                 }
             }
             MovePath { start, offset } => {

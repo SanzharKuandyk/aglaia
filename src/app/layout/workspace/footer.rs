@@ -45,6 +45,7 @@ pub(in crate::app::layout) fn footer(app: &App) -> impl WidgetView<App> + use<> 
     } else {
         "Raster"
     };
+    let footer_selection = s.selection.is_some() && app.viewport.focus_mode;
     flex_row((
         (s.recording_state() == RecordingState::Recording)
             .then(|| label("REC").text_size(11.).color(accent())),
@@ -67,16 +68,14 @@ pub(in crate::app::layout) fn footer(app: &App) -> impl WidgetView<App> + use<> 
             .text_size(12.)
             .color(MUTED)
         }),
-        s.selection.is_some().then(|| {
+        footer_selection.then(|| {
             hinted(
                 tab("Transform", false, Transform),
                 "Transform selection",
                 "Ctrl+T · Move, resize, rotate or flip selected pixels",
             )
         }),
-        s.selection
-            .is_some()
-            .then(|| tab("Deselect", true, Deselect)),
+        footer_selection.then(|| tab("Deselect", true, Deselect)),
         (!app.viewport.compact).then(|| FlexSpacer::Fixed(12.px())),
         label(hint)
             .text_size(12.)

@@ -20,7 +20,10 @@ use crate::document::{Blend, Document};
 use crate::editor::Tool;
 use crate::render::{Images, draw_ink};
 
-use super::{EditorScreen, Gesture, transform::draw_handles};
+use super::{
+    EditorScreen, Gesture,
+    transform::{draw_handle_set, draw_handles},
+};
 
 pub struct CanvasView {
     pub(crate) page: Rect,
@@ -71,8 +74,13 @@ impl CanvasView {
                     PointerCursor::Icon(drag.mode.cursor(drag.preview.center, camera))
                 } else {
                     PointerCursor::Transform(
-                        Handles::new(&floating.image, editor.canvas.viewport.zoom())
-                            .projected(camera),
+                        Handles::with_edges(
+                            floating.image.rect(),
+                            floating.image.placement.center,
+                            floating.box_transform(),
+                            editor.canvas.viewport.zoom(),
+                        )
+                        .projected(camera),
                     )
                 }
             }
@@ -126,6 +134,14 @@ impl CanvasView {
                 }
             }
             Tool::Picker => PointerCursor::Icon(CursorIcon::Cell),
+            Tool::Select | Tool::Lasso
+                if editor.session.selection.is_some()
+                    && !matches!(editor.gesture, Gesture::Select(..) | Gesture::Lasso(_))
+                    && editor.session.current_layer().is_raster() =>
+            {
+                let bounds = editor.session.selection.as_ref().expect("checked").bounds;
+                PointerCursor::Selection(editor.canvas.transform().transform_rect_bbox(bounds))
+            }
             Tool::Fill | Tool::Select | Tool::Lasso => PointerCursor::Icon(CursorIcon::Crosshair),
         };
         // Xilem runs a canvas's draw closure on every rebuild. A cursor
@@ -199,22 +215,33 @@ impl CanvasView {
                                 .draw();
                         }
                         if let Some(floating) = editor.session.floating() {
-                            let mut preview = floating.image.clone();
-                            let dragging = matches!(editor.gesture, Gesture::Float(_));
-                            if let Gesture::Float(drag) = &editor.gesture {
-                                preview.placement = drag.preview;
-                            }
+                            let (placement, scale_x, scale_y, dragging) =
+                                if let Gesture::Float(drag) = &editor.gesture {
+                                    (drag.preview, drag.scale_x, drag.scale_y, true)
+                                } else {
+                                    (
+                                        floating.image.placement,
+                                        floating.scale_x,
+                                        floating.scale_y,
+                                        false,
+                                    )
+                                };
                             let brush = ImageBrush::new(floating.image.data.clone())
                                 .with_quality(ImageQuality::Medium);
                             painter.draw_image(
                                 &brush,
-                                transform * floating.preview_transform(preview.placement),
+                                transform * floating.preview_transform(placement, scale_x, scale_y),
                             );
-                            draw_handles(
-                                &mut painter,
-                                &preview,
-                                transform,
+                            let handles = Handles::with_edges(
+                                floating.image.rect(),
+                                placement.center,
+                                floating.box_transform_for(placement, scale_x, scale_y),
                                 scale,
+                            );
+                            draw_handle_set(
+                                &mut painter,
+                                handles,
+                                transform,
                                 prefs.scheme.palette().accent,
                                 dragging,
                             );

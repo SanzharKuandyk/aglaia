@@ -39,9 +39,75 @@ fn batched_selection_preserves_the_lasso_bends_and_final_box_corner() {
         let at = app.editor.canvas.document_point(center);
         let selection = app.editor.session.selection.as_ref().unwrap();
         assert!(selection.contains(at.x as i32, at.y as i32));
-        assert_eq!(app.editor.session.tool, Tool::Brush);
+        let expected_tool = if tool == Command::Lasso {
+            Tool::Lasso
+        } else {
+            Tool::Select
+        };
+        assert_eq!(app.editor.session.tool, expected_tool);
         assert!(!app.dirty());
     }
+}
+
+#[test]
+fn dragging_inside_lasso_selection_lifts_and_moves_pixels_without_ctrl_t() {
+    use super::widgets::PointerAreaAction::*;
+
+    let mut app = App::new();
+    app.editor.canvas.resize(Size::new(800., 600.));
+    let center = Point::new(400., 300.);
+    // Paint a mark at the center first.
+    app.pointer(Pressed {
+        point: center,
+        pressure: 1.,
+    });
+    app.pointer(Released {
+        point: center,
+        pressure: 1.,
+    });
+    let doc_center = app.editor.canvas.document_point(center);
+    assert_ne!(
+        app.editor
+            .session
+            .document
+            .sample(doc_center.x as i32, doc_center.y as i32),
+        [255; 4]
+    );
+
+    // Lasso around the mark, then immediately drag inside — should auto-enter Transform!
+    app.dispatch(Command::Lasso);
+    app.pointer(Pressed {
+        point: center - (40., 40.),
+        pressure: 1.,
+    });
+    app.paint_motion(&[
+        Moved {
+            point: center + (40., -40.),
+            pressure: 1.,
+        },
+        Moved {
+            point: center + (40., 40.),
+            pressure: 1.,
+        },
+    ]);
+    app.pointer(Released {
+        point: center + (-40., 40.),
+        pressure: 1.,
+    });
+    assert!(app.editor.session.selection.is_some());
+    assert!(app.editor.session.floating().is_none());
+
+    app.pointer(Pressed {
+        point: center,
+        pressure: 1.,
+    });
+    assert!(app.editor.session.floating().is_some());
+    app.pointer(Released {
+        point: center + (60., 0.),
+        pressure: 1.,
+    });
+    let floating = app.editor.session.floating().unwrap();
+    assert!(floating.image.placement.center.x > doc_center.x + 20.);
 }
 
 #[test]

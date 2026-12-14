@@ -228,6 +228,15 @@ impl PointerArea {
         {
             return handles.cursor(at);
         }
+        if let (Some(PointerCursor::Selection(bounds)), Some(at)) =
+            (self.cursor, self.cursor_at.get())
+        {
+            return if bounds.contains(at) {
+                CursorIcon::Move
+            } else {
+                CursorIcon::Crosshair
+            };
+        }
         self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
             cursor.icon(self.contact.is_some())
         })

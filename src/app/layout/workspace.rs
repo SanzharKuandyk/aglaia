@@ -63,6 +63,60 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                     UnitPoint::TOP_RIGHT
                 })
         });
+    let selection_bar = (app.editor.session.selection.is_some()
+        && app.editor.session.floating().is_none()
+        && !app.viewport.focus_mode
+        && !locked(app))
+    .then(|| {
+        let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
+        let pill_btn = |text: &'static str, primary: bool, cmd: Command| {
+            button(
+                label(text)
+                    .text_size(11.5)
+                    .color(if primary { BASE } else { FG }),
+                move |a: &mut App| a.dispatch(cmd),
+            )
+            .height(26.px())
+            .padding(Padding::from_vh(3.px(), 9.px()))
+            .background_color(if primary { accent() } else { raised_bg() })
+            .border_width(0.px())
+            .corner_radius(6.px())
+        };
+        let card = flex_row((
+            hinted(
+                pill_btn("Transform", selecting, Transform),
+                "Transform selection",
+                "Ctrl+T or drag inside selection · Move, stretch, rotate or flip",
+            ),
+            selecting.then(|| {
+                hinted(
+                    pill_btn("Paint inside", false, Brush),
+                    "Paint inside selection",
+                    "B · Switch to Brush and paint clipped inside this mask",
+                )
+            }),
+            hinted(
+                pill_btn("Clear", false, Clear),
+                "Clear selected pixels",
+                "Backspace · Erase pixels inside selection",
+            ),
+            hinted(
+                pill_btn("Deselect", !selecting, Deselect),
+                "Deselect",
+                "Ctrl+D · Remove active selection mask",
+            ),
+        ))
+        .gap(5.px())
+        .padding(Padding::from_vh(5.px(), 7.px()))
+        .background_color(panel_bg())
+        .border(hairline(), 1.px())
+        .corner_radius(9.px())
+        .box_shadow(floating_shadow());
+        sized_box(card)
+            .dims((Dim::MaxContent, Dim::MaxContent))
+            .padding(12.px())
+            .alignment(UnitPoint::BOTTOM)
+    });
     let center = flex_col((
         (!app.viewport.focus_mode).then(|| context(app)),
         (!app.viewport.focus_mode).then(|| {
@@ -84,6 +138,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             brushes,
             rendering,
             finishing,
+            selection_bar,
         ))
         .flex(1.),
     ))
@@ -191,13 +246,13 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
             "Sample color from canvas",
         ),
         tool(Select, Tool::Select, Icon::Select, "Rectangular selection"),
+        tool(Lasso, Tool::Lasso, Icon::Lasso, "Freehand selection"),
         tool(
             Object,
             Tool::Object,
             Icon::Object,
-            "Move or transform images & paths",
+            "Move or transform layer, image & paths",
         ),
-        tool(Lasso, Tool::Lasso, Icon::Lasso, "Freehand selection"),
         divider(),
         tool(Hand, Tool::Hand, Icon::Hand, "Pan across the canvas"),
         tool(Rotate, Tool::Rotate, Icon::Rotate, "Rotate canvas view"),
@@ -331,13 +386,16 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     } else if let Some(floating) = s.floating() {
         let p = floating.image.placement;
         let angle = p.angle.to_degrees().round() as i32;
+        let sx = (floating.scale_x * 100.).round() as i32;
+        let sy = (floating.scale_y * 100.).round() as i32;
+        let dims = if sx == sy {
+            format!("{sx}%   {angle}°")
+        } else {
+            format!("{sx}% × {sy}%   {angle}°")
+        };
         flex_row((
             label("Transform").text_size(12.).color(accent()),
-            (available >= 580.).then(|| {
-                label(format!("{:.0}%   {angle}°", p.scale * 100.))
-                    .text_size(12.)
-                    .color(MUTED)
-            }),
+            (available >= 580.).then(|| label(dims).text_size(12.).color(MUTED)),
             hinted(
                 pill("Flip H".into(), floating.flip_x, |a| {
                     a.editor.session.flip_floating(true)
@@ -411,6 +469,13 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         .boxed()
     } else if tool == Tool::Object {
         flex_row((
+            s.current_layer().is_raster().then(|| {
+                hinted(
+                    tab("Transform layer", false, Transform),
+                    "Transform raster layer",
+                    "Ctrl+T or drag on canvas · Move, stretch, rotate or flip layer",
+                )
+            }),
             (!app.viewport.narrow || s.selected_path().is_none())
                 .then(|| tab("Pick layer", false, PickLayer)),
             s.selected_path()
@@ -564,16 +629,28 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                     }),
                     (available >= 780.).then(|| {
                         hinted(
-                            pill(format!("Tol {}", opts.tolerance), opts.tolerance > 0, |a| {
-                                a.editor.session.fill_options.tolerance =
-                                    match a.editor.session.fill_options.tolerance {
-                                        0 => 12,
-                                        12 => 24,
-                                        24 => 40,
-                                        40 => 60,
-                                        _ => 0,
-                                    };
-                            }),
+                            pill(
+                                format!(
+                                    "{} {}",
+                                    if available >= 880. {
+                                        "Tolerance"
+                                    } else {
+                                        "Tol"
+                                    },
+                                    opts.tolerance
+                                ),
+                                opts.tolerance > 0,
+                                |a| {
+                                    a.editor.session.fill_options.tolerance =
+                                        match a.editor.session.fill_options.tolerance {
+                                            0 => 12,
+                                            12 => 24,
+                                            24 => 40,
+                                            40 => 60,
+                                            _ => 0,
+                                        };
+                                },
+                            ),
                             "Color tolerance",
                             "Click to cycle color match tolerance (0–60)",
                         )
@@ -584,31 +661,34 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .gap(if labels { 9.px() } else { 5.px() })
         .boxed()
+    } else if matches!(tool, Tool::Select | Tool::Lasso) {
+        flex_row((
+            flex_row((
+                tab("Box", tool == Tool::Select, Select),
+                tab("Lasso", tool == Tool::Lasso, Lasso),
+            ))
+            .gap(2.px()),
+            s.selection
+                .is_none()
+                .then(|| tab("Select ink in frame", false, SelectOpaque)),
+            (s.selection.is_some() && available >= 620.).then(|| {
+                label("Drag inside to move · Switch to Brush to mask")
+                    .text_size(12.)
+                    .color(MUTED)
+            }),
+        ))
+        .gap(8.px())
+        .boxed()
     } else {
         let title = match tool {
             Tool::Zoom => "Zoom",
             Tool::Hand => "Hand",
             Tool::Rotate => "Rotate",
-            Tool::Select => "Marquee",
-            Tool::Lasso => "Lasso",
             _ => "Picker",
         };
         flex_row((
             label(title).text_size(12.).color(MUTED),
-            (matches!(tool, Tool::Lasso | Tool::Select) && s.selection.is_none())
-                .then(|| tab("Select ink in frame", false, SelectOpaque)),
             (tool == Tool::Rotate).then(|| tab("Reset", false, Straighten)),
-            (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some()).then(|| {
-                hinted(
-                    tab("Transform", false, Transform),
-                    "Transform selection",
-                    "Ctrl+T · Move, resize, rotate or flip selected pixels",
-                )
-            }),
-            (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some())
-                .then(|| tab("Deselect", true, Deselect)),
-            (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some())
-                .then(|| tab("Clear", false, Clear)),
         ))
         .gap(8.px())
         .boxed()

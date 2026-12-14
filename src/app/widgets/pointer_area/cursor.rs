@@ -68,6 +68,9 @@ pub enum PointerCursor {
     },
     Icon(CursorIcon),
     Transform(Handles),
+    /// Active selection bounds in viewport coordinates: hovering inside shows
+    /// `Move` to hint instant drag-to-transform; outside stays `Crosshair`.
+    Selection(Rect),
 }
 
 impl PointerCursor {
@@ -76,6 +79,7 @@ impl PointerCursor {
             Self::Icon(CursorIcon::Grab) if pressed => CursorIcon::Grabbing,
             Self::Icon(icon) => icon,
             Self::Transform(_) => CursorIcon::Default,
+            Self::Selection(_) => CursorIcon::Crosshair,
             Self::Brush { .. } | Self::Eraser { .. } => CursorIcon::Crosshair,
         }
     }
@@ -136,7 +140,7 @@ impl PointerCursor {
                 };
                 draw_tip_outline(painter, center, outline, FRAC_PI_4, 0., accent, 1.45);
             }
-            Self::Transform(_) | Self::Icon(_) => {}
+            Self::Transform(_) | Self::Selection(_) | Self::Icon(_) => {}
         }
         painter.pop_clip();
     }

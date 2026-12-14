@@ -1,29 +1,35 @@
 //! Use the same geometry for the overlay, cursor and the start of a drag.
-//! The camera may mirror or rotate an image. Only its projected diagonal
+//! The camera may mirror or rotate an image. Only its projected direction
 //! determines which resize cursor is correct on screen.
 
 use std::f64::consts::FRAC_PI_4;
 
 use xilem::{
-    kurbo::{Affine, Point, Vec2},
+    kurbo::{Affine, Point, Rect, Vec2},
     masonry::core::CursorIcon,
 };
 
 use crate::document::PlacedImage;
 
-const HIT_RADIUS: f64 = 9.;
+const HIT_RADIUS: f64 = 12.;
+const EDGE_HIT_DISTANCE: f64 = 8.;
 const STEM: f64 = 26.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Handles {
     pub corners: [Point; 4],
+    /// Edge midpoints: `[Top, Right, Bottom, Left]`.
+    pub sides: [Point; 4],
     pub top: Point,
     pub rotation: Point,
+    pub with_sides: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
     Move,
     Scale { pivot: Point },
+    Stretch { pivot: Point, horizontal: bool },
     Rotate,
 }
 
@@ -32,14 +38,16 @@ impl Drag {
         match self {
             Self::Rotate => CursorIcon::Grab,
             Self::Move => CursorIcon::Move,
-            Self::Scale { pivot } => resize_cursor(camera * center - camera * *pivot),
+            Self::Scale { pivot } | Self::Stretch { pivot, .. } => {
+                resize_cursor(camera * center - camera * *pivot)
+            }
         }
     }
 }
 
-fn resize_cursor(diagonal: Vec2) -> CursorIcon {
+fn resize_cursor(direction: Vec2) -> CursorIcon {
     // Opposite handles share a cursor, so four orientations cover the circle.
-    let sector = (diagonal.atan2() / FRAC_PI_4).round() as i32;
+    let sector = (direction.atan2() / FRAC_PI_4).round() as i32;
     match sector.rem_euclid(4) {
         0 => CursorIcon::EwResize,
         1 => CursorIcon::NwseResize,
@@ -48,31 +56,69 @@ fn resize_cursor(diagonal: Vec2) -> CursorIcon {
     }
 }
 
+fn distance_to_segment(point: Point, a: Point, b: Point) -> f64 {
+    let ab = b - a;
+    let len2 = ab.hypot2();
+    if len2 < 1e-9 {
+        return point.distance(a);
+    }
+    let t = ((point - a).dot(ab) / len2).clamp(0., 1.);
+    point.distance(a + ab * t)
+}
+
 impl Handles {
     pub fn new(image: &PlacedImage, zoom: f64) -> Self {
-        let rect = image.rect();
-        let transform = image.transform();
+        Self::build(
+            image.rect(),
+            image.placement.center,
+            image.transform(),
+            zoom,
+            false,
+        )
+    }
+
+    pub fn with_edges(rect: Rect, center: Point, transform: Affine, zoom: f64) -> Self {
+        Self::build(rect, center, transform, zoom, true)
+    }
+
+    fn build(rect: Rect, center: Point, transform: Affine, zoom: f64, with_sides: bool) -> Self {
         let corners = [
             rect.origin(),
-            Point::new(rect.x1, 0.),
+            Point::new(rect.x1, rect.y0),
             Point::new(rect.x1, rect.y1),
-            Point::new(0., rect.y1),
+            Point::new(rect.x0, rect.y1),
         ]
         .map(|p| transform * p);
-        let top = corners[0].midpoint(corners[1]);
-        let rotation = top + (top - image.placement.center).normalize() * (STEM / zoom);
+        let sides = [
+            corners[0].midpoint(corners[1]),
+            corners[1].midpoint(corners[2]),
+            corners[2].midpoint(corners[3]),
+            corners[3].midpoint(corners[0]),
+        ];
+        let top = sides[0];
+        let up = top - center;
+        let dir = if up.hypot2() > 1e-9 {
+            up.normalize()
+        } else {
+            Vec2::new(0., -1.)
+        };
+        let rotation = top + dir * (STEM / zoom);
         Self {
             corners,
+            sides,
             top,
             rotation,
+            with_sides,
         }
     }
 
     pub fn projected(self, camera: Affine) -> Self {
         Self {
             corners: self.corners.map(|p| camera * p),
+            sides: self.sides.map(|p| camera * p),
             top: camera * self.top,
             rotation: camera * self.rotation,
+            with_sides: self.with_sides,
         }
     }
 
@@ -95,12 +141,30 @@ impl Handles {
             return Some(Drag::Rotate);
         }
         let center = self.center();
-        if at.distance(center) * zoom > HIT_RADIUS * 0.5
-            && let Some(i) = self.corners.iter().position(|&p| hit(p))
-        {
-            return Some(Drag::Scale {
-                pivot: self.corners[(i + 2) % 4],
-            });
+        if at.distance(center) * zoom > HIT_RADIUS * 0.5 {
+            if let Some(i) = self.corners.iter().position(|&p| hit(p)) {
+                return Some(Drag::Scale {
+                    pivot: self.corners[(i + 2) % 4],
+                });
+            }
+            if self.with_sides {
+                if let Some(i) = self.sides.iter().position(|&p| hit(p)) {
+                    return Some(Drag::Stretch {
+                        pivot: self.sides[(i + 2) % 4],
+                        horizontal: i == 1 || i == 3,
+                    });
+                }
+                for i in 0..4 {
+                    let a = self.corners[i];
+                    let b = self.corners[(i + 1) % 4];
+                    if distance_to_segment(at, a, b) * zoom <= EDGE_HIT_DISTANCE {
+                        return Some(Drag::Stretch {
+                            pivot: self.sides[(i + 2) % 4],
+                            horizontal: i == 1 || i == 3,
+                        });
+                    }
+                }
+            }
         }
         self.contains(at, zoom).then_some(Drag::Move)
     }

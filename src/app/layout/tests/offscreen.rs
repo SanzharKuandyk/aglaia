@@ -7,7 +7,10 @@ use std::{
 use masonry_imaging::{ImageRenderer, Layer, PreparedFrame, image_render::new_headless_renderer};
 use png::{ColorType, Encoder};
 use xilem::{
-    dpi::PhysicalSize, kurbo::Point, masonry::app::VisualLayerKind, tokio::runtime::Builder,
+    dpi::PhysicalSize,
+    kurbo::{Point, Rect},
+    masonry::app::VisualLayerKind,
+    tokio::runtime::Builder,
 };
 
 use crate::config::Command::{Opacity, Preset, QuickKeys, ShadowLayer};
@@ -51,6 +54,8 @@ fn render_workspace_offscreen() {
             "slider",
             "entry",
             "eraser",
+            "selection",
+            "transform",
             "keys",
             "record",
             "macro",
@@ -74,11 +79,41 @@ fn render_workspace_offscreen() {
             if name != "finish" {
                 app.editor.session.cancel_finish();
             }
+            if name != "transform" {
+                app.editor.session.cancel_transform();
+            }
+            if name != "selection" && name != "transform" {
+                app.editor.session.selection = None;
+                if matches!(
+                    app.editor.session.tool,
+                    crate::editor::Tool::Lasso | crate::editor::Tool::Select
+                ) {
+                    app.editor.session.tool = crate::editor::Tool::Brush;
+                }
+            }
             if app.layer_ui.brushes_open {
                 app.brushes.shelf.open();
                 app.brushes.previews.prepare(&app.brushes.shelf);
             }
             match name {
+                "selection" => {
+                    if !app.editor.session.current_layer().visible {
+                        app.dispatch(super::Visibility);
+                    }
+                    app.editor.session.tool = crate::editor::Tool::Brush;
+                    app.editor.session.begin(Point::new(520., 360.)).unwrap();
+                    app.editor.session.extend(Point::new(820., 560.)).unwrap();
+                    app.editor.session.finish();
+                    app.editor.session.tool = crate::editor::Tool::Lasso;
+                    app.editor.session.selection = Some(Rect::new(480., 320., 860., 600.).into());
+                }
+                "transform" => {
+                    if !app.editor.session.current_layer().visible {
+                        app.dispatch(super::Visibility);
+                    }
+                    app.editor.session.selection = Some(Rect::new(480., 320., 860., 600.).into());
+                    app.editor.session.begin_transform().unwrap();
+                }
                 "history" => {
                     for _ in 0..7 {
                         app.dispatch(super::Visibility);

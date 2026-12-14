@@ -21,6 +21,8 @@ use super::{
 pub struct FloatingSelection {
     pub layer: LayerId,
     pub image: PlacedImage,
+    pub scale_x: f64,
+    pub scale_y: f64,
     pub flip_x: bool,
     pub flip_y: bool,
     original: Placement,
@@ -28,27 +30,25 @@ pub struct FloatingSelection {
 }
 
 impl FloatingSelection {
-    pub fn transform(&self) -> Affine {
-        let p = self.image.placement;
-        let sx = if self.flip_x { -p.scale } else { p.scale };
-        let sy = if self.flip_y { -p.scale } else { p.scale };
-        Affine::translate(p.center.to_vec2())
-            * Affine::rotate(p.angle)
-            * Affine::scale_non_uniform(sx, sy)
+    /// Unflipped transform of the selection cage used for handle placement.
+    pub fn box_transform(&self) -> Affine {
+        self.box_transform_for(self.image.placement, self.scale_x, self.scale_y)
+    }
+
+    pub fn box_transform_for(&self, placement: Placement, scale_x: f64, scale_y: f64) -> Affine {
+        Affine::translate(placement.center.to_vec2())
+            * Affine::rotate(placement.angle)
+            * Affine::scale_non_uniform(scale_x, scale_y)
             * Affine::translate(-self.image.rect().center().to_vec2())
     }
 
-    pub fn preview_transform(&self, placement: Placement) -> Affine {
-        let sx = if self.flip_x {
-            -placement.scale
-        } else {
-            placement.scale
-        };
-        let sy = if self.flip_y {
-            -placement.scale
-        } else {
-            placement.scale
-        };
+    pub fn transform(&self) -> Affine {
+        self.preview_transform(self.image.placement, self.scale_x, self.scale_y)
+    }
+
+    pub fn preview_transform(&self, placement: Placement, scale_x: f64, scale_y: f64) -> Affine {
+        let sx = if self.flip_x { -scale_x } else { scale_x };
+        let sy = if self.flip_y { -scale_y } else { scale_y };
         Affine::translate(placement.center.to_vec2())
             * Affine::rotate(placement.angle)
             * Affine::scale_non_uniform(sx, sy)
@@ -56,7 +56,11 @@ impl FloatingSelection {
     }
 
     pub fn unchanged(&self) -> bool {
-        !self.flip_x && !self.flip_y && self.image.placement == self.original
+        !self.flip_x
+            && !self.flip_y
+            && (self.scale_x - 1.).abs() < 1e-6
+            && (self.scale_y - 1.).abs() < 1e-6
+            && self.image.placement == self.original
     }
 }
 
@@ -206,6 +210,8 @@ impl Session {
         self.floating = Some(FloatingSelection {
             layer: layer_id,
             image,
+            scale_x: 1.,
+            scale_y: 1.,
             flip_x: false,
             flip_y: false,
             original: placement,
@@ -227,6 +233,8 @@ impl Session {
     pub fn reset_floating(&mut self) {
         if let Some(floating) = &mut self.floating {
             floating.image.placement = floating.original;
+            floating.scale_x = 1.;
+            floating.scale_y = 1.;
             floating.flip_x = false;
             floating.flip_y = false;
         }
@@ -372,5 +380,16 @@ mod tests {
         s.undo();
         assert_eq!(s.current_layer().pixel(10, 10), Some(red));
         assert_eq!(s.current_layer().pixel(20, 10).unwrap_or_default(), [0; 4]);
+
+        // Non-uniform width stretch doubles X span while preserving Y height.
+        s.selection = Some(Rect::new(10., 10., 14., 11.).into());
+        s.begin_transform().unwrap();
+        let floating = s.floating_mut().unwrap();
+        floating.scale_x = 2.;
+        floating.scale_y = 1.;
+        s.commit_transform().unwrap();
+        assert_eq!(s.current_layer().pixel(8, 10), Some(red));
+        assert_eq!(s.current_layer().pixel(15, 10), Some(blue));
+        assert_eq!(s.current_layer().pixel(11, 9).unwrap_or_default(), [0; 4]);
     }
 }
