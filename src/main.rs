@@ -32,9 +32,5 @@ fn main() -> Result<(), EventLoopError> {
         windows,
         app::theme(),
     );
-    event_loop.run_app(&mut WindowHandler {
-        masonry,
-        driver,
-        modifiers: Default::default(),
-    })
+    event_loop.run_app(&mut WindowHandler::new(masonry, driver))
 }

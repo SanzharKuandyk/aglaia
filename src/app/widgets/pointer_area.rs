@@ -215,6 +215,12 @@ impl PointerArea {
             .and(self.cursor_at.get())
     }
 
+    /// True while hovering or painting on the canvas with an active brush/eraser
+    /// circle so the window can hide the redundant OS crosshair underneath it.
+    pub(crate) fn hides_system_cursor(&self) -> bool {
+        self.cursor.is_some_and(PointerCursor::has_footprint) && self.cursor_at.get().is_some()
+    }
+
     fn cursor_icon(&self) -> CursorIcon {
         if let (Some(PointerCursor::Transform(handles)), Some(at)) =
             (self.cursor, self.cursor_at.get())
@@ -228,22 +234,31 @@ impl PointerArea {
 
     // The contact keeps its original identity so motion and release still
     // match if the pen leaves proximity or the system recycles its ID.
+    // On Windows winit 0.30 also delivers hovering stylus moves (WM_POINTERUPDATE)
+    // as TouchPhase::Moved, so identify hovering pens via `is_pen` too.
     fn translated_pen(&self, event: &PointerEvent, is_pen: impl FnOnce(PointerId) -> bool) -> bool {
         if !self.track_source {
             return false;
         }
-        let pointer = match event {
+        match event {
             PointerEvent::Down(e) if e.pointer.pointer_type == PointerType::Touch => {
-                return e.button == Some(PointerButton::PenEraser)
+                e.button == Some(PointerButton::PenEraser)
                     || self.touch_mode == Some(TouchMode::AsPen)
-                    || e.pointer.pointer_id.is_some_and(is_pen);
+                    || e.pointer.pointer_id.is_some_and(is_pen)
             }
-            PointerEvent::Move(e) => e.pointer,
-            PointerEvent::Up(e) => e.pointer,
-            PointerEvent::Cancel(pointer) => *pointer,
-            _ => return false,
-        };
-        pointer.pointer_type == PointerType::Touch && self.contact == Some(pointer)
+            PointerEvent::Move(e) if e.pointer.pointer_type == PointerType::Touch => {
+                self.contact == Some(e.pointer)
+                    || self.touch_mode == Some(TouchMode::AsPen)
+                    || e.pointer.pointer_id.is_some_and(is_pen)
+            }
+            PointerEvent::Up(e) => {
+                e.pointer.pointer_type == PointerType::Touch && self.contact == Some(e.pointer)
+            }
+            PointerEvent::Cancel(pointer) => {
+                pointer.pointer_type == PointerType::Touch && self.contact == Some(*pointer)
+            }
+            _ => false,
+        }
     }
 
     fn update_cursor_position(&mut self, ctx: &mut EventCtx<'_>, event: &PointerEvent, pen: bool) {
@@ -818,6 +833,14 @@ mod tests {
         let down = PointerEvent::Down(contact.clone());
         assert!(!area.translated_pen(&down, |_| false));
         assert!(area.translated_pen(&down, |id| Some(id) == contact.pointer.pointer_id));
+        let hover = PointerEvent::Move(xilem::masonry::core::PointerUpdate {
+            pointer: contact.pointer,
+            current: PointerState::default(),
+            coalesced: vec![],
+            predicted: vec![],
+        });
+        assert!(!area.translated_pen(&hover, |_| false));
+        assert!(area.translated_pen(&hover, |id| Some(id) == contact.pointer.pointer_id));
         area.contact = Some(contact.pointer);
         assert!(area.translated_pen(&PointerEvent::Up(contact), |_| panic!(
             "pen-up must keep the original source"

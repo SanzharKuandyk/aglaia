@@ -39,6 +39,8 @@ mod timelapse;
 mod training;
 mod widgets;
 
+pub(crate) use widgets::PointerArea;
+
 use activity::Activity;
 use collection::Collection;
 use components::NewDocumentForm;

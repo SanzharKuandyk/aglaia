@@ -5,10 +5,10 @@ use xilem::masonry::imaging::Painter;
 
 use crate::app::widgets::handles::Handles;
 
-// Keep ultra-fine tips legible even when zoomed far out by clamping the drawn
-// indicator ring to a visible minimum radius while showing a subtle inner dot.
-const MIN_VISIBLE_RADIUS: f64 = 2.5;
-const CENTER_DOT_THRESHOLD: f64 = 14.;
+// Keep ultra-fine tips legible even when zoomed far out (and with the OS
+// crosshair hidden) by clamping the drawn ring to a visible minimum radius.
+const MIN_VISIBLE_RADIUS: f64 = 3.0;
+const CENTER_DOT_THRESHOLD: f64 = 9.;
 const OUTER_STROKE: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
