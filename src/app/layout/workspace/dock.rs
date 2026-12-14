@@ -373,38 +373,44 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 shelf.saved_brush(index)
             };
             let ink = if selected { accent() } else { FG };
-            sized_box(
-                button(
-                    flex_row((
-                        sized_box(studio::named_preview(settings, recipe.name.clone()))
-                            .dims((44.px(), 18.px())),
-                        label(recipe.name.clone())
-                            .text_size(11.5)
-                            .color(ink)
-                            .line_break_mode(LineBreaking::Clip)
-                            .flex(1.),
-                        label(settings.diameter.to_string())
-                            .text_size(11.)
-                            .color(if selected { accent() } else { MUTED }),
-                    ))
-                    .gap(6.px()),
-                    move |a: &mut App| {
-                        if !locked(a) {
-                            a.select_brush(index)
-                        }
-                    },
+            let tip_title = recipe.name.clone();
+            let tip_detail = recipe.description();
+            hinted(
+                sized_box(
+                    button(
+                        flex_row((
+                            sized_box(studio::named_preview(settings, recipe.name.clone()))
+                                .dims((44.px(), 18.px())),
+                            label(recipe.name.clone())
+                                .text_size(11.5)
+                                .color(ink)
+                                .line_break_mode(LineBreaking::Clip)
+                                .flex(1.),
+                            label(settings.diameter.to_string())
+                                .text_size(11.)
+                                .color(if selected { accent() } else { MUTED }),
+                        ))
+                        .gap(6.px()),
+                        move |a: &mut App| {
+                            if !locked(a) {
+                                a.select_brush(index)
+                            }
+                        },
+                    )
+                    .height(CONTROL.px())
+                    .padding(Padding::from_vh(3.px(), 7.px()))
+                    .corner_radius(6.px())
+                    .border_width(0.px()),
                 )
-                .height(CONTROL.px())
-                .padding(Padding::from_vh(3.px(), 7.px()))
                 .corner_radius(6.px())
-                .border_width(0.px()),
+                .background_color(if selected {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                }),
+                tip_title,
+                tip_detail,
             )
-            .corner_radius(6.px())
-            .background_color(if selected {
-                selected_bg()
-            } else {
-                Color::TRANSPARENT
-            })
         })
         .collect::<Vec<_>>();
     flex_col((

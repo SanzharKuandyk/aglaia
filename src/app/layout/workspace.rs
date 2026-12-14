@@ -559,7 +559,14 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
             false,
             Straighten,
         ),
-        tab("Flip", camera.mirrored, Mirror),
+        hinted(tab("Flip", camera.mirrored, Mirror), "Flip view", {
+            let chord = &app.keys.binding(Mirror).chord;
+            if chord.is_empty() {
+                "Mirror canvas horizontally".to_owned()
+            } else {
+                format!("{chord} · Mirror canvas horizontally")
+            }
+        }),
     ))
     .gap(4.px())
     .padding(Padding::from_vh(0.px(), 9.px()))

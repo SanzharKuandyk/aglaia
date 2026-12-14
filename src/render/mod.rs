@@ -183,9 +183,7 @@ impl Images {
                 .placed
                 .entry(layer.id)
                 .or_insert_with(|| PlacedMip::new(&placed.data, image_sampling));
-            if !cached.matches(&placed.data, image_sampling) {
-                *cached = PlacedMip::new(&placed.data, image_sampling);
-            }
+            cached.update(&placed.data, image_sampling);
             let scale_x = f64::from(placed.data.width) / f64::from(cached.image.width);
             let scale_y = f64::from(placed.data.height) / f64::from(cached.image.height);
             let brush = ImageBrush::new(cached.image.clone()).with_quality(
@@ -270,9 +268,7 @@ impl Images {
                         .visible
                         .entry((layer.id, key))
                         .or_insert_with(|| TileImage::new(tile, sampling));
-                    if !image.matches(tile, sampling) {
-                        *image = TileImage::new(tile, sampling);
-                    }
+                    image.update(tile, sampling);
                     painter
                         .fill(paint_bounds, &image.brush)
                         .brush_transform(Some(sampling.transform(tile_transform)))

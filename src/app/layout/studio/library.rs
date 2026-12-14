@@ -21,8 +21,8 @@ use crate::{
 };
 
 use super::super::{
-    FG, MUTED, accent, control, floating_shadow, hairline, panel_bg, raised_bg, recessed_bg,
-    selected_bg,
+    FG, MUTED, accent, control, floating_shadow, hairline, hinted, panel_bg, raised_bg,
+    recessed_bg, selected_bg,
 };
 use super::{CATEGORIES, preview};
 
@@ -102,32 +102,38 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
         format!("{size} px · {base}")
     };
     let name: String = recipe.name.chars().take(layout.name_limit).collect();
-    button(
-        flex_col((
-            sized_box(preview(settings)).height(layout.sample_height.px()),
-            flex_row((
-                label(name)
-                    .text_size(12.)
-                    .color(if selected { accent() } else { FG })
-                    .line_break_mode(LineBreaking::Clip)
-                    .flex(1.),
-                selected.then(|| label("✓").text_size(12.5).color(accent())),
-            )),
-            label(caption).text_size(10.5).color(MUTED),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(2.px()),
-        move |a: &mut App| a.select_brush(index),
+    let tip_title = recipe.name.clone();
+    let tip_detail = recipe.description();
+    hinted(
+        button(
+            flex_col((
+                sized_box(preview(settings)).height(layout.sample_height.px()),
+                flex_row((
+                    label(name)
+                        .text_size(12.)
+                        .color(if selected { accent() } else { FG })
+                        .line_break_mode(LineBreaking::Clip)
+                        .flex(1.),
+                    selected.then(|| label("✓").text_size(12.5).color(accent())),
+                )),
+                label(caption).text_size(10.5).color(MUTED),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(2.px()),
+            move |a: &mut App| a.select_brush(index),
+        )
+        .background_color(if selected {
+            selected_bg()
+        } else {
+            recessed_bg()
+        })
+        .border(if selected { accent() } else { hairline() }, 1.px())
+        .corner_radius(8.px())
+        .padding(7.px())
+        .dims((layout.card_width.px(), layout.card_height.px())),
+        tip_title,
+        tip_detail,
     )
-    .background_color(if selected {
-        selected_bg()
-    } else {
-        recessed_bg()
-    })
-    .border(if selected { accent() } else { hairline() }, 1.px())
-    .corner_radius(8.px())
-    .padding(7.px())
-    .dims((layout.card_width.px(), layout.card_height.px()))
 }
 
 pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {

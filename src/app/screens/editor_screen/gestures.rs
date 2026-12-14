@@ -80,6 +80,24 @@ impl EditorScreen {
                     *previous = *point;
                 }
             }
+            Gesture::DragZoom { anchor, previous_x } => {
+                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                    const PIXELS_PER_DOUBLING: f64 = 180.;
+                    let factor = ((point.x - *previous_x) / PIXELS_PER_DOUBLING).exp2();
+                    self.canvas.zoom(*anchor, factor);
+                    *previous_x = point.x;
+                }
+            }
+            Gesture::Rotate(previous) => {
+                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                    let center = self.canvas.viewport.view_rect().center();
+                    let (a, b) = (*previous - center, *point - center);
+                    if a.hypot() > 3. && b.hypot() > 3. {
+                        self.canvas.turn(b.atan2() - a.atan2());
+                    }
+                    *previous = *point;
+                }
+            }
             Gesture::Image(drag) => {
                 if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
                     drag.update(self.canvas.document_point(*point));

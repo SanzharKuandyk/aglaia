@@ -38,6 +38,34 @@ impl Recipe {
             },
         })
     }
+
+    /// Plain-English use-case description for hover tooltips.
+    pub fn description(&self) -> String {
+        if let Some(note) = catalog::description(&self.name) {
+            return note.to_owned();
+        }
+        use super::Tip::*;
+        let kind = match self.brush.tip {
+            Blender => "Custom smudge blender — softens & pulls existing paint",
+            Bristle if self.brush.wet > 0 => {
+                "Custom wet bristle paint — blends with textured strokes"
+            }
+            Bristle => "Custom dry bristle brush — textured painterly strokes",
+            Flat if self.brush.wet > 0 => "Custom wet chisel flat — painterly planes & blending",
+            Flat => "Custom direction-following flat brush",
+            Nib => "Custom tapered ink nib for expressive linework",
+            Pencil => "Custom textured pencil for sketching and shading",
+            Wash if self.brush.wet > 0 => "Custom wet watercolor — melts & mixes colors on canvas",
+            Wash => "Custom translucent wash brush for smooth glazing",
+            Air => "Custom soft airbrush for smooth tonal transitions",
+            Pastel => "Custom dry textured pastel brush",
+            Rake | Lock | Silk | Shine => "Custom multi-strand ribbon brush for hair & fibers",
+            Flick => "Custom dual-tapered flick brush for sharp accents",
+            Round if self.brush.wet > 0 => "Custom wet round brush — paints and mixes color",
+            Round => "Custom round brush",
+        };
+        kind.to_owned()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

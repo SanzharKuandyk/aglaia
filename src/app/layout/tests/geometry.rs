@@ -667,7 +667,7 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     root.handle_window_event(WindowEvent::AnimFrame(Duration::from_millis(600)));
     let _ = root.redraw();
     assert!(pump(&mut root, &mut app, false) > 0);
-    assert_eq!(app.hint.as_ref().map(|h| h.title), Some("Brush"));
+    assert_eq!(app.hint.as_ref().map(|h| h.title.as_str()), Some("Brush"));
     let choice = action_bounds(root.get_subwindow_root(0), "Multiply").center();
     drag(&mut root, choice, choice);
     pump(&mut root, &mut app, true);

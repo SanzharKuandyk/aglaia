@@ -25,7 +25,7 @@ const SHOW_DELAY: Duration = Duration::from_millis(550);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveHint {
-    pub title: &'static str,
+    pub title: String,
     pub detail: String,
     pub anchor: Rect,
 }
@@ -33,18 +33,18 @@ pub struct ActiveHint {
 #[derive(Clone, Debug)]
 pub enum HintAction {
     Show(ActiveHint),
-    Hide(&'static str),
+    Hide(String),
 }
 
 pub struct Hint<V> {
     pub child: V,
-    pub title: &'static str,
+    pub title: String,
     pub detail: String,
 }
 
 pub struct HintChild {
     child: WidgetPod<dyn Widget>,
-    title: &'static str,
+    title: String,
     detail: String,
     hovered: bool,
     shown: bool,
@@ -62,7 +62,7 @@ impl HintChild {
         self.elapsed = Duration::ZERO;
         if self.shown {
             self.shown = false;
-            ctx.submit_action::<HintAction>(HintAction::Hide(self.title));
+            ctx.submit_action::<HintAction>(HintAction::Hide(self.title.clone()));
         }
     }
 }
@@ -101,7 +101,7 @@ impl Widget for HintChild {
             self.shown = true;
             let anchor = Rect::from_origin_size(ctx.to_window(Point::ORIGIN), self.size);
             ctx.submit_action::<HintAction>(HintAction::Show(ActiveHint {
-                title: self.title,
+                title: self.title.clone(),
                 detail: self.detail.clone(),
                 anchor,
             }));
@@ -157,7 +157,7 @@ impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
         let pod = ctx.with_action_widget(|ctx| {
             ctx.create_pod(HintChild {
                 child: child.new_widget.erased().to_pod(),
-                title: self.title,
+                title: self.title.clone(),
                 detail: self.detail.clone(),
                 hovered: false,
                 shown: false,
@@ -176,7 +176,9 @@ impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
         mut element: Mut<'_, Self::Element>,
         app: &mut App,
     ) {
-        element.widget.title = self.title;
+        if element.widget.title != self.title {
+            element.widget.title.clone_from(&self.title);
+        }
         if element.widget.detail != self.detail {
             element.widget.detail.clone_from(&self.detail);
         }

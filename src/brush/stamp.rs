@@ -65,6 +65,7 @@ pub(crate) enum Neighbors {
 pub(crate) struct Dab {
     pub center: Point,
     pub radius: f64,
+    pub pressure: f64,
     pub seed: u32,
 }
 
@@ -438,6 +439,7 @@ impl Brush {
             emit(SpanStep::Dab(Dab {
                 center: point,
                 radius,
+                pressure,
                 seed,
             }));
             stamp.rows(point, previous, neighbors, bounds, &mut |y, x, alpha| {

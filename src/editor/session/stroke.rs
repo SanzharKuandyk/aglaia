@@ -46,6 +46,81 @@ fn sample_pickup(layer: &Layer, center: Point, radius: f64) -> [f64; 4] {
     sum.map(|v| v / points.len() as f64)
 }
 
+fn srgb_to_linear(c: f64) -> f64 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(c: f64) -> f64 {
+    let c = c.clamp(0., 1.);
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1. / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = rgb.map(srgb_to_linear);
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    [
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ]
+}
+
+fn oklab_to_srgb([l, a, b]: [f64; 3]) -> [f64; 3] {
+    let l_ = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+    let m_ = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+    let s_ = (l - 0.089_484_177_5 * a - 1.291_485_548_0 * b).powi(3);
+    [
+        linear_to_srgb(4.076_741_662_1 * l_ - 3.307_711_591_3 * m_ + 0.230_969_929_2 * s_),
+        linear_to_srgb(-1.268_438_004_6 * l_ + 2.609_757_401_1 * m_ - 0.341_319_396_5 * s_),
+        linear_to_srgb(-0.004_196_086_3 * l_ - 0.703_418_614_7 * m_ + 1.707_614_701_0 * s_),
+    ]
+}
+
+/// Perceptually blend two premultiplied colors in OKLab so warm-to-cool
+/// anime skin and hair transitions stay clean instead of going muddy gray.
+fn mix_oklab_premul(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
+    let t = t.clamp(0., 1.);
+    let out_a = (a[3] * (1. - t) + b[3] * t).clamp(0., 1.);
+    if out_a <= 1e-4 {
+        return [0.; 4];
+    }
+    if a[3] <= 1e-4 {
+        return [
+            b[0] / b[3] * out_a,
+            b[1] / b[3] * out_a,
+            b[2] / b[3] * out_a,
+            out_a,
+        ];
+    }
+    if b[3] <= 1e-4 {
+        return [
+            a[0] / a[3] * out_a,
+            a[1] / a[3] * out_a,
+            a[2] / a[3] * out_a,
+            out_a,
+        ];
+    }
+    let ca = srgb_to_oklab([a[0] / a[3], a[1] / a[3], a[2] / a[3]]);
+    let cb = srgb_to_oklab([b[0] / b[3], b[1] / b[3], b[2] / b[3]]);
+    let w = (b[3] * t) / out_a;
+    let mixed = oklab_to_srgb([
+        ca[0] * (1. - w) + cb[0] * w,
+        ca[1] * (1. - w) + cb[1] * w,
+        ca[2] * (1. - w) + cb[2] * w,
+    ]);
+    [mixed[0] * out_a, mixed[1] * out_a, mixed[2] * out_a, out_a]
+}
+
 fn smudge_pixel(pickup: [f64; 4], dst: [u8; 4], strength: f64, alpha_locked: bool) -> [u8; 4] {
     let t = (strength * 0.58).clamp(0., 1.);
     if t <= 0. {
@@ -341,28 +416,29 @@ impl Stroke {
                                 f64::from(base_ink[2]) / 255.,
                                 1.,
                             ];
+                            // Light pressure dilutes wet brushes into soft canvas blending;
+                            // firmer pressure loads fresh pigment for single-brush blending.
+                            let press = dab.pressure.clamp(0.05, 1.);
+                            let diluted_wet =
+                                (wet_amount + (1. - press) * 0.42 * wet_amount).clamp(0., 0.98);
                             let next_pickup = match active_pickup {
                                 None => {
                                     if is_blender {
                                         sampled
                                     } else {
-                                        let mix = wet_amount * sampled[3];
-                                        [0, 1, 2, 3]
-                                            .map(|c| ink_p[c] * (1. - mix) + sampled[c] * mix)
+                                        let mix = diluted_wet * sampled[3];
+                                        mix_oklab_premul(ink_p, sampled, mix)
                                     }
                                 }
                                 Some(prev) => {
                                     if is_blender {
-                                        let pull = 0.28;
-                                        [0, 1, 2, 3]
-                                            .map(|c| prev[c] * (1. - pull) + sampled[c] * pull)
+                                        mix_oklab_premul(prev, sampled, 0.28)
                                     } else {
-                                        let pull = wet_amount * 0.38 * sampled[3];
-                                        let pulled = [0, 1, 2, 3]
-                                            .map(|c| prev[c] * (1. - pull) + sampled[c] * pull);
-                                        let charge = (1. - wet_amount) * 0.30;
-                                        [0, 1, 2, 3]
-                                            .map(|c| pulled[c] * (1. - charge) + ink_p[c] * charge)
+                                        let pull = diluted_wet * 0.44 * sampled[3];
+                                        let pulled = mix_oklab_premul(prev, sampled, pull);
+                                        let charge =
+                                            (1. - diluted_wet) * 0.34 * (0.25 + 0.75 * press);
+                                        mix_oklab_premul(pulled, ink_p, charge)
                                     }
                                 }
                             };

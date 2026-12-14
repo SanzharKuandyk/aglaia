@@ -246,14 +246,14 @@ fn draw_link(
             a.sample.position.lerp(b.sample.position, t)
         };
         let axis = a.axis + (b.axis - a.axis) * t;
-        (center, axis, radius)
+        (center, axis, radius, pressure)
     };
     let mut start = envelope(0.);
     for step in 1..=steps {
         let t = step as f64 / steps as f64;
         let end = envelope(t);
         for &(offset, width, opacity) in fibers(brush.tip) {
-            let point = |(center, axis, radius): (Point, Vec2, f64)| {
+            let point = |(center, axis, radius, _): (Point, Vec2, f64, f64)| {
                 (
                     center + axis * (radius * offset),
                     (radius * width).max(0.37),
@@ -262,6 +262,7 @@ fn draw_link(
             let segment = Segment {
                 from: point(start),
                 to: point(end),
+                pressure: (start.3, end.3),
                 length: span / steps as f64,
                 at: a.length + span * (step - 1) as f64 / steps as f64,
                 opacity,
@@ -275,6 +276,7 @@ fn draw_link(
 struct Segment {
     from: (Point, f64),
     to: (Point, f64),
+    pressure: (f64, f64),
     at: f64,
     length: f64,
     opacity: f64,
@@ -315,15 +317,20 @@ impl Segment {
                 let delta = Point::new(x as f64 + 0.5, y as f64 + 0.5) - a;
                 let u = (delta.dot(vector) * inv).clamp(0., 1.);
                 let at = self.at + self.length * u;
-                let entrance = if brush.tip == Tip::Flick {
-                    (at / (taper * 0.45)).clamp(0.04, 1.)
-                } else {
-                    1.
+                let entrance = match brush.tip {
+                    Tip::Flick => (at / (taper * 0.45)).clamp(0.04, 1.),
+                    Tip::Lock | Tip::Silk | Tip::Shine => (at / (taper * 0.55)).clamp(0.08, 1.),
+                    _ => 1.,
                 };
                 let end = ((finish - at) / taper).clamp(0.025, 1.);
                 let radius = (r0 + (r1 - r0) * u) * entrance.min(end);
                 let d = (delta - vector * u).hypot();
                 let mut amount = ((radius + 0.5 - d) / (1. + softness * radius)).clamp(0., 1.);
+                if amount > 0. && brush.opacity_pressure > 0 {
+                    let press = self.pressure.0 + (self.pressure.1 - self.pressure.0) * u;
+                    let op_scale = 1. - f64::from(brush.opacity_pressure) / 100. * (1. - press);
+                    amount *= op_scale.clamp(0.05, 1.);
+                }
                 if amount > 0. && brush.grain != 0 {
                     amount *= 1. - super::stamp::paper(x, y) * brush.grain as f64 / 100.;
                 }

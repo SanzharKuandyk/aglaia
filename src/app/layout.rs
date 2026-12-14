@@ -81,19 +81,26 @@ pub(super) const PALETTE: [[u8; 3]; 7] = [
 
 pub(super) fn hinted<V: WidgetView<App>>(
     view: V,
-    title: &'static str,
+    title: impl Into<String>,
     detail: impl Into<String>,
 ) -> impl WidgetView<App> {
     Hint {
         child: view,
-        title,
+        title: title.into(),
         detail: detail.into(),
     }
 }
 
 fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64, f64)) {
-    let estimated_w = 196.;
-    let estimated_h = if hint.detail.is_empty() { 30. } else { 46. };
+    let long = hint.detail.len() > 38;
+    let estimated_w = if long { 244. } else { 196. };
+    let estimated_h = if hint.detail.is_empty() {
+        30.
+    } else if long {
+        64.
+    } else {
+        46.
+    };
     let anchor = hint.anchor;
     let (mut x, mut y) = if anchor.x0 < 56. {
         (anchor.x1 + 8., anchor.y0)
@@ -113,7 +120,7 @@ fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64,
     y = y.clamp(8., (app.window_height - estimated_h - 8.).max(8.));
     let has_detail = !hint.detail.is_empty();
     let card = flex_col((
-        label(hint.title).text_size(12.).color(FG),
+        label(hint.title.clone()).text_size(12.).color(FG),
         has_detail.then(|| label(hint.detail.clone()).text_size(11.).color(MUTED)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -123,8 +130,13 @@ fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64,
     .border(hairline(), 1.px())
     .corner_radius(7.px())
     .box_shadow(floating_shadow());
+    let width = if long {
+        Dim::Fixed(240.px())
+    } else {
+        Dim::MaxContent
+    };
     (
-        Passive(sized_box(card).dims((Dim::MaxContent, Dim::MaxContent))),
+        Passive(sized_box(card).dims((width, Dim::MaxContent))),
         (x, y),
     )
 }

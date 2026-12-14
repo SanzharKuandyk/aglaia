@@ -44,53 +44,76 @@ impl Sampling {
 
 pub(super) struct TileImage {
     // Retaining the source makes identity safe across undo and copy-on-write.
+    // Caching visited mip blocks avoids re-reducing tiles when zooming back and forth.
     source: Arc<Vec<u8>>,
+    levels: Vec<(u32, ImageData)>,
     sampling: Sampling,
     pub brush: ImageBrush,
 }
 
 impl TileImage {
     pub fn new(source: &Arc<Vec<u8>>, sampling: Sampling) -> Self {
-        let side = EDGE / sampling.block;
-        let pixels = if sampling.block == 1 {
-            source.clone()
-        } else {
-            Arc::new(reduce(source, sampling.block as usize))
-        };
-        let brush = ImageBrush::new(ImageData {
-            data: Blob::new(pixels),
-            width: side,
-            height: side,
-            format: ImageFormat::Rgba8,
-            alpha_type: ImageAlphaType::Alpha,
-        })
-        .with_quality(sampling.quality);
+        let image = Self::build_level(source, sampling.block);
+        let brush = ImageBrush::new(image.clone()).with_quality(sampling.quality);
         Self {
             source: source.clone(),
+            levels: vec![(sampling.block, image)],
             sampling,
             brush,
         }
     }
 
-    pub fn matches(&self, source: &Arc<Vec<u8>>, sampling: Sampling) -> bool {
-        self.sampling == sampling && Arc::ptr_eq(&self.source, source)
+    pub fn update(&mut self, source: &Arc<Vec<u8>>, sampling: Sampling) {
+        if !Arc::ptr_eq(&self.source, source) {
+            *self = Self::new(source, sampling);
+            return;
+        }
+        if self.sampling == sampling {
+            return;
+        }
+        let image = if let Some((_, cached)) = self
+            .levels
+            .iter()
+            .find(|(block, _)| *block == sampling.block)
+        {
+            cached.clone()
+        } else {
+            let built = Self::build_level(&self.source, sampling.block);
+            self.levels.push((sampling.block, built.clone()));
+            built
+        };
+        self.sampling = sampling;
+        self.brush = ImageBrush::new(image).with_quality(sampling.quality);
+    }
+
+    fn build_level(source: &Arc<Vec<u8>>, block: u32) -> ImageData {
+        let side = EDGE / block;
+        let pixels = if block == 1 {
+            source.clone()
+        } else {
+            Arc::new(reduce(source, block as usize))
+        };
+        ImageData {
+            data: Blob::new(pixels),
+            width: side,
+            height: side,
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+        }
     }
 }
 
-/// Cached premultiplied downsampled preview for a placed image layer.
+/// Cached premultiplied downsampled mip levels for a placed image layer.
 pub(super) struct PlacedMip {
     source_id: u64,
+    levels: Vec<(u32, ImageData)>,
     block: u32,
     pub image: ImageData,
 }
 
 impl PlacedMip {
     pub fn new(source: &ImageData, sampling: Sampling) -> Self {
-        let max_block = source.width.min(source.height).max(1);
-        let mut block = sampling.block.min(max_block);
-        if block > 1 && !block.is_power_of_two() {
-            block = block.next_power_of_two() / 2;
-        }
+        let block = Self::clamp_block(source, sampling.block);
         let image = if block <= 1 {
             source.clone()
         } else {
@@ -98,13 +121,51 @@ impl PlacedMip {
         };
         Self {
             source_id: source.data.id(),
-            block: sampling.block,
+            levels: vec![(block, image.clone())],
+            block,
             image,
         }
     }
 
-    pub fn matches(&self, source: &ImageData, sampling: Sampling) -> bool {
-        self.source_id == source.data.id() && self.block == sampling.block
+    pub fn update(&mut self, source: &ImageData, sampling: Sampling) {
+        if self.source_id != source.data.id() {
+            *self = Self::new(source, sampling);
+            return;
+        }
+        let block = Self::clamp_block(source, sampling.block);
+        if self.block == block {
+            return;
+        }
+        let image = if let Some((_, cached)) = self.levels.iter().find(|(b, _)| *b == block) {
+            cached.clone()
+        } else {
+            // Build from the nearest cached finer mip when available to avoid rescanning full pixels.
+            let built = if block <= 1 {
+                source.clone()
+            } else if let Some((prev_block, prev_img)) = self
+                .levels
+                .iter()
+                .filter(|(b, _)| *b < block && block.is_multiple_of(*b))
+                .max_by_key(|(b, _)| *b)
+            {
+                reduce_image(prev_img, block / prev_block)
+            } else {
+                reduce_image(source, block)
+            };
+            self.levels.push((block, built.clone()));
+            built
+        };
+        self.block = block;
+        self.image = image;
+    }
+
+    fn clamp_block(source: &ImageData, requested: u32) -> u32 {
+        let max_block = source.width.min(source.height).max(1);
+        let mut block = requested.min(max_block);
+        if block > 1 && !block.is_power_of_two() {
+            block = block.next_power_of_two() / 2;
+        }
+        block.max(1)
     }
 }
 

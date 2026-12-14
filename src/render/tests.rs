@@ -158,6 +158,9 @@ fn reduced_tile_reuses_pans_but_invalidates_edits_undo_and_zoom() {
     let undone = draw(&original, 0.5, 0.);
     assert_eq!(undone.data.data()[3], 255);
     assert_eq!(draw(&original, 1., 0.).width, EDGE);
+    // Zooming back to 0.5 reuses the cached reduced mip without rebuilding or re-uploading.
+    let reused = draw(&original, 0.5, 0.);
+    assert_eq!(reused.data.id(), undone.data.id());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent, NamedKey};
 
 use crate::workspace::Request;
 use crate::{
@@ -83,6 +83,18 @@ impl App {
                 self.held_key = None;
                 true
             }
+            // Releasing Ctrl while Space is still held drops HoldZoom back to HoldPan
+            // instead of leaving drag-zoom stuck until Space lifts.
+            AppEvents::KeyboardEvent(e)
+                if matches!(e.code, Code::ControlLeft | Code::ControlRight)
+                    && self.held_key == Some(Code::Space)
+                    && self.drawing_editor().tool() == Tool::Zoom
+                    && !self.drawing_editor().busy() =>
+            {
+                self.drawing_editor().release();
+                self.drawing_editor().hold(Tool::Hand);
+                true
+            }
             _ => false,
         }
     }
@@ -152,6 +164,17 @@ impl App {
                 true
             }
             Overlay::None => {
+                // Pressing Ctrl while already holding Space upgrades HoldPan into HoldZoom.
+                if !e.repeat
+                    && matches!(e.code, Code::ControlLeft | Code::ControlRight)
+                    && self.held_key == Some(Code::Space)
+                    && self.drawing_editor().tool() == Tool::Hand
+                    && !self.drawing_editor().busy()
+                {
+                    self.drawing_editor().release();
+                    self.drawing_editor().hold(Tool::Zoom);
+                    return true;
+                }
                 let Some(key) = chord(&e) else { return false };
                 if e.repeat && !self.prefix.is_empty() {
                     return false;
