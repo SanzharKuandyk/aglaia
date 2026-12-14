@@ -415,42 +415,40 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
             .height(1.px())
             .background_color(hairline())
     };
-    let footer_btn = |key: &'static str,
-                      text: &'static str,
+    let footer_btn = |text: &'static str,
+                      key: &'static str,
                       fg: Color,
                       bg: Color,
                       border: Color,
                       click: fn(&mut App)| {
-        let badge = sized_box(
-            label(key)
-                .text_size(9.5)
-                .color(if border == accent() { accent() } else { MUTED })
-                .line_break_mode(LineBreaking::Clip),
-        )
-        .padding(Padding::from_vh(0.5.px(), 3.5.px()))
-        .background_color(recessed_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(3.5.px());
+        let key_color = if border == accent() {
+            accent().with_alpha(0.72)
+        } else {
+            MUTED
+        };
         button(
             flex_row((
-                badge,
                 label(text)
-                    .text_size(11.)
+                    .text_size(11.5)
                     .color(fg)
+                    .line_break_mode(LineBreaking::Clip),
+                label(key)
+                    .text_size(9.5)
+                    .color(key_color)
                     .line_break_mode(LineBreaking::Clip),
             ))
             .gap(4.px()),
             click,
         )
         .height(26.px())
-        .padding(Padding::from_vh(2.px(), 6.px()))
+        .padding(Padding::from_vh(2.px(), 7.px()))
         .background_color(bg)
         .border(border, 1.px())
         .corner_radius(6.px())
     };
     let footer = flex_row((
         hinted(
-            footer_btn("R", "Reset", MUTED, raised_bg(), hairline(), |a| {
+            footer_btn("Reset", "R", MUTED, raised_bg(), hairline(), |a| {
                 a.editor.session.update_finish(FinishDraft::reset_active);
             }),
             "Reset finish",
@@ -458,21 +456,21 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
         ),
         FlexSpacer::Flex(1.),
         hinted(
-            footer_btn("Esc", "Cancel", FG, raised_bg(), hairline(), |a| {
+            footer_btn("Cancel", "Esc", FG, raised_bg(), hairline(), |a| {
                 a.editor.session.cancel_finish();
             }),
             "Cancel finish",
             "Esc · Discard Finish preview",
         ),
         hinted(
-            footer_btn("A", "Apply", accent(), selected_bg(), accent(), |a| {
+            footer_btn("Apply", "A", accent(), selected_bg(), accent(), |a| {
                 a.editor.session.commit_finish();
             }),
             "Apply finish",
             "A or Enter · Commit Finish adjustment to layer",
         ),
     ))
-    .gap(4.px());
+    .gap(5.px());
 
     let card = flex_col((
         flex_row((

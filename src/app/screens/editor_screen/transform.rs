@@ -7,7 +7,7 @@ use xilem::{
     masonry::imaging::{Painter, record::Scene},
 };
 
-use crate::app::widgets::handles::{Drag, Handles};
+use crate::app::widgets::handles::{Drag, Handles, MIN_SIDE_HANDLE_PX};
 use crate::document::{
     PlacedImage, Placement,
     image::{MAX_SCALE, MIN_SCALE},
@@ -180,22 +180,35 @@ pub(super) fn draw_handle_set(
     if handles.with_sides {
         for i in 0..4 {
             let dir = corners[(i + 1) % 4] - corners[i];
-            if dir.hypot() < 26. {
+            if dir.hypot() < MIN_SIDE_HANDLE_PX {
                 continue;
             }
             let angle = dir.atan2();
             let xf = Affine::translate(sides[i].to_vec2()) * Affine::rotate(angle);
-            let outer = RoundedRect::new(-7.5, -3.5, 7.5, 3.5, 3.5);
-            let inner = RoundedRect::new(-6.2, -2.3, 6.2, 2.3, 2.3);
+            let outer = RoundedRect::new(-7.0, -3.2, 7.0, 3.2, 3.2);
+            let inner = RoundedRect::new(-5.8, -2.1, 5.8, 2.1, 2.1);
             painter.fill(outer, edge).transform(xf).draw();
             painter.fill(inner, Color::WHITE).transform(xf).draw();
         }
     }
+    let min_side = corners[1]
+        .distance(corners[0])
+        .min(corners[3].distance(corners[0]));
+    let (outer_r, inner_r) = if min_side < MIN_SIDE_HANDLE_PX {
+        (3.6, 2.5)
+    } else {
+        (4.5, 3.2)
+    };
     for center in corners.into_iter().chain([rotation]) {
-        painter.fill(Circle::new(center, 4.75), edge).draw();
+        let (r_out, r_in) = if center == rotation {
+            (4.5, 3.2)
+        } else {
+            (outer_r, inner_r)
+        };
+        painter.fill(Circle::new(center, r_out), edge).draw();
         painter
             .fill(
-                Circle::new(center, 3.4),
+                Circle::new(center, r_in),
                 if center == rotation {
                     accent
                 } else {
@@ -243,6 +256,17 @@ mod tests {
         assert_eq!(handles.cursor(handles.corners[0]), CursorIcon::NwseResize);
         assert_eq!(handles.cursor(handles.corners[1]), CursorIcon::NeswResize);
         assert_eq!(handles.cursor(Point::new(50., 30.)), CursorIcon::Move);
+
+        // Small selections keep the interior movable and suppress crowded side handles.
+        let small = Handles::with_edges(
+            Rect::new(0., 0., 28., 28.),
+            Point::new(14., 14.),
+            xilem::kurbo::Affine::IDENTITY,
+            1.,
+        );
+        assert_eq!(small.cursor(Point::new(14., 14.)), CursorIcon::Move);
+        assert_eq!(small.cursor(small.sides[1]), CursorIcon::Move);
+        assert_eq!(small.cursor(small.corners[0]), CursorIcon::NwseResize);
     }
 
     #[test]

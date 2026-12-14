@@ -13,6 +13,7 @@ use crate::document::PlacedImage;
 
 const HIT_RADIUS: f64 = 12.;
 const EDGE_HIT_DISTANCE: f64 = 8.;
+pub(crate) const MIN_SIDE_HANDLE_PX: f64 = 44.;
 const STEM: f64 = 26.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,28 +137,37 @@ impl Handles {
     }
 
     pub fn hit(&self, at: Point, zoom: f64) -> Option<Drag> {
-        let hit = |p: Point| p.distance(at) * zoom <= HIT_RADIUS;
-        if hit(self.rotation) {
+        if self.rotation.distance(at) * zoom <= HIT_RADIUS {
             return Some(Drag::Rotate);
         }
+        let min_side = self.corners[1]
+            .distance(self.corners[0])
+            .min(self.corners[3].distance(self.corners[0]))
+            * zoom;
+        let corner_r = (min_side * 0.28).clamp(5.5, HIT_RADIUS);
+        let edge_r = (min_side * 0.18).clamp(4.5, EDGE_HIT_DISTANCE);
+        let move_core = (min_side * 0.30).clamp(6., HIT_RADIUS * 0.6);
         let center = self.center();
-        if at.distance(center) * zoom > HIT_RADIUS * 0.5 {
-            if let Some(i) = self.corners.iter().position(|&p| hit(p)) {
+        if at.distance(center) * zoom > move_core {
+            if let Some(i) = self
+                .corners
+                .iter()
+                .position(|&p| p.distance(at) * zoom <= corner_r)
+            {
                 return Some(Drag::Scale {
                     pivot: self.corners[(i + 2) % 4],
                 });
             }
             if self.with_sides {
-                if let Some(i) = self.sides.iter().position(|&p| hit(p)) {
-                    return Some(Drag::Stretch {
-                        pivot: self.sides[(i + 2) % 4],
-                        horizontal: i == 1 || i == 3,
-                    });
-                }
                 for i in 0..4 {
                     let a = self.corners[i];
                     let b = self.corners[(i + 1) % 4];
-                    if distance_to_segment(at, a, b) * zoom <= EDGE_HIT_DISTANCE {
+                    if a.distance(b) * zoom < MIN_SIDE_HANDLE_PX {
+                        continue;
+                    }
+                    if self.sides[i].distance(at) * zoom <= corner_r
+                        || distance_to_segment(at, a, b) * zoom <= edge_r
+                    {
                         return Some(Drag::Stretch {
                             pivot: self.sides[(i + 2) % 4],
                             horizontal: i == 1 || i == 3,
