@@ -17,24 +17,28 @@ mod paths;
 mod picking;
 mod region;
 mod stroke;
+mod transform;
 
 use history::{Change, History};
 pub use history::{RecordingState, Replay};
 pub use images::RasterJob;
-pub use region::{FillJob, FillResult, Sampling};
+pub use region::{FillJob, FillMode, FillOptions, FillResult, Sampling};
 use stroke::Stroke;
+pub use transform::FloatingSelection;
 
 pub struct Session {
     ellipse_error_px: f64,
     pub document: Document,
     pub tool: Tool,
     pub fill_sampling: Sampling,
+    pub fill_options: FillOptions,
     pub brush: Brush,
     default_eraser_px: u32,
     pub(crate) eraser_override_px: Option<u32>,
     active: LayerId,
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
+    floating: Option<FloatingSelection>,
     filtered: Option<Sample>,
     view_scale: f64,
     history: History,
@@ -58,10 +62,12 @@ impl Session {
             selected_path: None,
             tool,
             fill_sampling: Sampling::Current,
+            fill_options: FillOptions::default(),
             brush: Brush::default(),
             default_eraser_px: EditorConfig::default().eraser_diameter_px,
             eraser_override_px: None,
             stroke: None,
+            floating: None,
             filtered: None,
             view_scale: 1.,
             history: History::default(),
@@ -368,6 +374,10 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        if self.floating.is_some() {
+            self.cancel_transform();
+            return;
+        }
         if !self.drawing() {
             self.selected_path = None;
             self.history.undo(&mut self.document, &mut self.active)
@@ -375,6 +385,9 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
+        if self.floating.is_some() {
+            return;
+        }
         if !self.drawing() {
             self.selected_path = None;
             self.history.redo(&mut self.document, &mut self.active)
@@ -382,6 +395,9 @@ impl Session {
     }
 
     pub fn select(&mut self, id: LayerId) {
+        if self.floating.is_some() {
+            let _ = self.commit_transform();
+        }
         if !self.drawing() && self.document.layer(id).is_some() {
             self.selected_path = None;
             self.active = id;
@@ -433,6 +449,9 @@ impl Session {
     }
 
     pub fn snapshot(&mut self) -> Document {
+        if self.floating.is_some() {
+            let _ = self.commit_transform();
+        }
         self.history.seal();
         self.document.clone()
     }

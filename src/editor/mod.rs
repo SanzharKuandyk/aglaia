@@ -5,7 +5,10 @@ mod selection;
 mod session;
 
 pub use selection::Selection;
-pub use session::{FillJob, FillResult, RasterJob, RecordingState, Replay, Sampling, Session};
+pub use session::{
+    FillJob, FillMode, FillOptions, FillResult, FloatingSelection, RasterJob, RecordingState,
+    Replay, Sampling, Session,
+};
 
 // Guard against pathological work in a single input event, including at extreme zoom.
 const MAX_SEGMENT_PX: f64 = 32_768.;

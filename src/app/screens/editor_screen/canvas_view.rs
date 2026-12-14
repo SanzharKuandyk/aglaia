@@ -8,7 +8,7 @@ use xilem::{
     core::memoize,
     kurbo::{Affine, Point, Rect, Size, Stroke, Vec2},
     masonry::imaging::{Composite, GroupRef, Painter, record::Scene},
-    peniko::Mix,
+    peniko::{ImageBrush, ImageQuality, Mix},
     view::{canvas, resize_observer, zstack},
 };
 
@@ -61,6 +61,20 @@ impl CanvasView {
             _ if matches!(editor.gesture, Gesture::Pan(_)) => {
                 PointerCursor::Icon(CursorIcon::Grabbing)
             }
+            tool if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
+                && editor.session.floating().is_some() =>
+            {
+                let floating = editor.session.floating().expect("checked");
+                let camera = editor.canvas.transform();
+                if let Gesture::Float(drag) = &editor.gesture {
+                    PointerCursor::Icon(drag.mode.cursor(drag.preview.center, camera))
+                } else {
+                    PointerCursor::Transform(
+                        Handles::new(&floating.image, editor.canvas.viewport.zoom())
+                            .projected(camera),
+                    )
+                }
+            }
             Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
                 if !prefs.show_ring =>
             {
@@ -105,8 +119,10 @@ impl CanvasView {
         // change, toast or folder dialog doesn't change the artwork. Live
         // gestures and selection previews can change without a history edit,
         // so give those a fresh key after every scene we actually recorded.
-        let live =
-            editor.busy() || editor.session.selection.is_some() || document_generation.is_none();
+        let live = editor.busy()
+            || editor.session.selection.is_some()
+            || editor.session.floating().is_some()
+            || document_generation.is_none();
         let object = (editor.tool() == Tool::Object).then(|| {
             (
                 editor.session.active(),
@@ -167,6 +183,27 @@ impl CanvasView {
                                 .stroke(path.as_ref(), &Stroke::new(1. / scale), color)
                                 .transform(transform)
                                 .draw();
+                        }
+                        if let Some(floating) = editor.session.floating() {
+                            let mut preview = floating.image.clone();
+                            let dragging = matches!(editor.gesture, Gesture::Float(_));
+                            if let Gesture::Float(drag) = &editor.gesture {
+                                preview.placement = drag.preview;
+                            }
+                            let brush = ImageBrush::new(floating.image.data.clone())
+                                .with_quality(ImageQuality::Medium);
+                            painter.draw_image(
+                                &brush,
+                                transform * floating.preview_transform(preview.placement),
+                            );
+                            draw_handles(
+                                &mut painter,
+                                &preview,
+                                transform,
+                                scale,
+                                prefs.scheme.palette().accent,
+                                dragging,
+                            );
                         }
                         let layer = editor.session.current_layer();
                         if editor.image_focused()

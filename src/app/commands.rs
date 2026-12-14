@@ -282,7 +282,27 @@ impl App {
             HoldZoom => s.tool = Tool::Zoom,
             HoldPan => s.tool = Tool::Hand,
             Select => s.tool = Tool::Select,
-            Deselect => s.selection = None,
+            Transform => {
+                if self.editor.session.floating().is_some() {
+                    if let Err(error) = self.editor.session.commit_transform() {
+                        self.notice = error.into();
+                    }
+                } else if self.editor.session.current_layer().image().is_some() {
+                    self.editor.session.tool = Tool::Object;
+                    self.editor.focus_image(true);
+                } else if let Err(error) = self.editor.session.begin_transform() {
+                    self.notice = error.into();
+                }
+            }
+            Deselect => {
+                if s.floating().is_some() {
+                    if let Err(error) = s.commit_transform() {
+                        self.notice = error.into();
+                    }
+                } else {
+                    s.selection = None;
+                }
+            }
             Clear if s.current_layer().locked => self.notice = "Unlock the layer first".into(),
             Clear if s.current_layer().image().is_some() => {
                 self.notice = "Rasterize the image before clearing pixels".into()

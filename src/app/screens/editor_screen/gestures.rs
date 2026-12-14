@@ -6,7 +6,7 @@ use crate::{
     app::widgets::PointerAreaAction,
     brush::{Sample, Stylus},
     document::MAX_PATH_POINTS,
-    editor::{Selection, Tool},
+    editor::{FillMode, Selection, Tool},
 };
 
 use super::{EditorScreen, transform::ImageDrag};
@@ -24,8 +24,10 @@ pub(super) enum Gesture {
     Line(Tool, Point, Point),
     Select(Point, Point),
     Lasso(LassoTrace),
+    Enclose(LassoTrace),
     Ink(Vec<Point>),
     Image(ImageDrag),
+    Float(ImageDrag),
     MovePath {
         start: Point,
         offset: Vec2,
@@ -65,7 +67,7 @@ impl EditorScreen {
     /// in a lasso, but a rectangle only needs the latest opposite corner.
     pub fn selection_motion(&mut self, moves: &[PointerAreaAction]) -> Result<bool, &'static str> {
         match &mut self.gesture {
-            Gesture::Lasso(trace) => {
+            Gesture::Lasso(trace) | Gesture::Enclose(trace) => {
                 let inverse = self.canvas.transform().inverse();
                 let zoom = self.canvas.viewport.zoom();
                 for event in moves {
@@ -98,7 +100,7 @@ impl EditorScreen {
                     *previous = *point;
                 }
             }
-            Gesture::Image(drag) => {
+            Gesture::Image(drag) | Gesture::Float(drag) => {
                 if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
                     drag.update(self.canvas.document_point(*point));
                 }
@@ -165,8 +167,20 @@ impl EditorScreen {
     ) -> Result<Gesture, &'static str> {
         let at = self.canvas.document_point(point);
         let inside = self.session.document.paint_bounds().contains(at);
+        let tool = self.tool();
+        if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
+            && let Some(floating) = self.session.floating()
+        {
+            if let Some(drag) =
+                ImageDrag::begin(&floating.image, at, self.canvas.viewport.zoom(), true)
+            {
+                return Ok(Gesture::Float(drag));
+            }
+            self.session.commit_transform()?;
+            return Ok(Gesture::Suppressed);
+        }
         let layer = self.session.current_layer();
-        match self.tool() {
+        match tool {
             Tool::Zoom => Ok(Gesture::DragZoom {
                 anchor: point,
                 previous_x: point.x,
@@ -175,6 +189,9 @@ impl EditorScreen {
             Tool::Rotate => Ok(Gesture::Rotate(point)),
             Tool::Lasso => Ok(Gesture::Lasso(LassoTrace::new(at))),
             Tool::Select => Ok(Gesture::Select(at, at)),
+            Tool::Fill if self.session.fill_options.mode == FillMode::Enclose => {
+                Ok(Gesture::Enclose(LassoTrace::new(at)))
+            }
             Tool::Fill => Ok(Gesture::Idle), // The worker accepts a snapshot in App::pointer.
             Tool::Object if let Some(image) = layer.image() => {
                 if layer.locked || !layer.visible {
@@ -293,6 +310,12 @@ impl EditorScreen {
                     self.session.tool = Tool::Brush;
                 }
             }
+            Enclose(trace) => {
+                trace.extend(at, zoom)?;
+                if end {
+                    self.pending_enclose = Some(Selection::lasso(&trace.points, bounds)?);
+                }
+            }
             Select(start, p) => {
                 *p = at;
                 if end {
@@ -323,6 +346,12 @@ impl EditorScreen {
                 drag.update(at);
                 if end {
                     self.session.transform_image(drag.preview)?;
+                }
+            }
+            Float(drag) => {
+                drag.update(at);
+                if end && let Some(floating) = self.session.floating_mut() {
+                    floating.image.placement = drag.preview;
                 }
             }
             MovePath { start, offset } => {

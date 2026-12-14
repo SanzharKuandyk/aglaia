@@ -21,13 +21,30 @@ pub enum Sampling {
     References,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FillMode {
+    #[default]
+    Bucket,
+    Enclose,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FillOptions {
+    pub mode: FillMode,
+    pub tolerance: u8,
+    pub gap: u8,
+    pub expand: u8,
+}
+
 pub struct FillJob {
     layer: Layer,
     visible_layers: Option<Vec<Layer>>,
     bounds: Rect,
     selection: Option<Selection>,
+    enclose: Option<Selection>,
     seed: Point,
     color: [u8; 4],
+    options: FillOptions,
     capacity: usize,
 }
 
@@ -103,7 +120,39 @@ impl Session {
             seed,
             bounds: self.bounds(),
             selection: self.selection.clone(),
+            enclose: None,
             color,
+            options: self.fill_options,
+            capacity: MAX_TILES - self.document.tile_count(),
+        })
+    }
+
+    pub fn prepare_enclose_fill(&self, enclose: Selection) -> Result<FillJob, &'static str> {
+        let layer = self.current_layer();
+        if !layer.is_raster() {
+            return Err("Choose a raster layer for fill");
+        }
+        if !layer.visible {
+            return Err("Show the layer to fill it");
+        }
+        if layer.locked {
+            return Err("Unlock the layer to fill it");
+        }
+        let region = enclose.bounds.intersect(self.bounds());
+        if region.area() <= 0. {
+            return Err("Enclose a region inside the frame");
+        }
+        let mut color = self.brush.ink;
+        color[3] = (self.brush.opacity as u32 * 255 / 100) as u8;
+        Ok(FillJob {
+            layer: layer.clone(),
+            visible_layers: self.fill_sources()?,
+            seed: region.center(),
+            bounds: region,
+            selection: self.selection.clone(),
+            enclose: Some(enclose),
+            color,
+            options: self.fill_options,
             capacity: MAX_TILES - self.document.tile_count(),
         })
     }
@@ -171,7 +220,8 @@ impl Session {
 impl FillJob {
     fn match_active_layer(&self, mask: &mut [u8], w: usize, target: [u8; 4]) {
         let (x0, y0) = (self.bounds.x0 as i32, self.bounds.y0 as i32);
-        mask.fill(u8::from(target == [0; 4]));
+        let tol = self.options.tolerance;
+        mask.fill(u8::from(colors_match([0; 4], target, tol)));
         for (&key, tile) in self.layer.raster() {
             let r = key.rect().intersect(self.bounds);
             if r.area() == 0. {
@@ -184,7 +234,39 @@ impl FillJob {
                     .iter_mut()
                     .enumerate()
                 {
-                    *m = u8::from(tile.pixel(offset + i * 4) == target);
+                    *m = u8::from(colors_match(tile.pixel(offset + i * 4), target, tol));
+                }
+            }
+        }
+    }
+
+    fn build_open_mask(&self, mask: &mut [u8], w: usize) {
+        let (x0, y0) = (self.bounds.x0 as i32, self.bounds.y0 as i32);
+        let alpha_cutoff = self.options.tolerance.max(16);
+        if let Some(layers) = &self.visible_layers {
+            let mut scanline = Scanline::new(w);
+            for (y, row) in mask.chunks_mut(w).enumerate() {
+                let composite = scanline.render(layers, x0, y0 + y as i32, [0; 4]);
+                for (cell, &pixel) in row.iter_mut().zip(composite) {
+                    *cell = u8::from(pixel[3] < alpha_cutoff);
+                }
+            }
+            return;
+        }
+        mask.fill(1);
+        for (&key, tile) in self.layer.raster() {
+            let r = key.rect().intersect(self.bounds);
+            if r.area() == 0. {
+                continue;
+            }
+            for y in r.y0 as i32..r.y1 as i32 {
+                let (_, offset) = TileKey::address(r.x0 as i32, y);
+                let start = (y - y0) as usize * w + (r.x0 as i32 - x0) as usize;
+                for (i, m) in mask[start..start + r.width() as usize]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    *m = u8::from(tile.pixel(offset + i * 4)[3] < alpha_cutoff);
                 }
             }
         }
@@ -196,7 +278,6 @@ impl FillJob {
         if w > 8192 || h > 8192 {
             return Err("Select a smaller region for fill");
         }
-        let (sx, sy) = (self.seed.x.floor() as i32, self.seed.y.floor() as i32);
         let mut result = FillResult {
             layer: self.layer.id,
             alpha_locked: self.layer.alpha_locked,
@@ -206,7 +287,77 @@ impl FillJob {
             return Ok(result);
         }
 
-        let active_paint = if self.visible_layers.is_none() {
+        if let Some(enclose) = &self.enclose {
+            let mut open = vec![0u8; w * h];
+            self.build_open_mask(&mut open, w);
+            let gap = self.options.gap as usize;
+            let work = if gap > 0 {
+                erode_mask(&open, w, h, gap)
+            } else {
+                open.clone()
+            };
+            // Seed exterior flood from all open pixels outside the lasso or on the boundary.
+            let mut exterior = vec![0u8; w * h];
+            let mut queue = VecDeque::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    if work[i] == 0 {
+                        continue;
+                    }
+                    let on_edge = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+                    if on_edge || !enclose.contains(x0 + x as i32, y0 + y as i32) {
+                        exterior[i] = 1;
+                        queue.push_back((x, y));
+                    }
+                }
+            }
+            while let Some((x, y)) = queue.pop_front() {
+                for (nx, ny) in [
+                    (x.wrapping_sub(1), y),
+                    (x + 1, y),
+                    (x, y.wrapping_sub(1)),
+                    (x, y + 1),
+                ] {
+                    if nx < w && ny < h {
+                        let ni = ny * w + nx;
+                        if work[ni] != 0 && exterior[ni] == 0 {
+                            exterior[ni] = 1;
+                            queue.push_back((nx, ny));
+                        }
+                    }
+                }
+            }
+            let mut filled = vec![0u8; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    if work[i] != 0
+                        && exterior[i] == 0
+                        && enclose.contains(x0 + x as i32, y0 + y as i32)
+                    {
+                        filled[i] = 1;
+                    }
+                }
+            }
+            if gap > 0 {
+                filled = dilate_mask(&filled, w, h, gap);
+                for (f, &o) in filled.iter_mut().zip(&open) {
+                    *f &= o;
+                }
+            }
+            if self.options.expand > 0 {
+                filled = dilate_mask(&filled, w, h, self.options.expand as usize);
+            }
+            self.apply_mask(&filled, w, h, (x0, y0), None, &mut result)?;
+            return Ok(result);
+        }
+
+        let (sx, sy) = (self.seed.x.floor() as i32, self.seed.y.floor() as i32);
+        let active_paint = if self.visible_layers.is_none()
+            && self.options.tolerance == 0
+            && self.options.expand == 0
+        {
             let target = self.layer.pixel(sx, sy).unwrap_or_default();
             let paint = paint_pixel(self.color, target, self.layer.alpha_locked);
             if paint == target {
@@ -219,13 +370,21 @@ impl FillJob {
 
         // One byte per selected pixel, including empty tiles. The scanline queue
         // stores adjacent runs, never a recursive stack per pixel.
-        let mut mask = vec![0; w * h];
+        let mut mask = vec![0u8; w * h];
         if let Some(layers) = &self.visible_layers {
-            match_visible_layers(layers, &mut mask, w, (x0, y0), (sx, sy));
-        } else if let Some((target, _)) = active_paint {
+            match_visible_layers(
+                layers,
+                &mut mask,
+                w,
+                (x0, y0),
+                (sx, sy),
+                self.options.tolerance,
+            );
+        } else {
+            let target = self.layer.pixel(sx, sy).unwrap_or_default();
             self.match_active_layer(&mut mask, w, target);
         }
-        if let Some(clip) = self.selection.filter(|s| s.polygon().is_some()) {
+        if let Some(clip) = self.selection.as_ref().filter(|s| s.polygon().is_some()) {
             for (y, row) in mask.chunks_mut(w).enumerate() {
                 for (x, cell) in row.iter_mut().enumerate() {
                     if !clip.contains(x0 + x as i32, y0 + y as i32) {
@@ -234,10 +393,23 @@ impl FillJob {
                 }
             }
         }
-        let mut queue = VecDeque::from([((sx - x0) as usize, (sy - y0) as usize)]);
-        let mut capacity = self.capacity;
+        let seed_x = (sx - x0) as usize;
+        let seed_y = (sy - y0) as usize;
+        let gap = self.options.gap as usize;
+        let mut work = if gap > 0 {
+            let eroded = erode_mask(&mask, w, h, gap);
+            if eroded[seed_y * w + seed_x] != 0 {
+                eroded
+            } else {
+                mask.clone()
+            }
+        } else {
+            mask.clone()
+        };
+        let mut filled = vec![0u8; w * h];
+        let mut queue = VecDeque::from([(seed_x, seed_y)]);
         while let Some((x, y)) = queue.pop_front() {
-            let row = &mut mask[y * w..(y + 1) * w];
+            let row = &mut work[y * w..(y + 1) * w];
             if row[x] == 0 {
                 continue;
             }
@@ -249,54 +421,113 @@ impl FillJob {
                 r += 1
             }
             row[l..r].fill(0);
+            filled[y * w + l..y * w + r].fill(1);
             for ny in [y.wrapping_sub(1), y + 1] {
                 if ny >= h {
                     continue;
                 }
                 let mut in_run = false;
                 for i in l..r {
-                    let hit = mask[ny * w + i] != 0;
+                    let hit = work[ny * w + i] != 0;
                     if hit && !in_run {
                         queue.push_back((i, ny))
                     }
                     in_run = hit;
                 }
             }
-            while l < r {
-                let (key, start) = TileKey::address(x0 + l as i32, y0 + y as i32);
-                let n =
-                    (r - l).min(EDGE as usize - (x0 + l as i32).rem_euclid(EDGE as i32) as usize);
-                let source = self.layer.raster().get(&key);
-                if self.layer.alpha_locked && source.is_none() {
-                    l += n;
+        }
+        if gap > 0 {
+            filled = dilate_mask(&filled, w, h, gap);
+            for (f, &m) in filled.iter_mut().zip(&mask) {
+                *f &= m;
+            }
+        }
+        if self.options.expand > 0 {
+            filled = dilate_mask(&filled, w, h, self.options.expand as usize);
+        }
+        self.apply_mask(
+            &filled,
+            w,
+            h,
+            (x0, y0),
+            active_paint.map(|(_, paint)| paint),
+            &mut result,
+        )?;
+        Ok(result)
+    }
+
+    fn apply_mask(
+        &self,
+        filled: &[u8],
+        w: usize,
+        h: usize,
+        (x0, y0): (i32, i32),
+        solid_paint: Option<[u8; 4]>,
+        result: &mut FillResult,
+    ) -> Result<(), &'static str> {
+        let mut capacity = self.capacity;
+        let clip_poly = self.selection.as_ref().filter(|s| s.polygon().is_some());
+        let enclose_poly = self.enclose.as_ref();
+        for y in 0..h {
+            let row = &filled[y * w..(y + 1) * w];
+            let mut x = 0;
+            while x < w {
+                if row[x] == 0 {
+                    x += 1;
                     continue;
                 }
-                if let Entry::Vacant(slot) = result.patch.entry(key) {
-                    let data = match source {
-                        Some(tile) => tile.clone(),
-                        None => {
-                            capacity = capacity
-                                .checked_sub(1)
-                                .ok_or("Fill exceeds document memory limit")?;
-                            Tile::default()
-                        }
-                    };
-                    slot.insert(Some(data));
+                let mut r = x + 1;
+                while r < w && row[r] != 0 {
+                    r += 1;
                 }
-                let dst = result
-                    .patch
-                    .get_mut(&key)
-                    .and_then(Option::as_mut)
-                    .expect("fill tile exists");
-                let pixels = dst.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
-                if let Some((_, paint)) = active_paint {
-                    pixels.fill(paint)
-                } else {
-                    for pixel in pixels {
-                        *pixel = paint_pixel(self.color, *pixel, self.layer.alpha_locked);
+                let mut l = x;
+                while l < r {
+                    let dx = x0 + l as i32;
+                    let dy = y0 + y as i32;
+                    let (key, start) = TileKey::address(dx, dy);
+                    let n = (r - l).min(EDGE as usize - dx.rem_euclid(EDGE as i32) as usize);
+                    let source = self.layer.raster().get(&key);
+                    if self.layer.alpha_locked && source.is_none() {
+                        l += n;
+                        continue;
                     }
+                    if let Entry::Vacant(slot) = result.patch.entry(key) {
+                        let data = match source {
+                            Some(tile) => tile.clone(),
+                            None => {
+                                capacity = capacity
+                                    .checked_sub(1)
+                                    .ok_or("Fill exceeds document memory limit")?;
+                                Tile::default()
+                            }
+                        };
+                        slot.insert(Some(data));
+                    }
+                    let dst = result
+                        .patch
+                        .get_mut(&key)
+                        .and_then(Option::as_mut)
+                        .expect("fill tile exists");
+                    let pixels = dst.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
+                    if let Some(paint) = solid_paint
+                        && clip_poly.is_none()
+                        && enclose_poly.is_none()
+                    {
+                        pixels.fill(paint);
+                    } else {
+                        for (i, pixel) in pixels.iter_mut().enumerate() {
+                            let px = dx + i as i32;
+                            if clip_poly.is_some_and(|s| !s.contains(px, dy))
+                                || enclose_poly.is_some_and(|s| !s.contains(px, dy))
+                            {
+                                continue;
+                            }
+                            *pixel = paint_pixel(self.color, *pixel, self.layer.alpha_locked);
+                        }
+                    }
+                    l += n;
                 }
-                l += n;
+                x = r;
             }
         }
         result.patch.retain(|key, tile| {
@@ -304,8 +535,120 @@ impl FillJob {
             tile.compact();
             self.layer.raster().get(key) != Some(&*tile)
         });
-        Ok(result)
+        Ok(())
     }
+}
+
+fn colors_match(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
+    let a = if a[3] == 0 { [0; 4] } else { a };
+    let b = if b[3] == 0 { [0; 4] } else { b };
+    if tolerance == 0 {
+        return a == b;
+    }
+    a[0].abs_diff(b[0]) <= tolerance
+        && a[1].abs_diff(b[1]) <= tolerance
+        && a[2].abs_diff(b[2]) <= tolerance
+        && a[3].abs_diff(b[3]) <= tolerance
+}
+
+fn erode_mask(src: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    if radius == 0 || w == 0 || h == 0 {
+        return src.to_vec();
+    }
+    // Treat pixels outside the bounding box as open so the frame/lasso perimeter
+    // never behaves like an artificial ink wall.
+    let mut horiz = vec![0u8; w * h];
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        let out = &mut horiz[y * w..(y + 1) * w];
+        let mut run = radius;
+        for x in 0..w {
+            run = if row[x] != 0 { run + 1 } else { 0 };
+            if run > radius {
+                out[x] = 1;
+            }
+        }
+        run = radius;
+        for x in (0..w).rev() {
+            run = if row[x] != 0 { run + 1 } else { 0 };
+            if run <= radius {
+                out[x] = 0;
+            }
+        }
+    }
+    let mut out = vec![0u8; w * h];
+    for x in 0..w {
+        let mut run = radius;
+        for y in 0..h {
+            run = if horiz[y * w + x] != 0 { run + 1 } else { 0 };
+            if run > radius {
+                out[y * w + x] = 1;
+            }
+        }
+        run = radius;
+        for y in (0..h).rev() {
+            run = if horiz[y * w + x] != 0 { run + 1 } else { 0 };
+            if run <= radius {
+                out[y * w + x] = 0;
+            }
+        }
+    }
+    out
+}
+
+fn dilate_mask(src: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    if radius == 0 || w == 0 || h == 0 {
+        return src.to_vec();
+    }
+    let mut horiz = vec![0u8; w * h];
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        let out = &mut horiz[y * w..(y + 1) * w];
+        let mut countdown = 0usize;
+        for x in 0..w {
+            if row[x] != 0 {
+                countdown = radius + 1;
+            }
+            if countdown > 0 {
+                out[x] = 1;
+                countdown -= 1;
+            }
+        }
+        countdown = 0;
+        for x in (0..w).rev() {
+            if row[x] != 0 {
+                countdown = radius + 1;
+            }
+            if countdown > 0 {
+                out[x] = 1;
+                countdown -= 1;
+            }
+        }
+    }
+    let mut out = vec![0u8; w * h];
+    for x in 0..w {
+        let mut countdown = 0usize;
+        for y in 0..h {
+            if horiz[y * w + x] != 0 {
+                countdown = radius + 1;
+            }
+            if countdown > 0 {
+                out[y * w + x] = 1;
+                countdown -= 1;
+            }
+        }
+        countdown = 0;
+        for y in (0..h).rev() {
+            if horiz[y * w + x] != 0 {
+                countdown = radius + 1;
+            }
+            if countdown > 0 {
+                out[y * w + x] = 1;
+                countdown -= 1;
+            }
+        }
+    }
+    out
 }
 
 fn match_visible_layers(
@@ -314,20 +657,15 @@ fn match_visible_layers(
     width: usize,
     (x0, y0): (i32, i32),
     (sx, sy): (i32, i32),
+    tolerance: u8,
 ) {
-    let target = layers.iter().fold([0; 4], |backdrop, layer| {
-        layer
-            .pixel(sx, sy)
-            .filter(|pixel| pixel[3] != 0)
-            .map_or(backdrop, |pixel| layer.composite(pixel, backdrop))
-    });
-    let target = if target[3] == 0 { [0; 4] } else { target };
     let mut scanline = Scanline::new(width);
+    // Evaluate the seed row through the same clipping-group Scanline renderer.
+    let target = scanline.render(layers, x0, sy, [0; 4])[(sx - x0) as usize];
     for (y, row) in mask.chunks_mut(width).enumerate() {
         let composite = scanline.render(layers, x0, y0 + y as i32, [0; 4]);
         for (cell, &pixel) in row.iter_mut().zip(composite) {
-            let pixel = if pixel[3] == 0 { [0; 4] } else { pixel };
-            *cell = u8::from(pixel == target);
+            *cell = u8::from(colors_match(pixel, target, tolerance));
         }
     }
 }
@@ -550,5 +888,61 @@ mod tests {
         assert!(s.document.layer(copy).is_none());
         s.redo();
         assert_eq!(s.active(), copy);
+    }
+
+    #[test]
+    fn smart_fill_closes_gaps_expands_under_ink_and_encloses_pockets() {
+        let mut s = Session::new(Document::new("Flat".into(), 64, 64).unwrap());
+        let id = s.active();
+        let black = [20, 20, 20, 255];
+        let mut tile = Tile::default();
+        // Draw a 20x20 hollow box from (20,20) to (40,40) with a 2 px gap on the right wall.
+        for x in 20..=40 {
+            for y in [20, 40] {
+                let (_, off) = TileKey::address(x, y);
+                tile.edit()[off..off + 4].copy_from_slice(&black);
+            }
+        }
+        for y in 20..=40 {
+            for x in [20, 40] {
+                if x == 40 && (29..=30).contains(&y) {
+                    continue;
+                }
+                let (_, off) = TileKey::address(x, y);
+                tile.edit()[off..off + 4].copy_from_slice(&black);
+            }
+        }
+        s.document
+            .layer_mut(id)
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+
+        let fill_color = [100, 180, 240, 255];
+        s.brush.ink = fill_color;
+        s.fill_options.gap = 2;
+        s.fill_options.expand = 1;
+        let job = s.prepare_fill((30., 30.).into()).unwrap();
+        s.install_fill(job.run().unwrap());
+        // Interior filled, exterior did not leak through the 2 px gap, and 1 px expanded into wall.
+        assert_eq!(s.current_layer().pixel(30, 30), Some(fill_color));
+        assert_eq!(s.current_layer().pixel(5, 5), Some([0; 4]));
+        assert_eq!(s.current_layer().pixel(20, 25), Some(fill_color));
+        s.undo();
+
+        // Enclose & Fill: circle around the box and fill the interior pocket in one gesture.
+        let lasso = Selection::lasso(
+            &[
+                Point::new(10., 10.),
+                Point::new(50., 10.),
+                Point::new(50., 50.),
+                Point::new(10., 50.),
+            ],
+            Rect::new(0., 0., 64., 64.),
+        )
+        .unwrap();
+        let job = s.prepare_enclose_fill(lasso).unwrap();
+        s.install_fill(job.run().unwrap());
+        assert_eq!(s.current_layer().pixel(30, 30), Some(fill_color));
+        assert_eq!(s.current_layer().pixel(15, 15), Some([0; 4]));
     }
 }

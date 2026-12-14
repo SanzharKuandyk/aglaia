@@ -2,7 +2,7 @@ use xilem::masonry::properties::LineBreaking;
 
 use crate::app::reference;
 use crate::config::TOOL_DIAMETER;
-use crate::editor::{RecordingState, Sampling};
+use crate::editor::{FillMode, RecordingState, Sampling};
 
 use super::*;
 
@@ -283,6 +283,23 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
     let shape = matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse);
     let size = shape || matches!(tool, Tool::Brush | Tool::Eraser);
     let show_size = size && !(erasing && s.current_layer().is_vector());
+    let pill = |text: String, active: bool, click: fn(&mut App)| {
+        button(
+            label(text)
+                .text_size(12.)
+                .color(if active { accent() } else { FG }),
+            move |a: &mut App| {
+                if !locked(a) {
+                    click(a)
+                }
+            },
+        )
+        .background_color(if active { selected_bg() } else { panel_bg() })
+        .corner_radius(6.px())
+        .height(27.px())
+        .padding(Padding::from_vh(4.px(), 8.px()))
+        .border_width(0.px())
+    };
     let options = if app.picking_layer {
         flex_row((
             label("Click artwork to pick its layer")
@@ -290,6 +307,51 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 .color(accent()),
             tab("Cancel", false, PickLayer),
         ))
+        .boxed()
+    } else if let Some(floating) = s.floating() {
+        let p = floating.image.placement;
+        let angle = p.angle.to_degrees().round() as i32;
+        flex_row((
+            label("Transform").text_size(12.).color(accent()),
+            (available >= 580.).then(|| {
+                label(format!("{:.0}%   {angle}°", p.scale * 100.))
+                    .text_size(12.)
+                    .color(MUTED)
+            }),
+            hinted(
+                pill("Flip H".into(), floating.flip_x, |a| {
+                    a.editor.session.flip_floating(true)
+                }),
+                "Flip horizontally",
+                "Mirror selected pixels left to right",
+            ),
+            hinted(
+                pill("Flip V".into(), floating.flip_y, |a| {
+                    a.editor.session.flip_floating(false)
+                }),
+                "Flip vertically",
+                "Mirror selected pixels top to bottom",
+            ),
+            (!floating.unchanged())
+                .then(|| pill("Reset".into(), false, |a| a.editor.session.reset_floating())),
+            hinted(
+                pill("Cancel".into(), false, |a| {
+                    a.editor.session.cancel_transform()
+                }),
+                "Cancel transform",
+                "Esc · Restore original pixels",
+            ),
+            hinted(
+                pill("Apply".into(), true, |a| {
+                    if let Err(error) = a.editor.session.commit_transform() {
+                        a.notice = error.into();
+                    }
+                }),
+                "Apply transform",
+                "Enter · Stamp transformed pixels onto layer",
+            ),
+        ))
+        .gap(6.px())
         .boxed()
     } else if let Some(image) = s.current_layer().image()
         && !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate | Tool::Picker)
@@ -419,15 +481,75 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 .width(smoothing_width.px())
             }),
             (tool == Tool::Fill).then(|| {
-                tab(
-                    match s.fill_sampling {
-                        Sampling::Current => "Current layer",
-                        Sampling::Visible => "Visible layers",
-                        Sampling::References => "Reference layers",
-                    },
-                    s.fill_sampling != Sampling::Current,
-                    FillSource,
-                )
+                let opts = s.fill_options;
+                flex_row((
+                    hinted(
+                        pill("Bucket".into(), opts.mode == FillMode::Bucket, |a| {
+                            a.editor.session.fill_options.mode = FillMode::Bucket
+                        }),
+                        "Bucket fill",
+                        "Tap inside an enclosed shape to fill",
+                    ),
+                    hinted(
+                        pill("Enclose".into(), opts.mode == FillMode::Enclose, |a| {
+                            a.editor.session.fill_options.mode = FillMode::Enclose
+                        }),
+                        "Enclose & fill",
+                        "Circle an area to fill closed lineart pockets inside",
+                    ),
+                    tab(
+                        match s.fill_sampling {
+                            Sampling::Current => "Current layer",
+                            Sampling::Visible => "Visible layers",
+                            Sampling::References => "Reference layers",
+                        },
+                        s.fill_sampling != Sampling::Current,
+                        FillSource,
+                    ),
+                    (available >= 620.).then(|| {
+                        hinted(
+                            pill(format!("Gap {} px", opts.gap), opts.gap > 0, |a| {
+                                a.editor.session.fill_options.gap =
+                                    match a.editor.session.fill_options.gap {
+                                        0 => 1,
+                                        1 => 2,
+                                        2 => 4,
+                                        4 => 6,
+                                        _ => 0,
+                                    };
+                            }),
+                            "Close gap",
+                            "Click to cycle gap closure (0–6 px) for broken outlines",
+                        )
+                    }),
+                    (available >= 700.).then(|| {
+                        hinted(
+                            pill(format!("Expand {} px", opts.expand), opts.expand > 0, |a| {
+                                a.editor.session.fill_options.expand =
+                                    (a.editor.session.fill_options.expand + 1) % 4;
+                            }),
+                            "Expand under ink",
+                            "Click to cycle 0–3 px expansion to prevent white halos",
+                        )
+                    }),
+                    (available >= 780.).then(|| {
+                        hinted(
+                            pill(format!("Tol {}", opts.tolerance), opts.tolerance > 0, |a| {
+                                a.editor.session.fill_options.tolerance =
+                                    match a.editor.session.fill_options.tolerance {
+                                        0 => 12,
+                                        12 => 24,
+                                        24 => 40,
+                                        40 => 60,
+                                        _ => 0,
+                                    };
+                            }),
+                            "Color tolerance",
+                            "Click to cycle color match tolerance (0–60)",
+                        )
+                    }),
+                ))
+                .gap(5.px())
             }),
         ))
         .gap(if labels { 9.px() } else { 5.px() })
@@ -446,6 +568,13 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
             (matches!(tool, Tool::Lasso | Tool::Select) && s.selection.is_none())
                 .then(|| tab("Select ink in frame", false, SelectOpaque)),
             (tool == Tool::Rotate).then(|| tab("Reset", false, Straighten)),
+            (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some()).then(|| {
+                hinted(
+                    tab("Transform", false, Transform),
+                    "Transform selection",
+                    "Ctrl+T · Move, resize, rotate or flip selected pixels",
+                )
+            }),
             (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some())
                 .then(|| tab("Deselect", true, Deselect)),
             (matches!(tool, Tool::Select | Tool::Lasso) && s.selection.is_some())
@@ -527,6 +656,13 @@ pub(super) fn footer(app: &App) -> impl WidgetView<App> + use<> {
             ))
             .text_size(12.)
             .color(MUTED)
+        }),
+        s.selection.is_some().then(|| {
+            hinted(
+                tab("Transform", false, Transform),
+                "Transform selection",
+                "Ctrl+T · Move, resize, rotate or flip selected pixels",
+            )
         }),
         s.selection
             .is_some()

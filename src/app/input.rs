@@ -3,7 +3,7 @@ use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent, NamedKe
 use crate::workspace::Request;
 use crate::{
     config::{Command, chord},
-    editor::Tool,
+    editor::{FillMode, Tool},
 };
 
 use super::{App, Overlay, Page, root::AppEvents, widgets::PointerAreaAction};
@@ -27,7 +27,11 @@ impl App {
                 self.notice = "Unlock transparency before erasing".into();
                 return;
             }
-            if !practice && self.editor.tool() == Tool::Fill {
+            if !practice
+                && self.editor.tool() == Tool::Fill
+                && self.editor.session.floating().is_none()
+                && self.editor.session.fill_options.mode == FillMode::Bucket
+            {
                 if self.pending.is_some() {
                     self.notice = "Wait for save before filling".into();
                     return;
@@ -50,9 +54,20 @@ impl App {
             editor.tool(),
             Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
         );
-        if let Err(error) = editor.handle_with_stylus(action, stylus) {
+        let result = editor.handle_with_stylus(action, stylus);
+        let enclose = (!practice).then(|| editor.pending_enclose.take()).flatten();
+        if let Err(error) = result {
             self.notice = error.into()
-        } else if marking && editor.session.revision() != before {
+        } else if let Some(region) = enclose {
+            if self.pending.is_some() {
+                self.notice = "Wait for save before filling".into();
+            } else {
+                match self.editor.session.prepare_enclose_fill(region) {
+                    Ok(job) => self.submit(Request::Fill(job)),
+                    Err(error) => self.notice = error.into(),
+                }
+            }
+        } else if marking && self.drawing_editor().session.revision() != before {
             if practice && let Some(p) = self.practice.as_mut() {
                 p.marks = p.marks.saturating_add(1)
             }
@@ -114,8 +129,26 @@ impl App {
             return true;
         }
         if self.layer_drag.is_some() {
+            if e.key == Key::Named(NamedKey::Enter)
+                && matches!(self.overlay, Overlay::None)
+                && self.drawing_editor().session.floating().is_some()
+            {
+                if let Err(error) = self.drawing_editor().session.commit_transform() {
+                    self.notice = error.into();
+                }
+                return true;
+            }
             if e.key == Key::Named(NamedKey::Escape) {
                 self.layer_drag = None;
+            }
+            return true;
+        }
+        if e.key == Key::Named(NamedKey::Enter)
+            && matches!(self.overlay, Overlay::None)
+            && self.drawing_editor().session.floating().is_some()
+        {
+            if let Err(error) = self.drawing_editor().session.commit_transform() {
+                self.notice = error.into();
             }
             return true;
         }

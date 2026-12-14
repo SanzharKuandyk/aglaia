@@ -50,9 +50,9 @@ impl Command {
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference
             | ToggleReference | ValueCheck => Group::View,
-            Brush | Eraser | Fill | Picker | HoldPick | Lasso | Select | Object | Line
-            | Rectangle | Ellipse | StylePath | Deselect | Clear | FillSource | Colors | Swap
-            | Swatch(_) => Group::Tools,
+            Brush | Eraser | Fill | Picker | HoldPick | Lasso | Select | Transform | Object
+            | Line | Rectangle | Ellipse | StylePath | Deselect | Clear | FillSource | Colors
+            | Swap | Swatch(_) => Group::Tools,
             _ => Group::Other,
         }
     }

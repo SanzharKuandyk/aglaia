@@ -4,7 +4,7 @@ use xilem::kurbo::{BezPath, Point, Rect, Shape};
 
 use crate::{
     document::{Document, LayerId},
-    editor::{Session, Tool},
+    editor::{Selection, Session, Tool},
 };
 
 mod canvas_view;
@@ -17,6 +17,7 @@ use gestures::Gesture;
 pub struct EditorScreen {
     pub session: Session,
     pub canvas: CanvasView,
+    pub(in crate::app) pending_enclose: Option<Selection>,
     gesture: Gesture,
     held: Option<Tool>,
     focused_image: Option<LayerId>,
@@ -27,6 +28,7 @@ impl EditorScreen {
         Self {
             canvas: CanvasView::new(&doc),
             session: Session::new(doc),
+            pending_enclose: None,
             gesture: Gesture::Idle,
             held: None,
             focused_image: None,
@@ -92,6 +94,8 @@ impl EditorScreen {
         self.held = None;
         self.gesture = Gesture::Idle;
         self.focused_image = None;
+        self.pending_enclose = None;
+        self.session.cancel_transform();
         self.session.cancel();
     }
 
@@ -107,7 +111,7 @@ impl EditorScreen {
     }
 
     fn outline(&self) -> Option<Cow<'_, BezPath>> {
-        if let Gesture::Lasso(trace) = &self.gesture {
+        if let Gesture::Lasso(trace) | Gesture::Enclose(trace) = &self.gesture {
             return Some(Cow::Borrowed(&trace.path));
         }
         if !matches!(self.gesture, Gesture::Select(..))
