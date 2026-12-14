@@ -857,3 +857,72 @@ fn mode_scoped_hotkeys_apply_flip_nudge_and_switch_finish_modes() {
     assert!(app.event(press(Code::KeyA, Key::Character("a".into()))));
     assert!(app.editor.session.finish_draft().is_none());
 }
+
+#[test]
+fn liquify_mode_hotkeys_drag_resize_and_focus_preservation() {
+    use super::{root::AppEvents, widgets::PointerAreaAction};
+    use crate::editor::{LiquifyMode, LiquifyScope};
+    use xilem::masonry::core::keyboard::{Code, Key, KeyboardEvent};
+
+    let mut app = App::new();
+    app.editor.canvas.resize(Size::new(1000., 800.));
+    app.editor.session.brush.diameter = 24;
+    app.editor.session.begin(Point::new(500., 400.)).unwrap();
+    app.editor.session.finish();
+
+    let press = |code: Code, key: Key| AppEvents::KeyboardEvent(KeyboardEvent::key_down(key, code));
+
+    app.dispatch(Command::Liquify);
+    assert!(app.editor.session.liquify_draft().is_some());
+
+    // Number keys switch modes; L cycles scope; [ / ] resizes Liquify brush.
+    assert!(app.event(press(Code::Digit3, Key::Character("3".into()))));
+    assert_eq!(
+        app.editor.session.liquify_draft().unwrap().mode,
+        LiquifyMode::Expand
+    );
+    assert!(app.event(press(Code::Digit1, Key::Character("1".into()))));
+    assert_eq!(
+        app.editor.session.liquify_draft().unwrap().mode,
+        LiquifyMode::Push
+    );
+    let size_before = app.editor.session.liquify_draft().unwrap().diameter;
+    app.dispatch(Command::Larger);
+    assert!(app.editor.session.liquify_draft().unwrap().diameter > size_before);
+    assert!(app.event(press(Code::KeyL, Key::Character("l".into()))));
+    assert_eq!(
+        app.editor.session.liquify_draft().unwrap().scope,
+        LiquifyScope::Clipped
+    );
+    assert!(app.event(press(Code::KeyL, Key::Character("l".into()))));
+    assert_eq!(
+        app.editor.session.liquify_draft().unwrap().scope,
+        LiquifyScope::Visible
+    );
+
+    // Drag across the dot on canvas to push it rightward.
+    let from = app.editor.canvas.transform() * Point::new(500., 400.);
+    let to = app.editor.canvas.transform() * Point::new(540., 400.);
+    app.pointer(PointerAreaAction::Pressed {
+        point: from,
+        pressure: 1.,
+    });
+    app.pointer(PointerAreaAction::Moved {
+        point: to,
+        pressure: 1.,
+    });
+    app.pointer(PointerAreaAction::Released {
+        point: to,
+        pressure: 1.,
+    });
+    assert!(app.editor.session.liquify_draft().unwrap().is_modified());
+
+    // Alt+Tab focus loss preserves live Liquify session.
+    assert!(app.event(AppEvents::FocusChanged(false)));
+    assert!(app.editor.session.liquify_draft().is_some());
+
+    // Pressing A commits Liquify as one undoable edit.
+    assert!(app.event(press(Code::KeyA, Key::Character("a".into()))));
+    assert!(app.editor.session.liquify_draft().is_none());
+    assert_eq!(app.editor.session.past().next(), Some("Liquify"));
+}

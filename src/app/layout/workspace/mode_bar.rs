@@ -15,7 +15,7 @@ use xilem::{
 };
 
 use crate::config::Command::{Brush, Clear, Deselect, Transform};
-use crate::editor::Tool;
+use crate::editor::{LiquifyMode, Tool};
 
 use super::super::{App, FG, accent, hairline, hinted, selected_bg};
 use super::locked;
@@ -78,6 +78,87 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         return None;
     }
     let session = &app.editor.session;
+    if let Some(liquify) = session.liquify_draft() {
+        let modified = liquify.is_modified();
+        let compact = app.viewport.narrow;
+        let mode_btn = |mode: LiquifyMode, key: &'static str, tip: &'static str| {
+            hinted(
+                action(
+                    mode.label(),
+                    if compact { "" } else { key },
+                    liquify.mode == mode,
+                    move |a| {
+                        if let Some(d) = a.editor.session.liquify_draft_mut() {
+                            d.mode = mode;
+                        }
+                    },
+                ),
+                mode.label(),
+                tip,
+            )
+        };
+        let strip = flex_row((
+            mode_btn(
+                LiquifyMode::Push,
+                "1",
+                "1 · Drag pixels smoothly along pen motion",
+            ),
+            mode_btn(
+                LiquifyMode::Pinch,
+                "2",
+                "2 · Pull pixels inward to slim or tighten",
+            ),
+            mode_btn(
+                LiquifyMode::Expand,
+                "3",
+                "3 · Puff pixels outward to round or enlarge",
+            ),
+            mode_btn(LiquifyMode::Twirl, "4", "4 · Swirl pixels clockwise or CCW"),
+            mode_btn(
+                LiquifyMode::Reconstruct,
+                "5",
+                "5 · Brush warped pixels back toward original",
+            ),
+            modified.then(sep),
+            modified.then(|| {
+                hinted(
+                    action("Reset", if compact { "" } else { "R" }, false, |a| {
+                        a.editor.session.reset_liquify();
+                    }),
+                    "Reset liquify",
+                    "R · Restore all warped layers to original",
+                )
+            }),
+            sep(),
+            hinted(
+                action("Cancel", if compact { "" } else { "Esc" }, false, |a| {
+                    a.editor.session.cancel_liquify();
+                }),
+                "Cancel liquify",
+                "Esc · Discard warp and restore original pixels",
+            ),
+            hinted(
+                action("Apply", if compact { "" } else { "A" }, true, |a| {
+                    a.editor.session.commit_liquify();
+                }),
+                "Apply liquify",
+                "A or Enter · Commit multi-layer warp as one undo step",
+            ),
+        ))
+        .gap(2.px())
+        .padding(Padding::from_vh(3.px(), 4.px()))
+        .background_color(STRIP_BG)
+        .border(hairline(), 1.px())
+        .corner_radius(7.px())
+        .box_shadow(strip_shadow());
+        return Some((
+            sized_box(strip)
+                .dims((Dim::MaxContent, Dim::MaxContent))
+                .padding(10.px())
+                .boxed(),
+            UnitPoint::BOTTOM,
+        ));
+    }
     if let Some(floating) = session.floating() {
         let modified = !floating.unchanged();
         let strip = flex_row((

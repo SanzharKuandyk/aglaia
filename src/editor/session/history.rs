@@ -27,6 +27,7 @@ pub(super) enum Change {
     Placement(LayerId, Placement),
     Content(LayerId, LayerContent),
     Pixels(LayerId, Patch),
+    MultiPixels(Vec<(LayerId, Patch)>),
     Visibility(LayerId),
     Lock(LayerId),
     AlphaLock(LayerId),
@@ -55,6 +56,11 @@ impl Change {
         {
             doc.layer_mut(*id).content_epoch += 1;
         }
+        if let Self::MultiPixels(layers) = self {
+            for (id, _) in layers.iter() {
+                doc.layer_mut(*id).content_epoch += 1;
+            }
+        }
         match self {
             Self::Placement(id, placement) => {
                 let LayerContent::Image(image) = &mut doc.layer_mut(*id).content else {
@@ -76,6 +82,20 @@ impl Change {
                     };
                 }
                 *active = *id;
+            }
+            Self::MultiPixels(layers) => {
+                for (id, patch) in layers.iter_mut() {
+                    let layer = doc.layer_mut(*id);
+                    for (key, tile) in patch {
+                        *tile = match tile.take() {
+                            Some(t) => layer.raster_mut().insert(*key, t),
+                            None => layer.raster_mut().remove(key),
+                        };
+                    }
+                }
+                if let Some((first, _)) = layers.first() {
+                    *active = *first;
+                }
             }
             Self::Blend(id, blend) => swap(blend, &mut doc.layer_mut(*id).blend),
             Self::Path(id, edit) => {
@@ -136,6 +156,10 @@ impl Change {
             Self::Content(_, LayerContent::Raster(tiles)) => tiles.len() * TILE_BYTES,
             Self::Path(_, edit) => edit.bytes(),
             Self::Pixels(_, patch) => patch.len() * TILE_BYTES,
+            Self::MultiPixels(layers) => layers
+                .iter()
+                .map(|(_, patch)| patch.len() * TILE_BYTES)
+                .sum(),
             Self::Layer {
                 detached: Some(l), ..
             } => l.tile_count() * TILE_BYTES + l.point_count() * size_of::<Point>(),

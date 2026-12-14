@@ -467,37 +467,46 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             }
         }),
         (drawing && !app.viewport.narrow).then(|| {
-            hinted(
-                icon(
-                    Icon::Finish,
-                    "Finish and color adjust",
-                    app.editor.session.finish_draft().is_some(),
-                    |a| a.dispatch(Finish),
+            flex_row((
+                hinted(
+                    icon(
+                        Icon::Liquify,
+                        "Liquify warp",
+                        app.editor.session.liquify_draft().is_some(),
+                        |a| a.dispatch(Liquify),
+                    ),
+                    "Liquify warp",
+                    ", Q · Push, pinch, expand or twirl across one or all layers",
                 ),
-                "Finish & color",
-                ", E · Hue/Sat, Tone Curve, Blur & Gradient Map",
-            )
-        }),
-        (drawing && !app.viewport.narrow).then(|| {
-            hinted(
-                icon(
-                    Icon::Value,
-                    "Grayscale value check",
-                    app.layer_ui.value_check,
-                    |a| a.dispatch(ValueCheck),
+                hinted(
+                    icon(
+                        Icon::Finish,
+                        "Finish and color adjust",
+                        app.editor.session.finish_draft().is_some(),
+                        |a| a.dispatch(Finish),
+                    ),
+                    "Finish & color",
+                    ", E · Hue/Sat, Tone Curve, Blur & Gradient Map",
                 ),
-                "Value check",
-                ", U · View canvas luminance in grayscale",
-            )
-        }),
-        (drawing && !app.viewport.narrow).then(|| {
-            hinted(
-                icon(Icon::Reference, "Reference", app.reference.visible, |a| {
-                    a.dispatch(ToggleReference)
-                }),
-                "Reference",
-                ", R · Toggle floating reference image",
-            )
+                hinted(
+                    icon(
+                        Icon::Value,
+                        "Grayscale value check",
+                        app.layer_ui.value_check,
+                        |a| a.dispatch(ValueCheck),
+                    ),
+                    "Value check",
+                    ", U · View canvas luminance in grayscale",
+                ),
+                hinted(
+                    icon(Icon::Reference, "Reference", app.reference.visible, |a| {
+                        a.dispatch(ToggleReference)
+                    }),
+                    "Reference",
+                    ", R · Toggle floating reference image",
+                ),
+            ))
+            .gap(4.px())
         }),
         hinted(
             icon(Icon::Keyboard, "Quick keys", false, |a| {

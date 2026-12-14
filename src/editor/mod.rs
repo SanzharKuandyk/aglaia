@@ -7,8 +7,9 @@ mod session;
 pub use selection::Selection;
 pub use session::{
     CurveParams, FillJob, FillMode, FillOptions, FillResult, FinishDraft, FinishMode,
-    FloatingSelection, GradientParams, GradientPreset, HsvParams, RasterJob, RecordingState,
-    Replay, Sampling, Session,
+    FloatingSelection, GradientParams, GradientPreset, HsvParams, LIQUIFY_DIAMETER_MAX,
+    LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX, LIQUIFY_STRENGTH_MIN, LiquifyDraft, LiquifyMode,
+    LiquifyScope, RasterJob, RecordingState, Replay, Sampling, Session,
 };
 
 // Guard against pathological work in a single input event, including at extreme zoom.

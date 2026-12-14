@@ -1,6 +1,9 @@
 use crate::app::reference;
 use crate::config::TOOL_DIAMETER;
-use crate::editor::{FillMode, RecordingState, Sampling};
+use crate::editor::{
+    FillMode, LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX,
+    LIQUIFY_STRENGTH_MIN, LiquifyMode, LiquifyScope, RecordingState, Sampling,
+};
 
 use super::*;
 
@@ -330,6 +333,118 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 .color(accent()),
             tab("Cancel", false, PickLayer),
         ))
+        .boxed()
+    } else if let Some(liquify) = s.liquify_draft() {
+        let count = liquify.target_count();
+        let scope_btn =
+            |scope: LiquifyScope, text: &'static str, tip: &'static str, click: fn(&mut App)| {
+                hinted(pill(text.into(), liquify.scope == scope, click), text, tip)
+            };
+        let show_sliders = available >= 620.;
+        let show_scope_group = available >= 480.;
+        flex_row((
+            label("Liquify").text_size(12.).color(accent()),
+            show_scope_group.then(|| {
+                flex_row((
+                    scope_btn(
+                        LiquifyScope::Active,
+                        "Active",
+                        "L · Warp active raster layer only",
+                        |a| {
+                            if let Err(error) =
+                                a.editor.session.set_liquify_scope(LiquifyScope::Active)
+                            {
+                                a.notice = error.into();
+                            }
+                        },
+                    ),
+                    scope_btn(
+                        LiquifyScope::Clipped,
+                        "Clipped",
+                        "L · Warp base layer and all clipped layers together",
+                        |a| {
+                            if let Err(error) =
+                                a.editor.session.set_liquify_scope(LiquifyScope::Clipped)
+                            {
+                                a.notice = error.into();
+                            }
+                        },
+                    ),
+                    scope_btn(
+                        LiquifyScope::Visible,
+                        "Visible",
+                        "L · Multi-layer warp across all visible unlocked raster layers",
+                        |a| {
+                            if let Err(error) =
+                                a.editor.session.set_liquify_scope(LiquifyScope::Visible)
+                            {
+                                a.notice = error.into();
+                            }
+                        },
+                    ),
+                ))
+                .gap(2.px())
+            }),
+            (available >= 780.).then(|| {
+                label(if count == 1 {
+                    "1 layer".into()
+                } else {
+                    format!("{count} layers")
+                })
+                .text_size(11.5)
+                .color(MUTED)
+            }),
+            show_sliders.then(|| {
+                sized_box(
+                    scrub(
+                        "Size",
+                        liquify.diameter,
+                        LIQUIFY_DIAMETER_MIN..=LIQUIFY_DIAMETER_MAX,
+                        " px",
+                        |a, value| {
+                            if let Some(d) = a.editor.session.liquify_draft_mut() {
+                                d.set_diameter(value);
+                            }
+                        },
+                    )
+                    .height(SLIDER_HEIGHT.px()),
+                )
+                .width(142.px())
+            }),
+            show_sliders.then(|| {
+                sized_box(
+                    scrub(
+                        "Strength",
+                        u32::from(liquify.strength),
+                        u32::from(LIQUIFY_STRENGTH_MIN)..=u32::from(LIQUIFY_STRENGTH_MAX),
+                        "%",
+                        |a, value| {
+                            if let Some(d) = a.editor.session.liquify_draft_mut() {
+                                d.set_strength(value as u8);
+                            }
+                        },
+                    )
+                    .height(SLIDER_HEIGHT.px()),
+                )
+                .width(148.px())
+            }),
+            (liquify.mode == LiquifyMode::Twirl).then(|| {
+                hinted(
+                    pill(
+                        if liquify.reverse { "CCW" } else { "CW" }.into(),
+                        liquify.reverse,
+                        |a| {
+                            if let Some(d) = a.editor.session.liquify_draft_mut() {
+                                d.reverse = !d.reverse;
+                            }
+                        },
+                    ),
+                    "Twirl direction",
+                    "Click to switch clockwise / counter-clockwise swirl",
+                )
+            }),
+        ))
+        .gap(7.px())
         .boxed()
     } else if let Some(floating) = s.floating() {
         let p = floating.image.placement;

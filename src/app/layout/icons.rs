@@ -43,6 +43,7 @@ pub(super) enum Icon {
     Clip,
     Value,
     Finish,
+    Liquify,
     Add,
     Bin,
     Folder,
@@ -66,6 +67,10 @@ impl Icon {
         match self {
             Self::Flag => "M5 21 V4 Q8 2 12 4 T20 4 V15 Q16 17 12 15 T5 15",
             Self::Finish => "M12 3 L14.2 9.8 L21 12 L14.2 14.2 L12 21 L9.8 14.2 L3 12 L9.8 9.8 Z",
+            // Flowing warp waves representing Liquify distortion.
+            Self::Liquify => {
+                "M3 7 C7 3 11 11 15 7 C18 4 20 6 21 7 M3 12 C7 8 11 16 15 12 C18 9 20 11 21 12 M3 17 C7 13 11 21 15 17 C18 14 20 16 21 17"
+            }
             // A base layer line with an arrow clipping down onto it.
             Self::Clip => "M4 19 H20 M8 4 V13 H16 M13 10 L16 13 L13 16",
             // Half-shaded circle representing luminance / grayscale inspection.
@@ -256,6 +261,7 @@ mod tests {
             Clip,
             Value,
             Finish,
+            Liquify,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())
         }

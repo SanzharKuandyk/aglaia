@@ -28,6 +28,7 @@ pub(super) enum Gesture {
     Ink(Vec<Point>),
     Image(ImageDrag),
     Float(ImageDrag),
+    Liquify(Point),
     MovePath {
         start: Point,
         offset: Vec2,
@@ -105,6 +106,13 @@ impl EditorScreen {
                     drag.update(self.canvas.document_point(*point));
                 }
             }
+            Gesture::Liquify(previous) => {
+                if let Some(PointerAreaAction::Moved { point, pressure }) = moves.last() {
+                    let next = self.canvas.document_point(*point);
+                    self.session.liquify_dab(*previous, next, *pressure);
+                    *previous = next;
+                }
+            }
             Gesture::Select(_, corner) => {
                 if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
                     *corner = self.canvas.document_point(*point);
@@ -168,6 +176,12 @@ impl EditorScreen {
         let at = self.canvas.document_point(point);
         let inside = self.session.document.paint_bounds().contains(at);
         let tool = self.tool();
+        if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
+            && self.session.liquify_draft().is_some()
+        {
+            self.session.liquify_dab(at, at, pressure);
+            return Ok(Gesture::Liquify(at));
+        }
         if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
             && let Some(floating) = self.session.floating()
         {
@@ -378,6 +392,10 @@ impl EditorScreen {
                     floating.scale_x = drag.scale_x;
                     floating.scale_y = drag.scale_y;
                 }
+            }
+            Liquify(previous) => {
+                self.session.liquify_dab(*previous, at, pressure);
+                *previous = at;
             }
             MovePath { start, offset } => {
                 *offset = at - *start;

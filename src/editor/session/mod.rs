@@ -12,6 +12,7 @@ mod finish;
 mod history;
 mod images;
 mod layers;
+mod liquify;
 mod oklab;
 #[cfg(test)]
 mod packet_tests;
@@ -25,6 +26,10 @@ pub use finish::{CurveParams, FinishDraft, FinishMode, GradientParams, GradientP
 use history::{Change, History};
 pub use history::{RecordingState, Replay};
 pub use images::RasterJob;
+pub use liquify::{
+    LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX, LIQUIFY_STRENGTH_MIN,
+    LiquifyDraft, LiquifyMode, LiquifyScope,
+};
 pub use region::{FillJob, FillMode, FillOptions, FillResult, Sampling};
 use stroke::{CoveragePool, Stroke};
 pub use transform::FloatingSelection;
@@ -44,6 +49,7 @@ pub struct Session {
     coverage_pool: CoveragePool,
     floating: Option<FloatingSelection>,
     finish: Option<FinishDraft>,
+    liquify: Option<LiquifyDraft>,
     filtered: Option<Sample>,
     view_scale: f64,
     history: History,
@@ -75,6 +81,7 @@ impl Session {
             coverage_pool: CoveragePool::default(),
             floating: None,
             finish: None,
+            liquify: None,
             filtered: None,
             view_scale: 1.,
             history: History::default(),
@@ -404,6 +411,10 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        if self.liquify.is_some() {
+            self.cancel_liquify();
+            return;
+        }
         if self.finish.is_some() {
             self.cancel_finish();
             return;
@@ -419,7 +430,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
-        if self.floating.is_some() || self.finish.is_some() {
+        if self.floating.is_some() || self.finish.is_some() || self.liquify.is_some() {
             return;
         }
         if !self.drawing() {
@@ -429,6 +440,9 @@ impl Session {
     }
 
     pub fn select(&mut self, id: LayerId) {
+        if self.liquify.is_some() {
+            self.cancel_liquify();
+        }
         if self.finish.is_some() {
             self.cancel_finish();
         }
@@ -486,6 +500,9 @@ impl Session {
     }
 
     pub fn snapshot(&mut self) -> Document {
+        if self.liquify.is_some() {
+            self.commit_liquify();
+        }
         if self.finish.is_some() {
             self.cancel_finish();
         }

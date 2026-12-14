@@ -39,6 +39,7 @@ impl App {
                 return;
             }
             if !practice
+                && self.editor.session.liquify_draft().is_none()
                 && self.editor.tool() == Tool::Eraser
                 && self.editor.session.current_layer().alpha_locked
             {
@@ -46,6 +47,7 @@ impl App {
                 return;
             }
             if !practice
+                && self.editor.session.liquify_draft().is_none()
                 && self.editor.tool() == Tool::Fill
                 && self.editor.session.floating().is_none()
                 && self.editor.session.fill_options.mode == FillMode::Bucket
@@ -169,6 +171,10 @@ impl App {
             return true;
         }
         if e.key == Key::Named(NamedKey::Enter) && matches!(self.overlay, Overlay::None) {
+            if self.drawing_editor().session.liquify_draft().is_some() {
+                self.drawing_editor().session.commit_liquify();
+                return true;
+            }
             if self.drawing_editor().session.finish_draft().is_some() {
                 self.drawing_editor().session.commit_finish();
                 return true;
@@ -208,6 +214,7 @@ impl App {
                 && !self.drawing_editor().busy()
                 && self.drawing_editor().session.floating().is_none()
                 && self.drawing_editor().session.finish_draft().is_none()
+                && self.drawing_editor().session.liquify_draft().is_none()
             {
                 if self.drawing_editor().session.selection.take().is_some() {
                     return true;

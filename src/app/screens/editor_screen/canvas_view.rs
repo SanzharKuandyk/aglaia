@@ -66,6 +66,17 @@ impl CanvasView {
                 PointerCursor::Icon(CursorIcon::Grabbing)
             }
             tool if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
+                && editor.session.liquify_draft().is_some() =>
+            {
+                let liquify = editor.session.liquify_draft().expect("checked");
+                PointerCursor::Eraser {
+                    radius: f64::from(liquify.diameter) * editor.canvas.viewport.zoom() * 0.5,
+                    accent: prefs.scheme.palette().accent,
+                    show_dot: true,
+                    preview_center: size_preview,
+                }
+            }
+            tool if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
                 && editor.session.floating().is_some() =>
             {
                 let floating = editor.session.floating().expect("checked");
@@ -152,6 +163,7 @@ impl CanvasView {
             || editor.session.selection.is_some()
             || editor.session.floating().is_some()
             || editor.session.finish_draft().is_some()
+            || editor.session.liquify_draft().is_some()
             || document_generation.is_none();
         let object = (editor.tool() == Tool::Object).then(|| {
             (

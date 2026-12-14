@@ -83,6 +83,9 @@ impl Session {
         if self.finish.is_some() {
             return Ok(());
         }
+        if self.liquify.is_some() {
+            self.cancel_liquify();
+        }
         if self.floating.is_some() {
             self.commit_transform()?;
         }

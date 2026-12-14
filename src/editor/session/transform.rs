@@ -79,6 +79,9 @@ impl Session {
         if self.floating.is_some() {
             return Ok(());
         }
+        if self.liquify.is_some() {
+            self.cancel_liquify();
+        }
         if self.drawing() {
             return Err("Finish the current stroke first");
         }

@@ -347,7 +347,11 @@ impl App {
                 self.brushes.size_preview = true;
             }
             Smaller | Larger => {
-                s.step_tool_diameter(command == Larger);
+                if let Some(liquify) = s.liquify_draft_mut() {
+                    liquify.step_diameter(command == Larger);
+                } else {
+                    s.step_tool_diameter(command == Larger);
+                }
                 self.brushes.size_preview = true;
             }
             Undo | Redo => self.editor.travel(command == Redo, 1),
@@ -375,6 +379,16 @@ impl App {
                 } else {
                     self.layer_ui.close_blend();
                     if let Err(error) = self.editor.session.begin_finish() {
+                        self.notice = error.into();
+                    }
+                }
+            }
+            Liquify => {
+                if self.editor.session.liquify_draft().is_some() {
+                    self.editor.session.cancel_liquify();
+                } else {
+                    self.layer_ui.close_blend();
+                    if let Err(error) = self.editor.session.begin_liquify() {
                         self.notice = error.into();
                     }
                 }

@@ -56,6 +56,7 @@ fn render_workspace_offscreen() {
             "eraser",
             "selection",
             "transform",
+            "liquify",
             "keys",
             "record",
             "macro",
@@ -81,6 +82,9 @@ fn render_workspace_offscreen() {
             }
             if name != "transform" {
                 app.editor.session.cancel_transform();
+            }
+            if name != "liquify" {
+                app.editor.session.cancel_liquify();
             }
             if name != "selection" && name != "transform" {
                 app.editor.session.selection = None;
@@ -113,6 +117,21 @@ fn render_workspace_offscreen() {
                     }
                     app.editor.session.selection = Some(Rect::new(480., 320., 860., 600.).into());
                     app.editor.session.begin_transform().unwrap();
+                }
+                "liquify" => {
+                    if !app.editor.session.current_layer().visible {
+                        app.dispatch(super::Visibility);
+                    }
+                    app.editor.session.begin_liquify().unwrap();
+                    let _ = app
+                        .editor
+                        .session
+                        .set_liquify_scope(crate::editor::LiquifyScope::Visible);
+                    app.editor.session.liquify_dab(
+                        Point::new(660., 450.),
+                        Point::new(720., 410.),
+                        1.,
+                    );
                 }
                 "history" => {
                     for _ in 0..7 {

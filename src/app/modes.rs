@@ -12,7 +12,7 @@ use xilem::{
 
 use crate::{
     config::Command,
-    editor::{FinishDraft, FinishMode, Tool},
+    editor::{FinishDraft, FinishMode, LiquifyMode, Tool},
 };
 
 use super::{App, Overlay, Page};
@@ -33,6 +33,9 @@ impl App {
             return false;
         }
 
+        if self.editor.session.liquify_draft().is_some() {
+            return self.liquify_mode_key(event);
+        }
         if self.editor.session.floating().is_some() {
             return self.transform_mode_key(event);
         }
@@ -45,6 +48,61 @@ impl App {
             return self.selection_mode_key(event);
         }
         false
+    }
+
+    fn liquify_mode_key(&mut self, event: &KeyboardEvent) -> bool {
+        if event.repeat || event.modifiers.shift() {
+            return false;
+        }
+        match event.code {
+            Code::KeyA => {
+                self.editor.session.commit_liquify();
+                true
+            }
+            Code::KeyR => {
+                self.editor.session.reset_liquify();
+                true
+            }
+            Code::KeyL => {
+                if let Some(next) = self.editor.session.liquify_draft().map(|d| d.scope.next())
+                    && let Err(error) = self.editor.session.set_liquify_scope(next)
+                {
+                    self.notice = error.into();
+                }
+                true
+            }
+            Code::Digit1 => {
+                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                    d.mode = LiquifyMode::Push;
+                }
+                true
+            }
+            Code::Digit2 => {
+                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                    d.mode = LiquifyMode::Pinch;
+                }
+                true
+            }
+            Code::Digit3 => {
+                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                    d.mode = LiquifyMode::Expand;
+                }
+                true
+            }
+            Code::Digit4 => {
+                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                    d.mode = LiquifyMode::Twirl;
+                }
+                true
+            }
+            Code::Digit5 => {
+                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                    d.mode = LiquifyMode::Reconstruct;
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     fn transform_mode_key(&mut self, event: &KeyboardEvent) -> bool {
