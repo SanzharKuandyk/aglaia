@@ -54,6 +54,7 @@ impl CanvasView {
         document_generation: Option<u64>,
         blend_preview: Option<Blend>,
         value_check: bool,
+        size_preview: bool,
     ) -> impl WidgetView<App> + use<> {
         let radius =
             f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
@@ -80,13 +81,18 @@ impl CanvasView {
             {
                 PointerCursor::Icon(CursorIcon::Crosshair)
             }
-            Tool::Brush | Tool::Line | Tool::Rectangle | Tool::Ellipse => {
-                PointerCursor::Brush(radius)
-            }
+            Tool::Brush | Tool::Line | Tool::Rectangle | Tool::Ellipse => PointerCursor::Brush {
+                radius,
+                preview_center: size_preview,
+            },
             Tool::Eraser if editor.session.current_layer().is_vector() => {
                 PointerCursor::Icon(CursorIcon::Crosshair)
             }
-            Tool::Eraser => PointerCursor::Eraser(radius, prefs.scheme.palette().accent),
+            Tool::Eraser => PointerCursor::Eraser {
+                radius,
+                accent: prefs.scheme.palette().accent,
+                preview_center: size_preview,
+            },
             Tool::Zoom => PointerCursor::Icon(CursorIcon::ZoomIn),
             Tool::Hand => PointerCursor::Icon(CursorIcon::Grab),
             Tool::Rotate => PointerCursor::Icon(CursorIcon::AllScroll),

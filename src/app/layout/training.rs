@@ -113,6 +113,7 @@ fn exercise(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
             None,
             None,
             false,
+            app.brushes.size_preview,
         )
         .flex(1.),
         flex_row((

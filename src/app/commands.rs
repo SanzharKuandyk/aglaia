@@ -44,6 +44,9 @@ impl App {
             return;
         }
         self.hint = None;
+        if !matches!(command, Smaller | Larger | ResetSize) {
+            self.brushes.size_preview = false;
+        }
         if !matches!(
             command,
             ClipLayer
@@ -340,9 +343,13 @@ impl App {
                 self.notice = s.brush.stabilization_label();
             }
             ResetSize => {
-                s.set_tool_diameter(s.default_tool_diameter(&self.brushes.shelf.active().brush))
+                s.set_tool_diameter(s.default_tool_diameter(&self.brushes.shelf.active().brush));
+                self.brushes.size_preview = true;
             }
-            Smaller | Larger => s.step_tool_diameter(command == Larger),
+            Smaller | Larger => {
+                s.step_tool_diameter(command == Larger);
+                self.brushes.size_preview = true;
+            }
             Undo | Redo => self.editor.travel(command == Redo, 1),
             Fit => self.editor.canvas.fit(),
             NewLayer => self.add_layer(false, Blend::Normal),

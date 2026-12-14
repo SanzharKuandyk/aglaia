@@ -123,7 +123,8 @@ impl PointerPacket {
 pub struct PointerArea {
     cursor: Option<PointerCursor>,
     cursor_at: Cell<Option<Point>>,
-    mouse_hover: bool,
+    pointer_hover: bool,
+    suppress_center: bool,
     contact: Option<PointerInfo>,
     contact_button: Option<PointerButton>,
     capture_interrupted: bool,
@@ -251,12 +252,12 @@ impl PointerArea {
         };
         match event {
             PointerEvent::Move(e) => {
-                self.mouse_hover = e.pointer.pointer_type == PointerType::Mouse
+                self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch
             }
             PointerEvent::Down(e) | PointerEvent::Up(e) => {
-                self.mouse_hover = e.pointer.pointer_type == PointerType::Mouse
+                self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch
             }
-            PointerEvent::Cancel(_) => self.mouse_hover = false,
+            PointerEvent::Cancel(_) => self.pointer_hover = false,
             _ => {}
         }
         let at = match event {
@@ -265,9 +266,11 @@ impl PointerArea {
             {
                 Some(ctx.local_position(event.current.position))
             }
-            // A tablet can stop sending positions after lift. Do not leave
-            // a stamp at the last contact while a toolbar edits the diameter.
-            PointerEvent::Up(event) if event.pointer.pointer_type != PointerType::Mouse => None,
+            // Only finger touch clears the hover ring on lift. Both mouse and
+            // stylus keep their live footprint visible while adjusting size.
+            PointerEvent::Up(event) if !pen && event.pointer.pointer_type == PointerType::Touch => {
+                None
+            }
             PointerEvent::Scroll(event) => Some(ctx.local_position(event.state.position)),
             PointerEvent::Down(event) | PointerEvent::Up(event)
                 if pen || event.pointer.pointer_type != PointerType::Touch =>
@@ -279,6 +282,9 @@ impl PointerArea {
         };
         // Keep the last position for tool changes without sending an App action for hover.
         let old_icon = self.cursor_icon();
+        if at.is_some() {
+            self.suppress_center = true;
+        }
         if self.cursor_at.replace(at) != at {
             if old_icon != self.cursor_icon() {
                 ctx.request_cursor_icon_change();
@@ -350,7 +356,7 @@ impl Widget for PointerArea {
     fn get_cursor(&self, ctx: &QueryCtx<'_>, position: Point) -> CursorIcon {
         // Dismissing a modal retargets hover without a mouse move. Masonry
         // queries the cursor with the current window point on that same pass.
-        if self.mouse_hover && self.cursor.is_some() && ctx.is_hovered() {
+        if self.pointer_hover && self.cursor.is_some() && ctx.is_hovered() {
             self.cursor_at.set(Some(ctx.to_local(position)));
         }
         self.cursor_icon()
@@ -615,8 +621,14 @@ impl Widget for PointerArea {
     }
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, painter: &mut Painter<'_>) {
-        if let (Some(cursor), Some(center)) = (self.cursor, self.cursor_at.get()) {
-            cursor.paint(painter, ctx.border_box(), center);
+        let Some(cursor) = self.cursor else {
+            return;
+        };
+        let bounds = ctx.border_box();
+        if let Some(center) = self.cursor_at.get() {
+            cursor.paint(painter, bounds, center);
+        } else if cursor.preview_at_center() && !self.suppress_center {
+            cursor.paint(painter, bounds, bounds.center());
         }
     }
 
@@ -737,6 +749,7 @@ where
         if element.widget.cursor != self.cursor {
             let old_icon = element.widget.cursor_icon();
             element.widget.cursor = self.cursor;
+            element.widget.suppress_center = false;
             if element.widget.cursor_icon() != old_icon {
                 element.ctx.request_cursor_icon_change();
             }

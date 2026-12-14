@@ -111,9 +111,25 @@ impl Session {
     }
 
     pub fn step_tool_diameter(&mut self, increase: bool) {
-        // Move the edge one document pixel per bracket press.
-        let radius_step = if increase { 1 } else { -1 };
-        self.set_tool_diameter(self.tool_diameter().saturating_add_signed(2 * radius_step));
+        // Keep fine 2 px steps up to 32 px for lineart, then scale proportionally
+        // so large paintbrushes and airbrushes resize responsively with [ / ].
+        let current = self.tool_diameter();
+        let step: i32 = if increase {
+            match current {
+                ..=31 => 2,
+                32..=71 => 4,
+                72..=159 => 8,
+                _ => 16,
+            }
+        } else {
+            match current {
+                ..=34 => -2,
+                35..=76 => -4,
+                77..=168 => -8,
+                _ => -16,
+            }
+        };
+        self.set_tool_diameter(current.saturating_add_signed(step));
     }
 
     pub fn default_tool_diameter(&self, recipe: &Brush) -> u32 {

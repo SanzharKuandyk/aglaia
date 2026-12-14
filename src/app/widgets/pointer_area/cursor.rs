@@ -5,14 +5,23 @@ use xilem::masonry::imaging::Painter;
 
 use crate::app::widgets::handles::Handles;
 
-// Below this radius the outline would cover the hotspot. Keep the crosshair.
-const MIN_RING_RADIUS: f64 = 2.;
-const OUTLINE_WIDTH: f64 = 2.5;
+// Keep ultra-fine tips legible even when zoomed far out by clamping the drawn
+// indicator ring to a visible minimum radius while showing a subtle inner dot.
+const MIN_VISIBLE_RADIUS: f64 = 2.5;
+const CENTER_DOT_THRESHOLD: f64 = 14.;
+const OUTER_STROKE: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PointerCursor {
-    Brush(f64),
-    Eraser(f64, Color),
+    Brush {
+        radius: f64,
+        preview_center: bool,
+    },
+    Eraser {
+        radius: f64,
+        accent: Color,
+        preview_center: bool,
+    },
     Icon(CursorIcon),
     Transform(Handles),
 }
@@ -23,31 +32,56 @@ impl PointerCursor {
             Self::Icon(CursorIcon::Grab) if pressed => CursorIcon::Grabbing,
             Self::Icon(icon) => icon,
             Self::Transform(_) => CursorIcon::Default,
-            Self::Brush(_) | Self::Eraser(..) => CursorIcon::Crosshair,
+            Self::Brush { .. } | Self::Eraser { .. } => CursorIcon::Crosshair,
         }
     }
 
     pub(super) fn has_footprint(self) -> bool {
-        matches!(self, Self::Brush(r) | Self::Eraser(r, _) if r >= MIN_RING_RADIUS)
+        matches!(self, Self::Brush { .. } | Self::Eraser { .. })
+    }
+
+    pub(super) fn preview_at_center(self) -> bool {
+        matches!(
+            self,
+            Self::Brush {
+                preview_center: true,
+                ..
+            } | Self::Eraser {
+                preview_center: true,
+                ..
+            }
+        )
     }
 
     pub(super) fn paint(self, painter: &mut Painter<'_>, bounds: Rect, center: Point) {
-        if !self.has_footprint() {
-            return;
-        }
-        // Both strokes straddle the exact full-pressure edge. Clip at the
-        // viewport without displacing the pointer or covering its center.
         let (radius, accent, width) = match self {
-            Self::Brush(radius) => (radius, Color::WHITE, 1.),
-            Self::Eraser(radius, color) => (radius, color, 1.5),
+            Self::Brush { radius, .. } => (radius, Color::WHITE, 1.15),
+            Self::Eraser { radius, accent, .. } => (radius, accent, 1.45),
             Self::Transform(_) | Self::Icon(_) => return,
         };
-        let ring = Circle::new(center, radius);
+        let fine = radius < MIN_VISIBLE_RADIUS;
+        let drawn_radius = radius.max(MIN_VISIBLE_RADIUS);
+        let ring = Circle::new(center, drawn_radius);
+        let outer = Color::from_rgba8(0, 0, 0, if fine { 160 } else { 205 });
+        let inner = if fine {
+            accent.with_alpha(0.82)
+        } else {
+            accent
+        };
+
         painter.push_fill_clip(bounds);
         painter
-            .stroke(ring, &Stroke::new(OUTLINE_WIDTH), Color::BLACK)
+            .stroke(ring, &Stroke::new(outline_stroke(width)), outer)
             .draw();
-        painter.stroke(ring, &Stroke::new(width), accent).draw();
+        painter.stroke(ring, &Stroke::new(width), inner).draw();
+        if radius >= CENTER_DOT_THRESHOLD {
+            painter.fill(Circle::new(center, 2.0), outer).draw();
+            painter.fill(Circle::new(center, 1.1), inner).draw();
+        }
         painter.pop_clip();
     }
+}
+
+const fn outline_stroke(inner_width: f64) -> f64 {
+    inner_width + OUTER_STROKE - 0.6
 }

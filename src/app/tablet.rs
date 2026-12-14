@@ -129,6 +129,7 @@ impl App {
 
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
         self.hint = None;
+        self.brushes.size_preview = false;
         if self.layer_ui.blend_open
             && matches!(
                 action,

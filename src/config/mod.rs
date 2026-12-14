@@ -223,13 +223,13 @@ pub fn chord(event: &KeyboardEvent) -> Option<String> {
         }
         Key::Character(s) if !m.alt() && !s.is_ascii() => {
             let mut chars = s.chars();
-            if !chars.next().is_some_and(char::is_alphabetic) || chars.next().is_some() {
+            if chars.next().is_none() || chars.next().is_some() {
                 return None;
             }
-            result.push(physical_letter(event.code)?);
+            result.push(physical_key(event.code)?);
         }
         Key::Named(NamedKey::Unidentified) if !m.alt() => {
-            result.push(physical_letter(event.code)?);
+            result.push(physical_key(event.code)?);
         }
         Key::Named(NamedKey::Delete) => result.push_str("Delete"),
         Key::Named(NamedKey::Tab) => result.push_str("Tab"),
@@ -249,8 +249,9 @@ pub fn chord(event: &KeyboardEvent) -> Option<String> {
     Some(result)
 }
 
-fn physical_letter(code: Code) -> Option<char> {
-    // DOM-style key codes identify US letter positions across keyboard layouts.
+fn physical_key(code: Code) -> Option<char> {
+    // DOM-style key codes identify US key positions across keyboard layouts
+    // (so brackets, comma prefixes, zoom keys and letters work on non-Latin layouts).
     use Code::*;
     Some(match code {
         KeyA => 'A',
@@ -279,6 +280,12 @@ fn physical_letter(code: Code) -> Option<char> {
         KeyX => 'X',
         KeyY => 'Y',
         KeyZ => 'Z',
+        BracketLeft => '[',
+        BracketRight => ']',
+        Comma => ',',
+        Period => '.',
+        Minus => '-',
+        Equal => '=',
         _ => return None,
     })
 }
@@ -315,6 +322,12 @@ mod tests {
         event.modifiers = Modifiers::default();
         event.is_composing = true;
         assert_eq!(chord(&event), None);
+
+        // Bracket and comma hotkeys must also work on Cyrillic / non-Latin layouts.
+        let smaller = KeyboardEvent::key_down(Key::Character("х".into()), Code::BracketLeft);
+        let larger = KeyboardEvent::key_down(Key::Character("ъ".into()), Code::BracketRight);
+        assert_eq!(resolve(&keys, &smaller), Some(Smaller));
+        assert_eq!(resolve(&keys, &larger), Some(Larger));
     }
 
     #[test]

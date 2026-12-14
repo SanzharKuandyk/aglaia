@@ -78,6 +78,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 Some(app.io.generation),
                 app.layer_ui.blend_preview,
                 app.layer_ui.value_check,
+                app.brushes.size_preview,
             ),
             reference,
             brushes,
@@ -452,25 +453,35 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
             show_size.then(|| {
-                sized_box(
-                    scrub("Size", s.tool_diameter(), TOOL_DIAMETER, " px", |a, v| {
-                        a.editor.session.set_tool_diameter(v)
-                    })
-                    .disabled(locked(app))
-                    .height(SLIDER_HEIGHT.px()),
+                hinted(
+                    sized_box(
+                        scrub("Size", s.tool_diameter(), TOOL_DIAMETER, " px", |a, v| {
+                            a.editor.session.set_tool_diameter(v);
+                            a.brushes.size_preview = true;
+                        })
+                        .disabled(locked(app))
+                        .height(SLIDER_HEIGHT.px()),
+                    )
+                    .width(width.px()),
+                    if erasing { "Eraser size" } else { "Brush size" },
+                    "[ / ] · Decrease or increase size",
                 )
-                .width(width.px())
             }),
             show_size.then(|| {
-                icon(
-                    Icon::Rotate,
-                    if erasing {
-                        "Restore eraser size"
-                    } else {
-                        "Restore brush size"
-                    },
-                    s.tool_diameter() != s.default_tool_diameter(&current.brush),
-                    |a| a.dispatch(ResetSize),
+                let caption = if erasing {
+                    "Restore eraser size"
+                } else {
+                    "Restore brush size"
+                };
+                hinted(
+                    icon(
+                        Icon::Rotate,
+                        caption,
+                        s.tool_diameter() != s.default_tool_diameter(&current.brush),
+                        |a| a.dispatch(ResetSize),
+                    ),
+                    caption,
+                    ", B · Return to brush default size",
                 )
             }),
             (!erasing).then(|| {

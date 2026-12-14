@@ -84,6 +84,7 @@ impl App {
                 self.layer_ui.drag = None;
                 self.layer_ui.close_blend();
                 self.hint = None;
+                self.brushes.size_preview = false;
                 self.shortcuts.prefix.clear();
                 self.layer_ui.picking_layer = false;
                 self.shortcuts.held = None;

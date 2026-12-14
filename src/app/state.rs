@@ -109,6 +109,7 @@ pub(super) struct BrushUi {
     pub previews: PreviewCache,
     pub test_pad: TestPad,
     pub writing: bool,
+    pub size_preview: bool,
 }
 
 impl BrushUi {
@@ -120,6 +121,7 @@ impl BrushUi {
             previews: PreviewCache::default(),
             test_pad: TestPad::default(),
             writing: false,
+            size_preview: false,
         }
     }
 }
