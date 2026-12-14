@@ -19,8 +19,8 @@ pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
 pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
 
 pub const MAX_SIDE: u32 = 8192;
-pub const MAX_LAYERS: usize = 32;
-pub const MAX_TILES: usize = 4096;
+pub const MAX_LAYERS: usize = 64;
+pub const MAX_TILES: usize = 8192;
 pub const MAX_NAME: usize = 96;
 
 // Keep far-away transforms and long coordinates numerically stable on GPU.

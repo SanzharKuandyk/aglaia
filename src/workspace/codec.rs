@@ -19,12 +19,14 @@ use crate::document::{
 const TILED: &[u8; 8] = b"INSOMN03";
 const WITH_REFERENCES: &[u8; 8] = b"INSOMN04";
 const EXTENDED: &[u8; 8] = b"INSOMN05";
+const COMPRESSED: &[u8; 8] = b"INSOMN06";
 const VISIBLE: u8 = 1;
 const LOCKED: u8 = 1 << 1;
 const ALPHA_LOCKED: u8 = 1 << 2;
 const FILL_REFERENCE: u8 = 1 << 3;
 const CLIPPED: u8 = 1 << 4;
 const TILED_FLAGS: u8 = VISIBLE | LOCKED | ALPHA_LOCKED;
+const RLE_THRESHOLD_BYTES: usize = TILE_BYTES * 4 / 5;
 
 pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
     fn name(w: &mut impl Write, s: &str) -> io::Result<()> {
@@ -32,19 +34,40 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
         w.write_all(s.as_bytes())
     }
 
-    // Older builds reject unknown flag bits and blend modes. Keep ordinary projects readable there.
+    // Use INSOMN06 only when a raster pixel tile actually benefits from RLE;
+    // otherwise preserve older headers so plain drafts remain readable in earlier builds.
+    let mut rle_tiles: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut use_compressed = false;
+    for layer in &doc.layers {
+        if layer.is_raster() {
+            for tile in layer.raster().values() {
+                if let Tile::Pixels(data) = tile {
+                    let encoded = encode_rle_tile(data);
+                    if encoded.len() <= RLE_THRESHOLD_BYTES {
+                        use_compressed = true;
+                        rle_tiles.push(Some(encoded));
+                    } else {
+                        rle_tiles.push(None);
+                    }
+                }
+            }
+        }
+    }
     let has_extended = doc
         .layers
         .iter()
         .any(|layer| layer.clipped || !layer.blend.is_legacy());
     let has_references = doc.layers.iter().any(|layer| layer.fill_reference);
-    w.write_all(if has_extended {
+    w.write_all(if use_compressed {
+        COMPRESSED
+    } else if has_extended {
         EXTENDED
     } else if has_references {
         WITH_REFERENCES
     } else {
         TILED
     })?;
+    let mut rle_iter = rle_tiles.into_iter();
     w.write_all(&doc.width.to_le_bytes())?;
     w.write_all(&doc.height.to_le_bytes())?;
     w.write_all(&doc.frame.x.to_le_bytes())?;
@@ -95,8 +118,14 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             w.write_all(&key.y.to_le_bytes())?;
             match tile {
                 Tile::Pixels(data) => {
-                    w.write_all(&[0])?;
-                    w.write_all(data)?;
+                    if let Some(compressed) = rle_iter.next().flatten() {
+                        w.write_all(&[2])?;
+                        w.write_all(&(compressed.len() as u32).to_le_bytes())?;
+                        w.write_all(&compressed)?;
+                    } else {
+                        w.write_all(&[0])?;
+                        w.write_all(data)?;
+                    }
                 }
                 Tile::Solid(color) => {
                     w.write_all(&[1])?;
@@ -143,14 +172,15 @@ fn name(r: &mut impl Read) -> io::Result<String> {
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let version = bytes::<8>(&mut r)?;
     let allowed_flags = match &version {
-        EXTENDED => TILED_FLAGS | FILL_REFERENCE | CLIPPED,
+        COMPRESSED | EXTENDED => TILED_FLAGS | FILL_REFERENCE | CLIPPED,
         WITH_REFERENCES => TILED_FLAGS | FILL_REFERENCE,
         TILED => TILED_FLAGS,
         b"INSOMN02" | b"INSOMN01" => VISIBLE,
         _ => return Err(invalid()),
     };
-    let tiled = matches!(&version, TILED | WITH_REFERENCES | EXTENDED);
-    let extended = &version == EXTENDED;
+    let tiled = matches!(&version, TILED | WITH_REFERENCES | EXTENDED | COMPRESSED);
+    let extended = matches!(&version, EXTENDED | COMPRESSED);
+    let compressed = &version == COMPRESSED;
     let width = number(&mut r)?;
     let height = number(&mut r)?;
     let frame = if tiled {
@@ -244,6 +274,7 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
                     Tile::Pixels(Arc::new(tile))
                 }
                 1 => Tile::Solid(bytes(&mut r)?),
+                2 if compressed => Tile::Pixels(Arc::new(decode_rle_tile(&mut r)?)),
                 _ => return Err(invalid()),
             };
             layer.raster_mut().insert(key, tile);
@@ -254,6 +285,79 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         return Err(invalid());
     }
     Ok(doc)
+}
+
+/// PackBits-style 4-byte RGBA pixel run-length encoding for sparse raster tiles.
+/// Header byte `0..=127` encodes `h + 1` literal pixels; `128..=255` encodes
+/// `(h - 128) + 2` repetitions of the single 4-byte pixel that follows.
+fn encode_rle_tile(data: &[u8]) -> Vec<u8> {
+    let pixels = data.as_chunks::<4>().0;
+    let mut out = Vec::with_capacity(pixels.len() / 2);
+    let mut i = 0;
+    while i < pixels.len() {
+        let mut run = 1usize;
+        while i + run < pixels.len() && run < 129 && pixels[i + run] == pixels[i] {
+            run += 1;
+        }
+        if run >= 2 {
+            out.push((128 + (run - 2)) as u8);
+            out.extend_from_slice(&pixels[i]);
+            i += run;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < pixels.len() && i - start < 128 {
+            if i + 1 < pixels.len() && pixels[i] == pixels[i + 1] {
+                break;
+            }
+            i += 1;
+        }
+        out.push((i - start - 1) as u8);
+        for pixel in &pixels[start..i] {
+            out.extend_from_slice(pixel);
+        }
+    }
+    out
+}
+
+fn decode_rle_tile(r: &mut impl Read) -> io::Result<Vec<u8>> {
+    let encoded_len = number(r)? as usize;
+    if encoded_len == 0 || encoded_len > TILE_BYTES + 2048 {
+        return Err(invalid());
+    }
+    let mut encoded = vec![0u8; encoded_len];
+    r.read_exact(&mut encoded)?;
+    let mut out = Vec::with_capacity(TILE_BYTES);
+    let mut pos = 0;
+    while pos < encoded.len() {
+        let header = encoded[pos];
+        pos += 1;
+        if header < 128 {
+            let count = usize::from(header) + 1;
+            let byte_len = count * 4;
+            if pos + byte_len > encoded.len() || out.len() + byte_len > TILE_BYTES {
+                return Err(invalid());
+            }
+            out.extend_from_slice(&encoded[pos..pos + byte_len]);
+            pos += byte_len;
+        } else {
+            let count = usize::from(header - 128) + 2;
+            let byte_len = count * 4;
+            if pos + 4 > encoded.len() || out.len() + byte_len > TILE_BYTES {
+                return Err(invalid());
+            }
+            let pixel = &encoded[pos..pos + 4];
+            pos += 4;
+            for _ in 0..count {
+                out.extend_from_slice(pixel);
+            }
+        }
+    }
+    if out.len() != TILE_BYTES {
+        return Err(invalid());
+    }
+    Ok(out)
 }
 
 fn read_image(r: &mut impl Read, remaining: &mut usize) -> io::Result<LayerContent> {
@@ -573,6 +677,33 @@ mod tests {
         // Older headers must still reject extended flags/blends.
         extended[..8].copy_from_slice(WITH_REFERENCES);
         assert!(decode(&extended[..]).is_err());
+    }
+
+    #[test]
+    fn compressed_rle_tiles_shrink_sparse_lineart_and_round_trip() {
+        let mut doc = Document::new("Lineart".into(), 256, 256).unwrap();
+        let mut tile = Tile::default();
+        // Simulate sparse character lineart across a 128x128 tile.
+        for i in 0..128 {
+            let offset = (i * 128 + i) * 4;
+            tile.edit()[offset..offset + 4].copy_from_slice(&[28, 32, 42, 255]);
+        }
+        doc.layers[0]
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+
+        let mut encoded = Vec::new();
+        encode(&doc, &mut encoded).unwrap();
+        assert_eq!(&encoded[..8], COMPRESSED);
+        // Raw tile alone is 65,536 bytes; sparse RLE should be well under 5 KB.
+        assert!(
+            encoded.len() < 5_000,
+            "expected >10x compression on sparse lineart, got {} bytes",
+            encoded.len()
+        );
+        let decoded = decode(encoded.as_slice()).unwrap();
+        assert_eq!(decoded.layers[0].pixel(42, 42), Some([28, 32, 42, 255]));
+        assert_eq!(decoded.layers[0].pixel(42, 43), Some([0; 4]));
     }
 
     #[test]

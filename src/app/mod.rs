@@ -1,7 +1,11 @@
-use std::{io::Error, iter};
+use std::{io::Error, iter, sync::Arc};
 
 use xilem::{
-    AppState, WindowId, WindowView, core::fork, tokio::task::spawn_blocking, view::worker, window,
+    AppState, WindowId, WindowView,
+    core::fork,
+    tokio::{spawn, task::spawn_blocking},
+    view::worker,
+    window,
     winit::dpi::LogicalSize,
 };
 
@@ -221,11 +225,22 @@ impl App {
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Cannot load Home library")));
                     let _ = proxy.message(Reply::CatalogLoaded(catalog));
+                    let proxy = Arc::new(proxy);
                     while let Some(request) = rx.recv().await {
-                        let result = spawn_blocking(move || Request::run(request))
-                            .await
-                            .unwrap_or_else(|e| Reply::Failed(e.to_string()));
-                        let _ = proxy.message(result);
+                        if Request::runs_concurrently(&request) {
+                            let proxy = Arc::clone(&proxy);
+                            spawn(async move {
+                                let result = spawn_blocking(move || Request::run(request))
+                                    .await
+                                    .unwrap_or_else(|e| Reply::Failed(e.to_string()));
+                                let _ = proxy.message(result);
+                            });
+                        } else {
+                            let result = spawn_blocking(move || Request::run(request))
+                                .await
+                                .unwrap_or_else(|e| Reply::Failed(e.to_string()));
+                            let _ = proxy.message(result);
+                        }
                     }
                 },
                 |s: &mut App, sender| {

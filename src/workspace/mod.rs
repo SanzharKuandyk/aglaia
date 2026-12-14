@@ -131,6 +131,22 @@ fn export_png(doc: &Document, path: &Path, transparent: bool) -> Reply {
 }
 
 impl Request {
+    /// Read-only and snapshot jobs never race with preference or project writes,
+    /// so the worker can execute them concurrently without stalling the queue.
+    pub fn runs_concurrently(&self) -> bool {
+        matches!(
+            self,
+            Self::Export { .. }
+                | Self::Fill(_)
+                | Self::Rasterize(_)
+                | Self::PasteLayer
+                | Self::PasteReference
+                | Self::Reference(_)
+                | Self::Browse(_)
+                | Self::ListFolders(_)
+        )
+    }
+
     pub fn run(self) -> Reply {
         self.execute()
             .unwrap_or_else(|e| Reply::Failed(e.to_string()))

@@ -121,7 +121,7 @@ fn render_workspace_offscreen() {
                         .shelf
                         .entries()
                         .iter()
-                        .position(|r| r.name == "Soft shadow")
+                        .position(|r| r.name == "Soft airbrush")
                         .unwrap();
                     app.edit_macro(|d| {
                         d.name = "Soft shadows".into();

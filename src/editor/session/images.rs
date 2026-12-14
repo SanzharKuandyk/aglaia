@@ -15,7 +15,7 @@ impl Session {
             return Err("Finish the current stroke first");
         }
         if self.document.layers.len() >= MAX_LAYERS {
-            return Err("Maximum of 32 layers reached");
+            return Err("Maximum of 64 layers reached");
         }
         let image = PlacedImage::centered(data, self.document.frame_rect());
         if !image.valid() {

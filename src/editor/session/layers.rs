@@ -21,7 +21,7 @@ impl Session {
 
     pub fn create_layer(&mut self, vector: bool, blend: Blend) -> Result<(), &'static str> {
         if self.document.layers.len() >= MAX_LAYERS {
-            return Err("Maximum of 32 layers reached");
+            return Err("Maximum of 64 layers reached");
         }
         let id = LayerId(self.next_id);
         self.next_id += 1;
