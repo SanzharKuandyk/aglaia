@@ -46,7 +46,9 @@ impl App {
         if self.io.pending.is_some() || self.editor.busy() {
             return;
         }
-        let initial = if purpose == Purpose::ExportPng && !self.io.export_path.trim().is_empty() {
+        let initial = if matches!(purpose, Purpose::ExportPng | Purpose::ExportPsd)
+            && !self.io.export_path.trim().is_empty()
+        {
             PathBuf::from(self.io.export_path.trim())
         } else {
             self.suggested_path(purpose)
@@ -90,7 +92,12 @@ impl App {
                     },
                 );
             }
-            Purpose::ExportPng => self.io.export_path = path.to_string_lossy().into_owned(),
+            Purpose::ExportPng | Purpose::ExportPsd => {
+                self.io.export_path = path.to_string_lossy().into_owned();
+                if let Some(fmt) = crate::workspace::ExportFormat::from_path(&path) {
+                    self.io.export_format = fmt;
+                }
+            }
             Purpose::ReferencePng => self.reference.path = path.to_string_lossy().into_owned(),
         }
     }

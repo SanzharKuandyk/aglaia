@@ -43,7 +43,19 @@ pub(super) enum Change {
         detached: Option<Layer>,
         previous: LayerId,
     },
+    RemoveFolder {
+        index: usize,
+        detached: Option<Layer>,
+        children: Vec<LayerId>,
+        previous: LayerId,
+    },
     Move(usize, usize),
+    MoveBlock {
+        from: usize,
+        len: usize,
+        to: usize,
+    },
+    Reparent(LayerId, Option<LayerId>),
 }
 
 impl Change {
@@ -141,12 +153,42 @@ impl Change {
                 }
                 swap(active, previous);
             }
+            Self::RemoveFolder {
+                index,
+                detached,
+                children,
+                previous,
+            } => {
+                if let Some(folder) = detached.take() {
+                    let folder_id = folder.id;
+                    doc.layers.insert(*index, folder);
+                    for &child_id in children.iter() {
+                        if let Some(child) = doc.layers.iter_mut().find(|l| l.id == child_id) {
+                            child.parent = Some(folder_id);
+                        }
+                    }
+                } else {
+                    for &child_id in children.iter() {
+                        if let Some(child) = doc.layers.iter_mut().find(|l| l.id == child_id) {
+                            child.parent = None;
+                        }
+                    }
+                    *detached = Some(doc.layers.remove(*index));
+                }
+                swap(active, previous);
+            }
             Self::Move(from, to) => {
                 // A drop inserts between neighbors. Leave intervening layers in order.
                 let layer = doc.layers.remove(*from);
                 doc.layers.insert(*to, layer);
                 swap(from, to);
             }
+            Self::MoveBlock { from, len, to } => {
+                let block: Vec<Layer> = doc.layers.drain(*from..(*from + *len)).collect();
+                doc.layers.splice(*to..*to, block);
+                swap(from, to);
+            }
+            Self::Reparent(id, parent) => swap(parent, &mut doc.layer_mut(*id).parent),
         }
     }
 

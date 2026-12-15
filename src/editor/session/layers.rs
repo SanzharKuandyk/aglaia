@@ -21,7 +21,7 @@ impl Session {
 
     pub fn create_layer(&mut self, vector: bool, blend: Blend) -> Result<(), &'static str> {
         if self.document.layers.len() >= MAX_LAYERS {
-            return Err("Maximum of 64 layers reached");
+            return Err("Maximum layer limit reached");
         }
         let id = LayerId(self.next_id);
         self.next_id += 1;
@@ -42,10 +42,24 @@ impl Session {
             }
             _ => {}
         }
+        let current = self.current_layer();
+        let (index, parent) = if current.is_folder() {
+            // Insert right beneath the folder header so the new layer lives at the top of the folder.
+            (self.index(), Some(current.id))
+        } else {
+            (self.index() + 1, current.parent)
+        };
+        layer.parent = parent;
+        if let Some(folder_id) = parent
+            && let Some(folder) = self.document.layers.iter_mut().find(|l| l.id == folder_id)
+            && let LayerContent::Folder { collapsed } = &mut folder.content
+        {
+            *collapsed = false;
+        }
         self.apply(
             "New layer",
             Change::Layer {
-                index: self.index() + 1,
+                index,
                 detached: Some(layer),
                 previous: id,
             },
@@ -53,8 +67,47 @@ impl Session {
         Ok(())
     }
 
+    pub fn create_folder(&mut self) -> Result<(), &'static str> {
+        if self.document.layers.len() >= MAX_LAYERS {
+            return Err("Maximum layer limit reached");
+        }
+        let id = LayerId(self.next_id);
+        self.next_id += 1;
+        let folder = Layer::folder(id);
+        // Place a new folder cleanly at top-level above the active layer or active folder block.
+        let index = match self.current_layer().parent {
+            Some(parent_id) => self
+                .document
+                .layers
+                .iter()
+                .position(|l| l.id == parent_id)
+                .map_or(self.index() + 1, |pos| pos + 1),
+            None => self.index() + 1,
+        };
+        self.apply(
+            "New folder",
+            Change::Layer {
+                index,
+                detached: Some(folder),
+                previous: id,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn toggle_folder_collapsed(&mut self, id: LayerId) {
+        if let Some(layer) = self.document.layers.iter_mut().find(|l| l.id == id)
+            && let LayerContent::Folder { collapsed } = &mut layer.content
+        {
+            *collapsed = !*collapsed;
+        }
+    }
+
     pub(super) fn require_editable(&self) -> Result<(), &'static str> {
-        if self.current_layer().locked {
+        let layer = self.current_layer();
+        if layer.is_folder() {
+            Err("Select a layer inside the folder to edit")
+        } else if self.document.is_layer_locked(layer) {
             Err("Unlock the layer first")
         } else {
             Ok(())
@@ -92,7 +145,12 @@ impl Session {
 
     pub fn toggle_clip(&mut self) -> Result<(), &'static str> {
         let layer = self.current_layer();
-        if !layer.clipped && self.index() == 0 {
+        if layer.is_folder() {
+            return Err("Folders cannot be clipped");
+        }
+        if !layer.clipped
+            && (self.index() == 0 || self.document.layers[self.index() - 1].is_folder())
+        {
             return Err("Place a base layer underneath to clip to");
         }
         let label = if layer.clipped {
@@ -105,12 +163,55 @@ impl Session {
     }
 
     pub fn delete_layer(&mut self) -> Result<(), &'static str> {
+        let index = self.index();
+        let layer = &self.document.layers[index];
+        if layer.is_folder() {
+            if layer.locked {
+                return Err("Unlock the folder first");
+            }
+            let folder_id = layer.id;
+            let children = self
+                .document
+                .layers
+                .iter()
+                .filter(|l| l.parent == Some(folder_id))
+                .map(|l| l.id)
+                .collect::<Vec<_>>();
+            let previous = children
+                .last()
+                .copied()
+                .unwrap_or_else(|| self.document.layers[if index == 0 { 1 } else { index - 1 }].id);
+            self.apply(
+                "Delete folder",
+                Change::RemoveFolder {
+                    index,
+                    detached: None,
+                    children,
+                    previous,
+                },
+            );
+            return Ok(());
+        }
         self.require_editable()?;
-        if self.document.layers.len() == 1 {
+        let drawable_count = self
+            .document
+            .layers
+            .iter()
+            .filter(|l| !l.is_folder())
+            .count();
+        if drawable_count <= 1 {
             return Err("Keep at least one layer");
         }
-        let index = self.index();
-        let previous = self.document.layers[if index == 0 { 1 } else { index - 1 }].id;
+        let previous = self
+            .document
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != index)
+            .min_by_key(|&(i, _)| i.abs_diff(index))
+            .expect("another layer exists")
+            .1
+            .id;
         self.apply(
             "Delete layer",
             Change::Layer {
@@ -123,12 +224,74 @@ impl Session {
     }
 
     pub fn move_layer(&mut self, delta: isize) {
+        if delta == 0 {
+            return;
+        }
         let from = self.index();
-        if delta != 0
-            && let Some(to) = from.checked_add_signed(delta)
-            && to < self.document.layers.len()
-        {
-            self.apply("Move layer", Change::Move(from, to));
+        let len = self.document.layers.len();
+        if self.document.layers[from].is_folder() {
+            let block = self.document.folder_block(from);
+            let block_len = block.len();
+            if block_len == len {
+                return;
+            }
+            let max_start = len - block_len;
+            let target_start = if delta > 0 {
+                // Step above the neighbor block above the folder header.
+                let mut next_top = (block.end).saturating_add_signed(delta).min(len);
+                // Avoid splitting another folder block.
+                if next_top < len && self.document.layers[next_top].parent.is_some() {
+                    let parent = self.document.layers[next_top].parent.unwrap();
+                    if let Some(pos) = self.document.layers.iter().position(|l| l.id == parent) {
+                        next_top = pos + 1;
+                    }
+                }
+                next_top.saturating_sub(block_len).min(max_start)
+            } else {
+                let mut target = block.start.saturating_add_signed(delta);
+                if target < len && self.document.layers[target].is_folder() {
+                    target = self.document.folder_block(target).start;
+                } else if target < len && self.document.layers[target].parent.is_some() {
+                    let parent = self.document.layers[target].parent.unwrap();
+                    if let Some(pos) = self.document.layers.iter().position(|l| l.id == parent) {
+                        target = self.document.folder_block(pos).start;
+                    }
+                }
+                target.min(max_start)
+            };
+            if target_start != block.start {
+                self.apply(
+                    "Move folder",
+                    Change::MoveBlock {
+                        from: block.start,
+                        len: block_len,
+                        to: target_start,
+                    },
+                );
+            }
+            return;
+        }
+        let Some(to) = from.checked_add_signed(delta) else {
+            return;
+        };
+        if to >= len {
+            return;
+        }
+        let moved_id = self.document.layers[from].id;
+        let old_parent = self.document.layers[from].parent;
+        self.apply("Move layer", Change::Move(from, to));
+        // Infer folder membership from the new neighbor above this layer:
+        // landing directly beneath a folder header or a folder child joins that folder;
+        // landing above a folder header leaves the folder.
+        let new_parent = self.document.layers.get(to + 1).and_then(|above| {
+            if above.is_folder() {
+                Some(above.id)
+            } else {
+                above.parent
+            }
+        });
+        if new_parent != old_parent {
+            self.apply("Move layer", Change::Reparent(moved_id, new_parent));
         }
     }
 
@@ -146,6 +309,9 @@ impl Session {
 
     pub fn duplicate(&mut self) -> Result<(), &'static str> {
         let source = &self.document.layers[self.index()];
+        if source.is_folder() {
+            return Err("Select a layer to duplicate");
+        }
         if self.document.layers.len() >= MAX_LAYERS
             || self.document.point_count() + source.point_count() > MAX_POINTS
             || self.document.tile_count() + source.tile_count() > MAX_TILES
@@ -182,5 +348,71 @@ impl Session {
             self.apply("Rename layer", Change::Rename(self.active, name.to_owned()))
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use xilem::kurbo::Point;
+
+    use crate::document::Document;
+
+    use super::Session;
+
+    #[test]
+    fn folders_control_child_visibility_move_as_a_block_and_delete_safely() {
+        let mut s = Session::new(Document::new("Folders".into(), 128, 128).unwrap());
+        let base_id = s.active();
+        s.create_folder().unwrap();
+        let folder_id = s.active();
+        assert!(s.current_layer().is_folder());
+
+        // Adding a layer while a folder is selected places it inside that folder.
+        s.add_layer().unwrap();
+        let child_id = s.active();
+        assert_eq!(s.current_layer().parent, Some(folder_id));
+        s.brush.ink = [220, 40, 40, 255];
+        s.begin(Point::new(64., 64.)).unwrap();
+        s.finish();
+        assert_eq!(s.document.sample(64, 64), [220, 40, 40, 255]);
+
+        // Toggling folder visibility hides its children while preserving child's own flag.
+        s.toggle(folder_id);
+        assert!(s.document.layer(child_id).unwrap().visible);
+        assert!(
+            !s.document
+                .is_layer_visible(s.document.layer(child_id).unwrap())
+        );
+        assert_eq!(s.document.sample(64, 64), [255, 255, 255, 255]);
+
+        // Re-showing folder restores child artwork immediately.
+        s.toggle(folder_id);
+        assert_eq!(s.document.sample(64, 64), [220, 40, 40, 255]);
+
+        // Moving folder down moves the folder + its child below base_id as one block.
+        s.select(folder_id);
+        s.move_layer(-1);
+        let ids: Vec<_> = s.document.layers.iter().map(|l| l.id).collect();
+        assert_eq!(ids, vec![child_id, folder_id, base_id]);
+
+        // Deleting a folder keeps its child layer safe and Undo restores folder + parentage.
+        s.select(folder_id);
+        s.delete_layer().unwrap();
+        assert!(s.document.layer(folder_id).is_none());
+        assert_eq!(s.document.layer(child_id).unwrap().parent, None);
+        assert_eq!(s.document.sample(64, 64), [220, 40, 40, 255]);
+
+        s.undo();
+        assert!(s.document.layer(folder_id).is_some());
+        assert_eq!(s.document.layer(child_id).unwrap().parent, Some(folder_id));
+    }
+
+    #[test]
+    fn dynamic_layer_stack_grows_past_sixty_four_layers() {
+        let mut s = Session::new(Document::new("Large".into(), 64, 64).unwrap());
+        for _ in 0..80 {
+            s.add_layer().unwrap();
+        }
+        assert_eq!(s.document.layers.len(), 81);
     }
 }

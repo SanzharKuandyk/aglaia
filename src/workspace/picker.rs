@@ -8,6 +8,7 @@ pub enum Purpose {
     OpenProject,
     SaveProject,
     ExportPng,
+    ExportPsd,
     ReferencePng,
 }
 
@@ -16,6 +17,7 @@ impl Purpose {
         match self {
             Self::OpenProject | Self::SaveProject => "insomnia",
             Self::ExportPng | Self::ReferencePng => "png",
+            Self::ExportPsd => "psd",
         }
     }
 

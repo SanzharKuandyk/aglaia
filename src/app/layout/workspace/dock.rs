@@ -25,8 +25,8 @@ use crate::{
         widgets::slide::Slide,
     },
     config::Command::{
-        self, AlphaLock, Brushes, Clear, Delete, Dock, Down, Duplicate, LayerMenu, Rename, Studio,
-        Up,
+        self, AlphaLock, Brushes, Clear, Delete, Dock, Down, Duplicate, LayerMenu, NewFolder,
+        Rename, Studio, Up,
     },
     document::{Blend, Layer},
     editor::Tool,
@@ -442,7 +442,47 @@ fn row_contents(
     layer: &Layer,
     selected: bool,
     clipped: bool,
+    effective_visible: bool,
 ) -> impl WidgetView<App> + use<> {
+    if layer.is_folder() {
+        let count = app.editor.session.document.folder_child_count(layer.id);
+        return flex_row((
+            sized_box(icons::tinted(
+                Icon::Folder,
+                "Folder",
+                if selected {
+                    accent()
+                } else if layer.visible {
+                    FG
+                } else {
+                    MUTED
+                },
+            ))
+            .dims(15.px()),
+            label(layer.name.clone())
+                .text_size(12.)
+                .color(if selected {
+                    accent()
+                } else if layer.visible {
+                    FG
+                } else {
+                    MUTED
+                })
+                .line_break_mode(LineBreaking::Clip)
+                .flex(1.),
+            (count > 0).then(|| {
+                label(count.to_string()).text_size(10.5).color(if selected {
+                    accent()
+                } else {
+                    MUTED
+                })
+            }),
+            layer.locked.then(lock_mark),
+            sized_box(icons::tinted(Icon::Grip, "Drag folder", MUTED)).dims(13.px()),
+        ))
+        .gap(5.px())
+        .boxed();
+    }
     let vector = if layer.is_vector() { "◇ " } else { "" };
     let badge = layer_badge(layer);
     flex_row((
@@ -464,10 +504,10 @@ fn row_contents(
             .text_size(12.)
             .color(if selected {
                 accent()
-            } else if layer.visible {
+            } else if effective_visible {
                 FG
             } else {
-                MUTED
+                MUTED.with_alpha(0.65)
             })
             .line_break_mode(LineBreaking::Clip)
             .flex(1.),
@@ -487,6 +527,7 @@ fn row_contents(
         sized_box(icons::tinted(Icon::Grip, "Drag layer", MUTED)).dims(13.px()),
     ))
     .gap(5.px())
+    .boxed()
 }
 
 fn layers(app: &App) -> impl WidgetView<App> + use<> {
@@ -499,10 +540,20 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         .iter()
         .enumerate()
         .rev()
-        .map(|(index, layer)| {
+        .filter_map(|(index, layer)| {
+            // Hide child rows while their owning folder is collapsed.
+            if let Some(parent_id) = layer.parent
+                && s.document
+                    .layer(parent_id)
+                    .is_some_and(Layer::folder_collapsed)
+            {
+                return None;
+            }
             let id = layer.id;
             let (offset, lifted) = layer_drag::offset(app, index, LAYER_ROW + ROW_GAP);
             let selected = s.active() == id || lifted;
+            let effective_visible = s.document.is_layer_visible(layer);
+            let indented = layer.parent.is_some();
             let (glyph, name) = if layer.visible {
                 (Icon::Visible, "Hide layer")
             } else {
@@ -513,15 +564,58 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             } else {
                 Color::TRANSPARENT
             };
+            let fold_toggle = layer.is_folder().then(|| {
+                let chevron = if layer.folder_collapsed() {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                };
+                let tip = if layer.folder_collapsed() {
+                    "Expand folder"
+                } else {
+                    "Collapse folder"
+                };
+                button(
+                    sized_box(icons::tinted(chevron, tip, MUTED)).dims(12.px()),
+                    move |a: &mut App| {
+                        if !locked(a) {
+                            a.editor.session.toggle_folder_collapsed(id);
+                        }
+                    },
+                )
+                .dims((16.px(), CONTROL.px()))
+                .padding(2.px())
+                .background_color(Color::TRANSPARENT)
+                .border_width(0.px())
+                .corner_radius(4.px())
+            });
+            let indent_guide = indented.then(|| {
+                flex_row((
+                    FlexSpacer::Fixed(8.px()),
+                    sized_box(label(""))
+                        .dims((2.px(), 16.px()))
+                        .background_color(hairline().with_alpha(0.75))
+                        .corner_radius(1.px()),
+                ))
+                .gap(0.px())
+            });
             let row = flex_row((
                 dock_icon(glyph, name, false, move |a| {
                     if !locked(a) {
                         a.editor.session.toggle(id)
                     }
                 }),
+                fold_toggle,
+                indent_guide,
                 zstack((
                     button(
-                        row_contents(app, layer, selected, s.document.is_clipped(index)),
+                        row_contents(
+                            app,
+                            layer,
+                            selected,
+                            s.document.is_clipped(index),
+                            effective_visible,
+                        ),
                         move |a: &mut App| {
                             if !locked(a) {
                                 a.editor.session.select(id);
@@ -547,7 +641,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             } else {
                 BoxShadow::default()
             });
-            Slide(row, offset)
+            Some(Slide(row, offset))
         })
         .collect::<Vec<_>>();
 
@@ -560,9 +654,15 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         };
         let card = flex_row((
             sized_box(icons::symbol(eye, "Layer visibility", false)).dims(16.px()),
-            sized_box(row_contents(app, layer, true, s.document.is_clipped(index)))
-                .padding(Padding::from_vh(0.px(), 3.px()))
-                .flex(1.),
+            sized_box(row_contents(
+                app,
+                layer,
+                true,
+                s.document.is_clipped(index),
+                s.document.is_layer_visible(layer),
+            ))
+            .padding(Padding::from_vh(0.px(), 3.px()))
+            .flex(1.),
         ))
         .gap(8.px())
         .height(LAYER_ROW.px())
@@ -656,12 +756,19 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                 "Move layer down",
                 "Ctrl+[",
             ),
+            (app.layout_spec().width >= 204).then(|| {
+                hinted(
+                    dock_icon(Icon::Folder, "New folder", false, |a| a.dispatch(NewFolder)),
+                    "New folder",
+                    "Ctrl+G · Group layers with shared visibility",
+                )
+            }),
             hinted(
                 dock_icon(Icon::Edit, "Rename layer", false, |a| a.dispatch(Rename)),
                 "Rename layer",
                 ", N",
             ),
-            layer.image().is_none().then(|| {
+            (layer.image().is_none() && !layer.is_folder()).then(|| {
                 hinted(
                     dock_icon(Icon::Clear, "Clear pixels", false, |a| a.dispatch(Clear)),
                     "Clear pixels",

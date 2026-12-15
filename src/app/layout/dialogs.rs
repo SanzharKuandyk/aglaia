@@ -375,6 +375,7 @@ pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
 pub(super) fn layers() -> impl WidgetView<App> {
     let options = [
         (NewLayer, "Raster", "Paint, fill and erase pixels"),
+        (NewFolder, "Folder", "Group layers with shared visibility"),
         (PasteLayer, "Paste image", "Move, resize and rotate a copy"),
         (VectorLayer, "Vector ink", "Move and restyle smooth paths"),
         (ShadowLayer, "Shadows", "Multiply · 55% opacity"),

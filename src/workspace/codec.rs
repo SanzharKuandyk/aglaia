@@ -20,6 +20,7 @@ const TILED: &[u8; 8] = b"INSOMN03";
 const WITH_REFERENCES: &[u8; 8] = b"INSOMN04";
 const EXTENDED: &[u8; 8] = b"INSOMN05";
 const COMPRESSED: &[u8; 8] = b"INSOMN06";
+const WITH_FOLDERS: &[u8; 8] = b"INSOMN07";
 const VISIBLE: u8 = 1;
 const LOCKED: u8 = 1 << 1;
 const ALPHA_LOCKED: u8 = 1 << 2;
@@ -53,12 +54,19 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             }
         }
     }
+    let has_folders = doc.layers.len() > usize::from(u8::MAX)
+        || doc
+            .layers
+            .iter()
+            .any(|layer| layer.is_folder() || layer.parent.is_some());
     let has_extended = doc
         .layers
         .iter()
         .any(|layer| layer.clipped || !layer.blend.is_legacy());
     let has_references = doc.layers.iter().any(|layer| layer.fill_reference);
-    w.write_all(if use_compressed {
+    w.write_all(if has_folders {
+        WITH_FOLDERS
+    } else if use_compressed {
         COMPRESSED
     } else if has_extended {
         EXTENDED
@@ -74,10 +82,18 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
     w.write_all(&doc.frame.y.to_le_bytes())?;
     w.write_all(&[u8::from(doc.frame.infinite)])?;
     name(&mut w, &doc.name)?;
-    w.write_all(&[doc.layers.len() as u8])?;
+    if has_folders {
+        w.write_all(&(doc.layers.len() as u16).to_le_bytes())?;
+    } else {
+        w.write_all(&[doc.layers.len() as u8])?;
+    }
     for layer in &doc.layers {
         if !layer.is_raster() && layer.alpha_locked {
             return Err(invalid());
+        }
+        if has_folders {
+            w.write_all(&layer.id.0.to_le_bytes())?;
+            w.write_all(&layer.parent.map_or(0u32, |p| p.0).to_le_bytes())?;
         }
         name(&mut w, &layer.name)?;
         let mut flags = 0;
@@ -93,6 +109,10 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             }
         }
         w.write_all(&[flags, layer.opacity])?;
+        if let LayerContent::Folder { collapsed } = layer.content {
+            w.write_all(&[layer.blend as u8, 3, u8::from(collapsed)])?;
+            continue;
+        }
         if let Some(image) = layer.image() {
             if !image.valid() {
                 return Err(invalid());
@@ -172,15 +192,19 @@ fn name(r: &mut impl Read) -> io::Result<String> {
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let version = bytes::<8>(&mut r)?;
     let allowed_flags = match &version {
-        COMPRESSED | EXTENDED => TILED_FLAGS | FILL_REFERENCE | CLIPPED,
+        WITH_FOLDERS | COMPRESSED | EXTENDED => TILED_FLAGS | FILL_REFERENCE | CLIPPED,
         WITH_REFERENCES => TILED_FLAGS | FILL_REFERENCE,
         TILED => TILED_FLAGS,
         b"INSOMN02" | b"INSOMN01" => VISIBLE,
         _ => return Err(invalid()),
     };
-    let tiled = matches!(&version, TILED | WITH_REFERENCES | EXTENDED | COMPRESSED);
-    let extended = matches!(&version, EXTENDED | COMPRESSED);
-    let compressed = &version == COMPRESSED;
+    let with_folders = &version == WITH_FOLDERS;
+    let tiled = matches!(
+        &version,
+        TILED | WITH_REFERENCES | EXTENDED | COMPRESSED | WITH_FOLDERS
+    );
+    let extended = matches!(&version, EXTENDED | COMPRESSED | WITH_FOLDERS);
+    let compressed = matches!(&version, COMPRESSED | WITH_FOLDERS);
     let width = number(&mut r)?;
     let height = number(&mut r)?;
     let frame = if tiled {
@@ -203,7 +227,11 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     };
     let mut doc = Document::new(name(&mut r)?, width, height).map_err(|_| invalid())?;
     doc.frame = frame;
-    let count = byte(&mut r)? as usize;
+    let count = if with_folders {
+        usize::from(u16::from_le_bytes(bytes::<2>(&mut r)?))
+    } else {
+        byte(&mut r)? as usize
+    };
     if !(1..=MAX_LAYERS).contains(&count) {
         return Err(invalid());
     }
@@ -211,7 +239,21 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let mut remaining = MAX_TILES;
     let mut points_left = MAX_POINTS;
     for index in 1..=count {
-        let mut layer = Layer::new(LayerId(index as u32));
+        let (id, parent) = if with_folders {
+            let raw_id = number(&mut r)?;
+            let raw_parent = number(&mut r)?;
+            if raw_id == 0 {
+                return Err(invalid());
+            }
+            (
+                LayerId(raw_id),
+                (raw_parent != 0).then_some(LayerId(raw_parent)),
+            )
+        } else {
+            (LayerId(index as u32), None)
+        };
+        let mut layer = Layer::new(id);
+        layer.parent = parent;
         layer.name = name(&mut r)?;
         let flags = byte(&mut r)?;
         if flags & !allowed_flags != 0 {
@@ -243,6 +285,16 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
                 }
                 1 if !layer.alpha_locked => {
                     layer.content = read_paths(&mut r, &mut points_left)?;
+                    doc.layers.push(layer);
+                    continue;
+                }
+                3 if with_folders && !layer.alpha_locked && layer.parent.is_none() => {
+                    let collapsed = match byte(&mut r)? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(invalid()),
+                    };
+                    layer.content = LayerContent::Folder { collapsed };
                     doc.layers.push(layer);
                     continue;
                 }
@@ -280,6 +332,27 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
             layer.raster_mut().insert(key, tile);
         }
         doc.layers.push(layer);
+    }
+    if with_folders {
+        let mut ids = std::collections::BTreeSet::new();
+        for layer in &doc.layers {
+            if !ids.insert(layer.id) {
+                return Err(invalid());
+            }
+        }
+        for layer in &doc.layers {
+            if let Some(parent_id) = layer.parent
+                && !doc
+                    .layers
+                    .iter()
+                    .any(|f| f.id == parent_id && f.is_folder())
+            {
+                return Err(invalid());
+            }
+        }
+        if !doc.layers.iter().any(|l| !l.is_folder()) {
+            return Err(invalid());
+        }
     }
     if r.read(&mut [0])? != 0 {
         return Err(invalid());
@@ -738,5 +811,39 @@ mod tests {
             "In-memory decode, 128 tiles, 30 runs. Median {:?}, p95 {:?}",
             times[14], times[28]
         );
+    }
+
+    #[test]
+    fn folders_and_dynamic_layer_counts_round_trip_with_insomn07() {
+        let mut s = Session::new(Document::new("Rig".into(), 64, 64).unwrap());
+        s.create_folder().unwrap();
+        let folder = s.active();
+        s.rename("Character").unwrap();
+        s.toggle_folder_collapsed(folder);
+        s.add_layer().unwrap();
+        let child = s.active();
+        s.toggle(folder);
+        assert_eq!(s.document.layer(child).unwrap().parent, Some(folder));
+
+        let mut bytes = Vec::new();
+        encode(&s.document, &mut bytes).unwrap();
+        assert_eq!(&bytes[..8], WITH_FOLDERS);
+        let decoded = decode(bytes.as_slice()).unwrap();
+        assert_eq!(decoded.layers.len(), 3);
+        let dec_folder = decoded.layer(folder).unwrap();
+        assert!(dec_folder.is_folder());
+        assert!(!dec_folder.visible);
+        assert_eq!(decoded.layer(child).unwrap().parent, Some(folder));
+
+        // Plain documents with > 255 layers also upgrade cleanly to INSOMN07.
+        let mut many = Session::new(Document::new("Sheet".into(), 32, 32).unwrap());
+        for _ in 0..260 {
+            many.add_layer().unwrap();
+        }
+        let mut many_bytes = Vec::new();
+        encode(&many.document, &mut many_bytes).unwrap();
+        assert_eq!(&many_bytes[..8], WITH_FOLDERS);
+        let decoded_many = decode(many_bytes.as_slice()).unwrap();
+        assert_eq!(decoded_many.layers.len(), 261);
     }
 }

@@ -43,10 +43,10 @@ impl Command {
             Macro(_) => Group::Macros,
             Preset(_) | Brushes | Studio | PreviousBrush | ResetSize | Smaller | Larger
             | Opacity(_) | Smoothing(_) | Stabilize => Group::Brushes,
-            PasteLayer | Rasterize | NewLayer | VectorLayer | ShadowLayer | LightLayer | Up
-            | Down | LayerAbove | LayerBelow | LayerMenu | Visibility | Rename | Duplicate
-            | Delete | LockLayer | AlphaLock | ClipLayer | CycleBlend | PickLayer | Finish
-            | SelectOpaque | LayersOnly | MarkReference => Group::Layers,
+            PasteLayer | Rasterize | NewLayer | NewFolder | VectorLayer | ShadowLayer
+            | LightLayer | Up | Down | LayerAbove | LayerBelow | LayerMenu | Visibility
+            | Rename | Duplicate | Delete | LockLayer | AlphaLock | ClipLayer | CycleBlend
+            | PickLayer | Finish | SelectOpaque | LayersOnly | MarkReference => Group::Layers,
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference
             | ToggleReference | ValueCheck | QuickActions => Group::View,
@@ -83,6 +83,7 @@ impl Command {
                 | Larger
                 | ResetSize
                 | NewLayer
+                | NewFolder
                 | ShadowLayer
                 | LightLayer
                 | VectorLayer

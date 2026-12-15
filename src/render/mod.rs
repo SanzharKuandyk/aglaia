@@ -44,7 +44,7 @@ impl Images {
         self.visible.retain(|(id, key), _| {
             key.rect().intersect(visible).area() > 0.
                 && doc.layer(*id).is_some_and(|l| {
-                    l.visible
+                    doc.is_layer_visible(l)
                         && l.opacity > 0
                         && l.is_raster()
                         && matches!(l.raster().get(key), Some(Tile::Pixels(_)))
@@ -52,24 +52,31 @@ impl Images {
         });
         self.placed.retain(|id, _| {
             doc.layer(*id)
-                .is_some_and(|l| l.visible && l.opacity > 0 && l.image().is_some())
+                .is_some_and(|l| doc.is_layer_visible(l) && l.opacity > 0 && l.image().is_some())
         });
 
         let mut index = 0;
         while index < doc.layers.len() {
             let base = &doc.layers[index];
+            if base.is_folder() {
+                index += 1;
+                continue;
+            }
             let mut end = index + 1;
-            while end < doc.layers.len() && doc.layers[end].clipped {
+            while end < doc.layers.len() && doc.layers[end].clipped && !doc.layers[end].is_folder()
+            {
                 end += 1;
             }
             let children = &doc.layers[index + 1..end];
             index = end;
-            if !base.visible || base.opacity == 0 {
+            if !doc.is_layer_visible(base) || base.opacity == 0 {
                 continue;
             }
             let base_blend = effective_blend(base, blend_preview);
             let base_composite = layer_composite(base_blend, base.opacity, Compose::SrcOver);
-            let has_visible_children = children.iter().any(|c| c.visible && c.opacity > 0);
+            let has_visible_children = children
+                .iter()
+                .any(|c| doc.is_layer_visible(c) && c.opacity > 0);
             if !has_visible_children {
                 self.draw_layer(
                     painter,
@@ -100,7 +107,10 @@ impl Images {
                 sampling,
                 device_scale,
             );
-            for child in children.iter().filter(|c| c.visible && c.opacity > 0) {
+            for child in children
+                .iter()
+                .filter(|c| doc.is_layer_visible(c) && c.opacity > 0)
+            {
                 let child_blend = effective_blend(child, blend_preview);
                 if child_blend == Blend::Add {
                     // Mask additive glow by base alpha so light never spills past the silhouette.

@@ -46,7 +46,7 @@ impl Session {
 
     pub fn add_path(&mut self, points: Vec<Point>) -> Result<(), &'static str> {
         self.require_editable()?;
-        if !self.current_layer().visible {
+        if !self.document.is_layer_visible(self.current_layer()) {
             return Err("Show the selected layer first");
         }
         let layer = self.current_layer();
@@ -70,7 +70,7 @@ impl Session {
 
     pub fn select_path(&mut self, p: Point, tolerance: f64) -> bool {
         let layer = self.current_layer();
-        self.selected_path = if layer.visible {
+        self.selected_path = if self.document.is_layer_visible(layer) {
             layer
                 .paths()
                 .iter()
@@ -90,7 +90,7 @@ impl Session {
 
     pub fn adjust_path(&mut self, delta: Option<Vec2>) -> Result<(), &'static str> {
         self.require_editable()?;
-        if !self.current_layer().visible {
+        if !self.document.is_layer_visible(self.current_layer()) {
             return Err("Show the selected layer first");
         }
         let path = self.selected_path().ok_or("Pick a vector path first")?;
@@ -117,7 +117,7 @@ impl Session {
 
     pub fn remove_path(&mut self) -> Result<(), &'static str> {
         self.require_editable()?;
-        if !self.current_layer().visible {
+        if !self.document.is_layer_visible(self.current_layer()) {
             return Err("Show the selected layer first");
         }
         let index = self

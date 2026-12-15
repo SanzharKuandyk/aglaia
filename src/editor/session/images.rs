@@ -15,7 +15,7 @@ impl Session {
             return Err("Finish the current stroke first");
         }
         if self.document.layers.len() >= MAX_LAYERS {
-            return Err("Maximum of 64 layers reached");
+            return Err("Maximum layer limit reached");
         }
         let image = PlacedImage::centered(data, self.document.frame_rect());
         if !image.valid() {
@@ -44,7 +44,7 @@ impl Session {
 
     fn editable_image(&self) -> Result<&PlacedImage, &'static str> {
         self.require_editable()?;
-        if self.drawing() || !self.current_layer().visible {
+        if self.drawing() || !self.document.is_layer_visible(self.current_layer()) {
             return Err("Select a visible image layer");
         }
         self.current_layer().image().ok_or("Select an image layer")

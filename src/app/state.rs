@@ -12,7 +12,7 @@ use crate::{
     brush::Shelf,
     config::{Command, Keymap},
     document::Blend,
-    workspace::{Location, Request},
+    workspace::{ExportFormat, Location, Request},
 };
 
 use super::{
@@ -170,6 +170,7 @@ pub(super) struct DocumentIo {
     pub library: LibraryForm,
     pub destinations: Destinations,
     pub export_path: String,
+    pub export_format: ExportFormat,
     pub transparent: bool,
     pub private_origin: bool,
     pub home_preview: bool,
@@ -186,6 +187,7 @@ impl Default for DocumentIo {
             library: LibraryForm::default(),
             destinations: Destinations::default(),
             export_path: String::new(),
+            export_format: ExportFormat::Png,
             transparent: false,
             private_origin: false,
             home_preview: false,

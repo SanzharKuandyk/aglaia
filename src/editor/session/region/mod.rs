@@ -79,8 +79,18 @@ impl Session {
             .document
             .layers
             .iter()
-            .filter(|l| l.visible && l.opacity > 0 && (!references || l.fill_reference))
+            .filter(|l| {
+                !l.is_folder()
+                    && self.document.is_layer_visible(l)
+                    && l.opacity > 0
+                    && (!references || l.fill_reference)
+            })
             .cloned()
+            .map(|mut l| {
+                // Visibility already incorporates parent folders; clear parent for standalone scanline.
+                l.parent = None;
+                l
+            })
             .collect();
         // A missing boundary must never silently turn a small fill into a full-frame one.
         if references && layers.is_empty() {
@@ -102,10 +112,10 @@ impl Session {
         if !layer.is_raster() {
             return Err("Choose a raster layer for fill");
         }
-        if !layer.visible {
+        if !self.document.is_layer_visible(layer) {
             return Err("Show the layer to fill it");
         }
-        if layer.locked {
+        if self.document.is_layer_locked(layer) {
             return Err("Unlock the layer to fill it");
         }
         if !self.bounds().contains(seed)
@@ -136,10 +146,10 @@ impl Session {
         if !layer.is_raster() {
             return Err("Choose a raster layer for fill");
         }
-        if !layer.visible {
+        if !self.document.is_layer_visible(layer) {
             return Err("Show the layer to fill it");
         }
-        if layer.locked {
+        if self.document.is_layer_locked(layer) {
             return Err("Unlock the layer to fill it");
         }
         let region = enclose.bounds.intersect(self.bounds());
@@ -182,8 +192,8 @@ impl Session {
         let lasso = self.selection.as_ref().filter(|s| s.polygon().is_some());
         let layer = &self.document.layers[self.index()];
         if !layer.is_raster()
-            || !layer.visible
-            || layer.locked
+            || !self.document.is_layer_visible(layer)
+            || self.document.is_layer_locked(layer)
             || layer.alpha_locked
             || self.drawing()
         {

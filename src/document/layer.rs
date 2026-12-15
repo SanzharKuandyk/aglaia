@@ -103,12 +103,18 @@ pub enum LayerContent {
     /// Later paths cover earlier ones. History can share unchanged paths.
     Vector(Vec<Arc<InkPath>>),
     Image(PlacedImage),
+    /// Organizes child layers beneath this header with shared visibility and folding.
+    Folder {
+        collapsed: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub struct Layer {
     pub id: LayerId,
     pub name: String,
+    /// Optional owning folder header above this layer in the stack.
+    pub parent: Option<LayerId>,
     pub visible: bool,
     pub locked: bool,
     pub alpha_locked: bool,
@@ -129,6 +135,7 @@ impl Layer {
         Self {
             id,
             name: format!("Layer {}", id.0),
+            parent: None,
             visible: true,
             locked: false,
             alpha_locked: false,
@@ -139,6 +146,31 @@ impl Layer {
             content: LayerContent::Raster(BTreeMap::new()),
             blend: Blend::Normal,
         }
+    }
+
+    pub fn folder(id: LayerId) -> Self {
+        Self {
+            id,
+            name: format!("Folder {}", id.0),
+            parent: None,
+            visible: true,
+            locked: false,
+            alpha_locked: false,
+            fill_reference: false,
+            clipped: false,
+            opacity: 100,
+            content_epoch: 0,
+            content: LayerContent::Folder { collapsed: false },
+            blend: Blend::Normal,
+        }
+    }
+
+    pub fn is_folder(&self) -> bool {
+        matches!(self.content, LayerContent::Folder { .. })
+    }
+
+    pub fn folder_collapsed(&self) -> bool {
+        matches!(self.content, LayerContent::Folder { collapsed: true })
     }
 
     pub fn image(&self) -> Option<&PlacedImage> {
@@ -160,7 +192,7 @@ impl Layer {
     pub fn tile_count(&self) -> usize {
         match &self.content {
             LayerContent::Raster(t) => t.len(),
-            LayerContent::Vector(_) => 0,
+            LayerContent::Vector(_) | LayerContent::Folder { .. } => 0,
             LayerContent::Image(image) => image.data.data.len().div_ceil(TILE_BYTES),
         }
     }
@@ -214,6 +246,7 @@ impl Layer {
                 vector_row(paths, x, y, &mut pixel, &mut [0]);
                 Some(pixel[0])
             }
+            LayerContent::Folder { .. } => None,
         }
     }
 }

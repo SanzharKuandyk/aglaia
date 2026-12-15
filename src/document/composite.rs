@@ -2,7 +2,7 @@
 //! clipping groups and signed tile addressing. Allocate scratch once per job.
 use xilem::kurbo::Point;
 
-use super::{EDGE, Layer, LayerContent, TileKey, vector_row};
+use super::{EDGE, Layer, LayerContent, TileKey, layer_visible, vector_row};
 
 pub(crate) struct Scanline {
     composite: Vec<[u8; 4]>,
@@ -32,16 +32,22 @@ impl Scanline {
         let mut index = 0;
         while index < layers.len() {
             let base = &layers[index];
+            if base.is_folder() {
+                index += 1;
+                continue;
+            }
             let mut end = index + 1;
-            while end < layers.len() && layers[end].clipped {
+            while end < layers.len() && layers[end].clipped && !layers[end].is_folder() {
                 end += 1;
             }
             let children = &layers[index + 1..end];
             index = end;
-            if !base.visible || base.opacity == 0 {
+            if !layer_visible(layers, base) || base.opacity == 0 {
                 continue;
             }
-            let has_visible_children = children.iter().any(|c| c.visible && c.opacity > 0);
+            let has_visible_children = children
+                .iter()
+                .any(|c| layer_visible(layers, c) && c.opacity > 0);
             if !has_visible_children {
                 composite_layer(base, x0, y, composite, vectors, coverage, false);
                 continue;
@@ -50,7 +56,10 @@ impl Scanline {
             // children inside its alpha, then composite the group once.
             group.fill([0; 4]);
             render_raw_layer(base, x0, y, group, vectors, coverage);
-            for child in children.iter().filter(|c| c.visible && c.opacity > 0) {
+            for child in children
+                .iter()
+                .filter(|c| layer_visible(layers, c) && c.opacity > 0)
+            {
                 composite_layer(child, x0, y, group, vectors, coverage, true);
             }
             for (out, &src) in composite.iter_mut().zip(group.iter()) {
@@ -99,6 +108,7 @@ fn render_raw_layer(
                 start = end;
             }
         }
+        LayerContent::Folder { .. } => {}
     }
 }
 
@@ -155,5 +165,6 @@ fn composite_layer(
                 start = end;
             }
         }
+        LayerContent::Folder { .. } => {}
     }
 }

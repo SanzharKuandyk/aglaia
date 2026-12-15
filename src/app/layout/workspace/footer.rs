@@ -258,7 +258,9 @@ pub(in crate::app::layout) fn footer(app: &App) -> impl WidgetView<App> + use<> 
     let message = !notice.is_empty();
     let current = s.current_layer();
     let layer = &current.name;
-    let kind = if current.image().is_some() {
+    let kind = if current.is_folder() {
+        "Folder"
+    } else if current.image().is_some() {
         "Image"
     } else if current.is_vector() {
         "Vector"

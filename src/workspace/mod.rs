@@ -22,9 +22,11 @@ mod codec;
 pub mod export;
 mod location;
 mod picker;
+mod psd;
 mod reference;
 
 pub use catalog::Catalog;
+pub use export::ExportFormat;
 pub use location::Location;
 pub use picker::{Picker, Purpose};
 
@@ -115,18 +117,24 @@ fn store_text(file: &str, data: &str) -> io::Result<()> {
     })
 }
 
-fn export_png(doc: &Document, path: &Path, transparent: bool) -> Reply {
-    if export::validate(path).is_err() || !path.parent().is_some_and(Path::is_dir) {
-        return Reply::Failed("Choose an existing folder and a .png name".into());
+fn export_file(doc: &Document, path: &Path, transparent: bool) -> Reply {
+    let Ok(format) = export::validate(path) else {
+        return Reply::Failed("Choose an existing folder and a .png or .psd name".into());
+    };
+    if !path.parent().is_some_and(Path::is_dir) {
+        return Reply::Failed("Choose an existing folder and a .png or .psd name".into());
     }
-    match replace(path, SaveMode::Create, |writer| {
-        export::png(doc, transparent, writer)
-    }) {
+    let label = format.label();
+    let result = replace(path, SaveMode::Create, |writer| match format {
+        ExportFormat::Png => export::png(doc, transparent, writer),
+        ExportFormat::Psd => export::psd(doc, transparent, writer),
+    });
+    match result {
         Ok(()) => Reply::Exported,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            Reply::Failed("PNG exists. Choose a different name.".into())
+            Reply::Failed(format!("{label} exists. Choose a different name."))
         }
-        Err(e) => Reply::Failed(format!("Could not export PNG • {e}")),
+        Err(e) => Reply::Failed(format!("Could not export {label} • {e}")),
     }
 }
 
@@ -185,7 +193,7 @@ impl Request {
                 doc,
                 path,
                 transparent,
-            } => Ok(export_png(&doc, &path, transparent)),
+            } => Ok(export_file(&doc, &path, transparent)),
             Self::Fill(job) => Ok(Reply::Filled(job.run())),
             Self::WriteLayouts(text) => Ok(Reply::LayoutsWritten(store_text("layouts.v1", &text))),
             Self::WriteTablet(text) => Ok(Reply::TabletWritten(store_text("tablet.v1", &text))),

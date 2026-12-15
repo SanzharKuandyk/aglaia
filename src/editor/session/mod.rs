@@ -211,7 +211,7 @@ impl Session {
         if !self.current_layer().is_raster() {
             return Err("Choose a raster layer to paint pixels");
         }
-        if !self.current_layer().visible {
+        if !self.document.is_layer_visible(self.current_layer()) {
             return Err("Show the selected layer before drawing");
         }
         self.filtered = None;
@@ -257,7 +257,7 @@ impl Session {
         if self.drawing() {
             return Err("Finish the current stroke first");
         }
-        if !self.current_layer().visible {
+        if !self.document.is_layer_visible(self.current_layer()) {
             return Err("Show the selected layer before drawing");
         }
         if self.current_layer().image().is_some() {

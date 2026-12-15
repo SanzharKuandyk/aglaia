@@ -15,15 +15,51 @@ use crate::document::{Document, Scanline};
 #[cfg(test)]
 use crate::editor::Session;
 
-pub fn validate(path: &Path) -> Result<(), &'static str> {
-    if !path.is_absolute()
-        || !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-    {
-        return Err("Use an absolute file path ending in .png");
+use super::psd;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportFormat {
+    #[default]
+    Png,
+    Psd,
+}
+
+impl ExportFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Psd => "psd",
+        }
     }
-    Ok(())
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Psd => "PSD",
+        }
+    }
+
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?;
+        if ext.eq_ignore_ascii_case("png") {
+            Some(Self::Png)
+        } else if ext.eq_ignore_ascii_case("psd") {
+            Some(Self::Psd)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn validate(path: &Path) -> Result<ExportFormat, &'static str> {
+    if !path.is_absolute() {
+        return Err("Use an absolute file path ending in .png or .psd");
+    }
+    ExportFormat::from_path(path).ok_or("Use an absolute file path ending in .png or .psd")
+}
+
+pub(crate) fn psd(doc: &Document, transparent: bool, output: impl Write) -> io::Result<()> {
+    psd::write(doc, transparent, output)
 }
 
 pub(crate) fn png(doc: &Document, transparent: bool, output: impl Write) -> io::Result<()> {

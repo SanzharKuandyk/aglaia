@@ -375,25 +375,71 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 
 pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
     let busy = app.io.pending.is_some();
+    let format = app.io.export_format;
+    let is_psd = format == crate::workspace::ExportFormat::Psd;
+    let switch_format = |a: &mut App, next: crate::workspace::ExportFormat| {
+        if a.io.pending.is_some() || a.io.export_format == next {
+            return;
+        }
+        a.io.export_format = next;
+        let current = a.io.export_path.trim().to_owned();
+        if !current.is_empty() {
+            let mut path = std::path::PathBuf::from(current);
+            path.set_extension(next.extension());
+            a.io.export_path = path.to_string_lossy().into_owned();
+        }
+    };
+    let browse_purpose = if is_psd {
+        Purpose::ExportPsd
+    } else {
+        Purpose::ExportPng
+    };
     dialog(
         flex_col((
-            label("Export PNG").text_size(19.).color(FG),
-            label("This PC   ·   PNG file location")
-                .text_size(13.)
-                .color(MUTED),
+            label(if is_psd {
+                "Export PSD (Layered)"
+            } else {
+                "Export PNG"
+            })
+            .text_size(19.)
+            .color(FG),
+            flex_row((
+                control("PNG (Flattened)", !is_psd, move |a| {
+                    switch_format(a, crate::workspace::ExportFormat::Png)
+                })
+                .flex(1.),
+                control("PSD (Layered)", is_psd, move |a| {
+                    switch_format(a, crate::workspace::ExportFormat::Psd)
+                })
+                .flex(1.),
+            ))
+            .gap(6.px()),
+            label(if is_psd {
+                "This PC   ·   Layered Photoshop (.psd) file"
+            } else {
+                "This PC   ·   PNG file location"
+            })
+            .text_size(13.)
+            .color(MUTED),
             flex_row((
                 text_input(app.io.export_path.clone(), |a: &mut App, s| {
                     a.io.export_path = s
                 })
                 .placeholder(if cfg!(windows) {
-                    r"C:\Art\study.png"
+                    if is_psd {
+                        r"C:\Art\study.psd"
+                    } else {
+                        r"C:\Art\study.png"
+                    }
+                } else if is_psd {
+                    "/home/artist/study.psd"
                 } else {
                     "/home/artist/study.png"
                 })
                 .disabled(busy)
                 .flex(1.),
-                action("Browse…", RAISED, false, busy, |a| {
-                    a.browse(Purpose::ExportPng)
+                action("Browse…", RAISED, false, busy, move |a| {
+                    a.browse(browse_purpose)
                 }),
             ))
             .gap(6.px()),
@@ -412,9 +458,13 @@ pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
                 .flex(1.),
             ))
             .gap(6.px()),
-            label("Visible layers at full size. Existing files are preserved.")
-                .text_size(13.)
-                .color(MUTED),
+            label(if is_psd {
+                "Preserves layers, folders, clipping, blends and visibility."
+            } else {
+                "Visible layers at full size. Existing files are preserved."
+            })
+            .text_size(13.)
+            .color(MUTED),
             label(if busy {
                 "Exporting…".into()
             } else {
@@ -425,7 +475,13 @@ pub(super) fn export(app: &App) -> impl WidgetView<App> + use<> {
             flex_row((
                 control(if busy { "Hide" } else { "Cancel" }, false, cancel),
                 FlexSpacer::Flex(1.),
-                (!busy).then(|| control("Export PNG", true, App::export)),
+                (!busy).then(|| {
+                    control(
+                        if is_psd { "Export PSD" } else { "Export PNG" },
+                        true,
+                        App::export,
+                    )
+                }),
             )),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)

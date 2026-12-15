@@ -133,7 +133,9 @@ impl LiquifyDraft {
 }
 
 fn target_ids(doc: &Document, active: LayerId, scope: LiquifyScope) -> Vec<LayerId> {
-    let editable_raster = |l: &crate::document::Layer| l.is_raster() && l.visible && !l.locked;
+    let editable_raster = |l: &crate::document::Layer| {
+        l.is_raster() && doc.is_layer_visible(l) && !doc.is_layer_locked(l)
+    };
     match scope {
         LiquifyScope::Active => doc
             .layer(active)

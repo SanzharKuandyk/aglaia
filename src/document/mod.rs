@@ -19,9 +19,22 @@ pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
 pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
 
 pub const MAX_SIDE: u32 = 8192;
-pub const MAX_LAYERS: usize = 64;
+/// Safety ceiling on total layers. The layer `Vec` grows dynamically on demand
+/// (doubling capacity only when needed) while `MAX_TILES` bounds raster memory.
+pub const MAX_LAYERS: usize = 512;
 pub const MAX_TILES: usize = 8192;
 pub const MAX_NAME: usize = 96;
+
+/// Whether a layer is effectively visible once its owning folder's visibility is applied.
+pub(crate) fn layer_visible(layers: &[Layer], layer: &Layer) -> bool {
+    layer.visible
+        && layer.parent.is_none_or(|folder_id| {
+            layers
+                .iter()
+                .find(|candidate| candidate.id == folder_id)
+                .is_none_or(|folder| folder.visible)
+        })
+}
 
 // Keep far-away transforms and long coordinates numerically stable on GPU.
 pub const WORLD_LIMIT: i32 = 1 << 26;
@@ -93,25 +106,74 @@ impl Document {
             .expect("session targets a live layer")
     }
 
-    /// Whether the layer at `index` currently has an unclipped base below it.
+    /// Whether a layer is effectively visible, including its owning folder's visibility.
+    pub fn is_layer_visible(&self, layer: &Layer) -> bool {
+        layer_visible(&self.layers, layer)
+    }
+
+    /// Whether a layer is effectively locked, including its owning folder's lock.
+    pub fn is_layer_locked(&self, layer: &Layer) -> bool {
+        layer.locked
+            || layer
+                .parent
+                .is_some_and(|folder_id| self.layer(folder_id).is_some_and(|folder| folder.locked))
+    }
+
+    /// Count of child layers belonging to `folder_id`.
+    pub fn folder_child_count(&self, folder_id: LayerId) -> usize {
+        self.layers
+            .iter()
+            .filter(|layer| layer.parent == Some(folder_id))
+            .count()
+    }
+
+    /// Contiguous range `[start..=folder_index]` spanning a folder's children and its header.
+    pub fn folder_block(&self, folder_index: usize) -> std::ops::Range<usize> {
+        let Some(folder) = self.layers.get(folder_index) else {
+            return folder_index..folder_index;
+        };
+        if !folder.is_folder() {
+            return folder_index..(folder_index + 1);
+        }
+        let id = folder.id;
+        let mut start = folder_index;
+        while start > 0 && self.layers[start - 1].parent == Some(id) {
+            start -= 1;
+        }
+        start..(folder_index + 1)
+    }
+
+    /// Whether the layer at `index` currently has an unclipped drawable base below it.
     pub fn is_clipped(&self, index: usize) -> bool {
-        index > 0 && self.layers.get(index).is_some_and(|l| l.clipped)
+        index > 0
+            && self
+                .layers
+                .get(index)
+                .is_some_and(|l| l.clipped && !l.is_folder())
+            && !self.layers[index - 1].is_folder()
     }
 
     /// Composite visible layers over the same white paper as the canvas,
-    /// including clipping groups and blend modes.
+    /// including clipping groups, folder visibility and blend modes.
     pub fn sample(&self, x: i32, y: i32) -> [u8; 4] {
         let mut color = [255; 4];
         let mut index = 0;
         while index < self.layers.len() {
             let base = &self.layers[index];
+            if base.is_folder() {
+                index += 1;
+                continue;
+            }
             let mut end = index + 1;
-            while end < self.layers.len() && self.layers[end].clipped {
+            while end < self.layers.len()
+                && self.layers[end].clipped
+                && !self.layers[end].is_folder()
+            {
                 end += 1;
             }
             let children = &self.layers[index + 1..end];
             index = end;
-            if !base.visible || base.opacity == 0 {
+            if !self.is_layer_visible(base) || base.opacity == 0 {
                 continue;
             }
             let Some(mut group) = base.pixel(x, y) else {
@@ -120,7 +182,10 @@ impl Document {
             if group[3] == 0 {
                 continue;
             }
-            for child in children.iter().filter(|c| c.visible && c.opacity > 0) {
+            for child in children
+                .iter()
+                .filter(|c| self.is_layer_visible(c) && c.opacity > 0)
+            {
                 if let Some(pixel) = child.pixel(x, y)
                     && pixel[3] != 0
                 {

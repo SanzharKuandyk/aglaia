@@ -22,7 +22,8 @@ impl Session {
             .iter()
             .rev()
             .find(|layer| {
-                layer.visible
+                !layer.is_folder()
+                    && self.document.is_layer_visible(layer)
                     && layer.opacity > 0
                     && layer.pixel(x, y).is_some_and(|pixel| pixel[3] > 0)
             })

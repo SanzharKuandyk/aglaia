@@ -90,7 +90,7 @@ impl Session {
         if !layer.is_raster() {
             return Err("Choose a raster layer to transform pixels");
         }
-        if !layer.visible {
+        if !self.document.is_layer_visible(layer) {
             return Err("Show the selected layer before transforming");
         }
         if layer.alpha_locked {
