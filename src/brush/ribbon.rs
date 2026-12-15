@@ -235,7 +235,10 @@ impl Ribbon {
                     for ((dst, dst_mix), &(src_a, src_m)) in
                         mask[i..].iter_mut().zip(mix_buf[i..].iter_mut()).zip(row)
                     {
-                        if src_a > *dst {
+                        if brush.tip == Tip::OutlineLock {
+                            *dst = (*dst).max(src_a);
+                            *dst_mix = (*dst_mix).max(src_m);
+                        } else if src_a > *dst {
                             *dst = src_a;
                             *dst_mix = src_m;
                         }
@@ -529,7 +532,7 @@ fn draw_link_dual(
                     }
                     let mix_f = match brush.tip {
                         Tip::OutlineLock => {
-                            let outline_w = (radius * 0.24).clamp(1.25, 4.5);
+                            let outline_w = (radius * 0.22).clamp(1.25, 4.0);
                             let inner_r = (radius - outline_w).max(0.);
                             ((inner_r + 0.5 - d) / 1.2).clamp(0., 1.)
                         }

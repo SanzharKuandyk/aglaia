@@ -169,51 +169,50 @@ fn sample_pickup(layer: &Layer, center: Point, radius: f64) -> [f64; 4] {
     sum.map(|v| v / points.len() as f64)
 }
 
-fn smudge_pixel(pickup: [f64; 4], dst: [u8; 4], strength: f64, alpha_locked: bool) -> [u8; 4] {
-    let t = (strength * SMUDGE_STRENGTH_SCALE).clamp(0., 1.);
+#[inline(always)]
+fn smudge_pixel(pickup: [f32; 4], dst: [u8; 4], strength: f32, alpha_locked: bool) -> [u8; 4] {
+    let t = (strength * SMUDGE_STRENGTH_SCALE as f32).clamp(0., 1.);
     if t <= 0. {
         return dst;
     }
-    let da = f64::from(dst[3]) / 255.;
+    const INV_255: f32 = 1. / 255.;
+    let da = f32::from(dst[3]) * INV_255;
     if alpha_locked {
         if dst[3] == 0 || pickup[3] <= 1e-4 {
             return dst;
         }
-        let pr = pickup[0] / pickup[3];
-        let pg = pickup[1] / pickup[3];
-        let pb = pickup[2] / pickup[3];
+        let inv_pa = pickup[3].recip();
         let blend = t * pickup[3];
+        let keep = 1. - blend;
+        let scale = 255. * blend * inv_pa;
         return [
-            ((f64::from(dst[0]) / 255. * (1. - blend) + pr * blend) * 255.)
+            (f32::from(dst[0]) * keep + pickup[0] * scale)
                 .round()
                 .clamp(0., 255.) as u8,
-            ((f64::from(dst[1]) / 255. * (1. - blend) + pg * blend) * 255.)
+            (f32::from(dst[1]) * keep + pickup[1] * scale)
                 .round()
                 .clamp(0., 255.) as u8,
-            ((f64::from(dst[2]) / 255. * (1. - blend) + pb * blend) * 255.)
+            (f32::from(dst[2]) * keep + pickup[2] * scale)
                 .round()
                 .clamp(0., 255.) as u8,
             dst[3],
         ];
     }
-    let dp = [
-        f64::from(dst[0]) / 255. * da,
-        f64::from(dst[1]) / 255. * da,
-        f64::from(dst[2]) / 255. * da,
-        da,
-    ];
-    let out_a = (dp[3] * (1. - t) + pickup[3] * t).clamp(0., 1.);
+    let keep = 1. - t;
+    let out_a = (da * keep + pickup[3] * t).clamp(0., 1.);
     if out_a <= 1. / 510. {
         return [0; 4];
     }
+    let inv_out = 255. / out_a;
+    let d_scale = da * INV_255 * keep;
     [
-        (((dp[0] * (1. - t) + pickup[0] * t) / out_a) * 255.)
+        ((f32::from(dst[0]) * d_scale + pickup[0] * t) * inv_out)
             .round()
             .clamp(0., 255.) as u8,
-        (((dp[1] * (1. - t) + pickup[1] * t) / out_a) * 255.)
+        ((f32::from(dst[1]) * d_scale + pickup[1] * t) * inv_out)
             .round()
             .clamp(0., 255.) as u8,
-        (((dp[2] * (1. - t) + pickup[2] * t) / out_a) * 255.)
+        ((f32::from(dst[2]) * d_scale + pickup[2] * t) * inv_out)
             .round()
             .clamp(0., 255.) as u8,
         (out_a * 255.).round().clamp(0., 255.) as u8,
@@ -227,10 +226,13 @@ pub(super) struct Stroke {
     last: Option<Sample>,
     heading: Option<Vec2>,
     dab_counter: u32,
+    spacing_carry: f64,
+    last_stamped: Option<(Point, f64)>,
     pickup: Option<[f64; 4]>,
     ribbon: Ribbon,
     before: Patch,
     coverage: BTreeMap<TileKey, Vec<u8>>,
+    dual_mix: BTreeMap<TileKey, Vec<u8>>,
     pool: CoveragePool,
     tile_count: usize,
     clip: Option<Selection>,
@@ -255,10 +257,13 @@ impl Stroke {
             last: None,
             heading: None,
             dab_counter: 0,
+            spacing_carry: 0.,
+            last_stamped: None,
             pickup: None,
             ribbon: Default::default(),
             before: Patch::new(),
             coverage: BTreeMap::new(),
+            dual_mix: BTreeMap::new(),
             pool,
             tile_count,
             clip,
@@ -274,6 +279,8 @@ impl Stroke {
         self.ribbon.disconnect();
         self.last = None;
         self.heading = None;
+        self.spacing_carry = 0.;
+        self.last_stamped = None;
     }
 
     pub fn paint(&mut self, doc: &mut Document, to: Sample) -> Result<(), &'static str> {
@@ -313,6 +320,7 @@ impl Stroke {
         let clip_ref = &self.clip;
         let before = &mut self.before;
         let coverage = &mut self.coverage;
+        let dual_mix = &mut self.dual_mix;
         let pool = &mut self.pool;
         let tile_count = &mut self.tile_count;
 
@@ -380,17 +388,33 @@ impl Stroke {
                     });
                     let tile = layer.raster_mut().entry(key).or_default();
                     let pixels = tile.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
-                    let flow_scale = f64::from(brush.flow) / 100.;
+                    let flow_u = (u32::from(brush.flow) * 256 + 50) / 100;
                     if let Some(mask) = mask {
                         for (i, (&a, m)) in span.iter().zip(mask.iter_mut()).enumerate() {
                             if a == 0 {
                                 continue;
                             }
-                            let eff = ((f64::from(a) * flow_scale).round() as u8).max(1);
+                            let eff = ((u32::from(a) * flow_u + 128) >> 8).max(1) as u8;
                             *m = (*m).max(eff);
                             pixels[i] = paint_pixel(
                                 [row_ink[0], row_ink[1], row_ink[2], eff],
                                 pixels[i],
+                                alpha_locked,
+                            );
+                        }
+                    } else if is_blender {
+                        let pickup = row_pickup.map_or([0.; 4], |p| {
+                            [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32]
+                        });
+                        let flow_inv = (f32::from(brush.flow) / 100.) * (1. / 255.);
+                        for (i, &a) in span.iter().enumerate() {
+                            if a == 0 {
+                                continue;
+                            }
+                            pixels[i] = smudge_pixel(
+                                pickup,
+                                pixels[i],
+                                f32::from(a) * flow_inv,
                                 alpha_locked,
                             );
                         }
@@ -399,18 +423,12 @@ impl Stroke {
                             if a == 0 {
                                 continue;
                             }
-                            if is_blender {
-                                let pickup = row_pickup.unwrap_or([0.; 4]);
-                                let strength = (f64::from(a) / 255.) * flow_scale;
-                                pixels[i] = smudge_pixel(pickup, pixels[i], strength, alpha_locked);
-                            } else {
-                                let eff = ((f64::from(a) * flow_scale).round() as u8).max(1);
-                                pixels[i] = paint_pixel(
-                                    [row_ink[0], row_ink[1], row_ink[2], eff],
-                                    pixels[i],
-                                    alpha_locked,
-                                );
-                            }
+                            let eff = ((u32::from(a) * flow_u + 128) >> 8).max(1) as u8;
+                            pixels[i] = paint_pixel(
+                                [row_ink[0], row_ink[1], row_ink[2], eff],
+                                pixels[i],
+                                alpha_locked,
+                            );
                         }
                     }
                     continue;
@@ -508,7 +526,8 @@ impl Stroke {
                         }
                         let mask = coverage.entry(key).or_insert_with(|| pool.take());
                         let mask = &mut mask[start / 4..start / 4 + n];
-                        if mask.iter().zip(span).all(|(m, (a, _))| m >= a) {
+                        let outline_union = brush.tip == Tip::OutlineLock;
+                        if !outline_union && mask.iter().zip(span).all(|(m, (a, _))| m >= a) {
                             continue;
                         }
                         if old.is_none() {
@@ -521,20 +540,53 @@ impl Stroke {
                         let original = before.entry(key).or_insert_with(|| old.cloned());
                         let tile = layer.raster_mut().entry(key).or_default();
                         let pixels = tile.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
-                        for (i, (m, &(a, mix))) in mask.iter_mut().zip(span).enumerate() {
-                            if a == 0 || a <= *m {
-                                continue;
-                            }
-                            if let Some(clip) = poly
-                                && !clip.contains(base_x + i as i32, y)
+                        if outline_union {
+                            let fill = dual_mix.entry(key).or_insert_with(|| pool.take());
+                            let fill = &mut fill[start / 4..start / 4 + n];
+                            for (i, ((m, fm), &(a, mix))) in
+                                mask.iter_mut().zip(fill.iter_mut()).zip(span).enumerate()
                             {
-                                continue;
+                                if a == 0 {
+                                    continue;
+                                }
+                                let next_a = (*m).max(a);
+                                let next_mix = (*fm).max(mix);
+                                if next_a == *m && next_mix == *fm {
+                                    continue;
+                                }
+                                if let Some(clip) = poly
+                                    && !clip.contains(base_x + i as i32, y)
+                                {
+                                    continue;
+                                }
+                                *m = next_a;
+                                *fm = next_mix;
+                                let rgb = mix_rgb(brush.ink, secondary_ink, next_mix);
+                                let offset = start + i * 4;
+                                let dst = original.as_ref().map_or([0; 4], |t| t.pixel(offset));
+                                pixels[i] = paint_pixel(
+                                    [rgb[0], rgb[1], rgb[2], next_a],
+                                    dst,
+                                    alpha_locked,
+                                );
                             }
-                            *m = a;
-                            let rgb = mix_rgb(brush.ink, secondary_ink, mix);
-                            let offset = start + i * 4;
-                            let dst = original.as_ref().map_or([0; 4], |t| t.pixel(offset));
-                            pixels[i] = paint_pixel([rgb[0], rgb[1], rgb[2], a], dst, alpha_locked);
+                        } else {
+                            for (i, (m, &(a, mix))) in mask.iter_mut().zip(span).enumerate() {
+                                if a == 0 || a <= *m {
+                                    continue;
+                                }
+                                if let Some(clip) = poly
+                                    && !clip.contains(base_x + i as i32, y)
+                                {
+                                    continue;
+                                }
+                                *m = a;
+                                let rgb = mix_rgb(brush.ink, secondary_ink, mix);
+                                let offset = start + i * 4;
+                                let dst = original.as_ref().map_or([0; 4], |t| t.pixel(offset));
+                                pixels[i] =
+                                    paint_pixel([rgb[0], rgb[1], rgb[2], a], dst, alpha_locked);
+                            }
                         }
                     }
                 })?;
@@ -550,6 +602,8 @@ impl Stroke {
             }
             let mut heading = self.heading;
             let mut counter = self.dab_counter;
+            let mut carry = self.spacing_carry;
+            let mut last_stamped = self.last_stamped;
             brush.spans(
                 self.last,
                 to,
@@ -557,6 +611,8 @@ impl Stroke {
                 bounds,
                 &mut heading,
                 &mut counter,
+                &mut carry,
+                &mut last_stamped,
                 |step| match step {
                     SpanStep::Dab(dab) => {
                         dab_max_alpha = brush.pressure_alpha_ceiling(dab.pressure);
@@ -622,6 +678,8 @@ impl Stroke {
             );
             self.heading = heading;
             self.dab_counter = counter;
+            self.spacing_carry = carry;
+            self.last_stamped = last_stamped;
             self.pickup = active_pickup;
         }
         self.last = Some(to);
@@ -671,6 +729,7 @@ impl Stroke {
                 };
                 let pixels = tile.edit();
                 let coverage = &self.coverage[&key];
+                let old_mix_tile = self.dual_mix.get(&key);
                 for y in rect.y0 as i32..rect.y1 as i32 {
                     for x in rect.x0 as i32..rect.x1 as i32 {
                         let (_, index) = TileKey::address(x, y);
@@ -679,13 +738,17 @@ impl Stroke {
                             continue;
                         }
                         let a = tail.coverage(x, y);
-                        if a >= old {
+                        let tail_mix = tail.color_mix(x, y);
+                        let mix_changed = old_mix_tile
+                            .zip(tail_mix)
+                            .is_some_and(|(m, next)| next != m[index / 4]);
+                        if a >= old && !mix_changed {
                             continue;
                         }
                         let dst = original.as_ref().map_or([0; 4], |t| t.pixel(index));
                         let color = if a == 0 {
                             dst
-                        } else if let Some(mix) = tail.color_mix(x, y) {
+                        } else if let Some(mix) = tail_mix {
                             let rgb = mix_rgb(self.brush.ink, self.secondary_ink, mix);
                             paint_pixel([rgb[0], rgb[1], rgb[2], a], dst, lock)
                         } else {
@@ -715,6 +778,7 @@ impl Stroke {
         });
         let mut pool = self.pool;
         pool.recycle(self.coverage);
+        pool.recycle(self.dual_mix);
         *recycle_to = pool;
         if self.before.is_empty() {
             return None;
@@ -737,6 +801,7 @@ impl Stroke {
     ) {
         let mut pool = self.pool;
         pool.recycle(self.coverage);
+        pool.recycle(self.dual_mix);
         *recycle_to = pool;
         Change::Pixels(self.layer, self.before).exchange(doc, active)
     }
@@ -1024,5 +1089,67 @@ mod tests {
             rim[0] < interior[0] && rim[1] < interior[1] && rim[2] < interior[2],
             "outer watercolor rim should be darker than interior: rim={rim:?}, interior={interior:?}"
         );
+    }
+
+    #[test]
+    fn outlined_lock_has_clean_fill_without_internal_segment_ribs() {
+        use crate::{brush::Tip, editor::Session};
+        let mut s = Session::new(Document::new("SmoothLock".into(), 320, 160).unwrap());
+        s.brush = s.brush.preset(Tip::OutlineLock);
+        s.brush.diameter = 36;
+        s.brush.ink = [20, 20, 30, 255];
+        s.secondary_ink = [245, 240, 225, 255];
+        s.begin((30., 80.).into()).unwrap();
+        for step in 1..=45 {
+            let x = 30. + f64::from(step) * 5.;
+            let y = 80. + (f64::from(step) * 0.14).sin() * 14.;
+            s.extend((x, y).into()).unwrap();
+        }
+        s.finish();
+
+        // Every point along the inner centerline must stay bright secondary fill
+        // with zero dark outline ribs between segments.
+        for step in 8..=36 {
+            let x = (30. + f64::from(step) * 5.).round() as i32;
+            let y = (80. + (f64::from(step) * 0.14).sin() * 14.).round() as i32;
+            let px = s.current_layer().pixel(x, y).unwrap();
+            assert!(
+                px[0] > 210 && px[1] > 200 && px[2] > 180,
+                "dark internal rib detected at ({x}, {y}): {px:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn large_wet_brush_respects_spacing_across_high_rate_micro_moves() {
+        let mut doc = Document::new("Perf".into(), 512, 256).unwrap();
+        let id = doc.layers[0].id;
+        let brush = Brush {
+            tip: Tip::Wash,
+            diameter: 240,
+            opacity: 85,
+            flow: 38,
+            wet: 80,
+            hardness: 35,
+            ink: [40, 110, 210, 255],
+            ..Brush::default()
+        };
+        let mut stroke = Stroke::new(id, brush, doc.tile_count(), None);
+        stroke
+            .paint(&mut doc, Sample::at((80., 128.).into(), 1.))
+            .unwrap();
+        // Simulate 200 high-frequency 1.5 px stylus events (300 px total drag).
+        for step in 1..=200 {
+            let x = 80. + f64::from(step) * 1.5;
+            stroke
+                .paint(&mut doc, Sample::at((x, 128.).into(), 1.))
+                .unwrap();
+        }
+        assert!(
+            stroke.dab_counter <= 16,
+            "240 px wet brush over 300 px should emit ~10 spaced dabs, not {} redundant dabs",
+            stroke.dab_counter
+        );
+        assert!(stroke.finish(&mut doc).is_some());
     }
 }
