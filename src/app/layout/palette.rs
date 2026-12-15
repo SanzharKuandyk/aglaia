@@ -39,6 +39,10 @@ pub(in crate::app) fn panel_bg() -> Color {
     CURRENT.get().panel
 }
 
+pub(in crate::app) fn floating_bg() -> Color {
+    CURRENT.get().panel.with_alpha(0.92)
+}
+
 pub(in crate::app) fn bar_bg() -> Color {
     CURRENT.get().bar
 }

@@ -22,8 +22,8 @@ use crate::{
 };
 
 use super::super::{
-    FG, MUTED, accent, floating_shadow, hairline, hinted, panel_bg, raised_bg, recessed_bg, scrub,
-    selected_bg,
+    FG, MUTED, accent, floating_bg, floating_shadow, hairline, hinted, raised_bg, recessed_bg,
+    scrub, selected_bg,
 };
 use super::locked;
 
@@ -492,7 +492,7 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
     .gap(7.px())
     .width(PANEL_WIDTH.px())
     .padding(10.px())
-    .background_color(panel_bg())
+    .background_color(floating_bg())
     .border(hairline(), 1.px())
     .corner_radius(10.px())
     .box_shadow(floating_shadow());

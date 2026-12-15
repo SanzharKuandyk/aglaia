@@ -1,0 +1,224 @@
+//! Compact translucent Quick Actions popover anchored near the canvas pointer.
+//! Surfaces frequent toggles, canvas actions and quick ink swatches with live
+//! rebound keycaps so stylus and keyboard workflows stay close to the artwork.
+
+use xilem::{
+    Color, WidgetView,
+    kurbo::{Point, Rect},
+    masonry::{
+        layout::{AsUnit, Dim},
+        properties::{LineBreaking, Padding, types::CrossAxisAlignment},
+    },
+    style::Style,
+    view::{FlexExt, FlexSpacer, button, flex_col, flex_row, label, sized_box},
+};
+
+use crate::{
+    app::widgets::slide::{Offset, Slide},
+    config::Command::{
+        self, AlphaLock, Clear, ClipLayer, Finish, Fit, Liquify, Mirror, QuickActions, Swatch,
+        ValueCheck,
+    },
+};
+
+use super::super::{
+    App, FG, MUTED, accent, floating_bg, floating_shadow, hairline, raised_bg, recessed_bg,
+    selected_bg,
+};
+use super::locked;
+
+const CARD_WIDTH: f64 = 248.;
+const CARD_ESTIMATED_HEIGHT: f64 = 214.;
+const EDGE_MARGIN: f64 = 12.;
+const CURSOR_OFFSET: f64 = 16.;
+
+fn short_key(chord: &str) -> String {
+    match chord {
+        "Backspace" => "Bksp".into(),
+        "Delete" => "Del".into(),
+        "Space" => "Spc".into(),
+        other => other.to_owned(),
+    }
+}
+
+fn keycap(text: String, active: bool) -> impl WidgetView<App> + use<> {
+    let color = if active { accent() } else { MUTED };
+    let bg = if active {
+        accent().with_alpha(0.16)
+    } else {
+        raised_bg().with_alpha(0.85)
+    };
+    sized_box(
+        label(text)
+            .text_size(9.5)
+            .color(color)
+            .line_break_mode(LineBreaking::Clip),
+    )
+    .padding(Padding::from_vh(1.px(), 4.px()))
+    .background_color(bg)
+    .border(
+        if active {
+            accent().with_alpha(0.45)
+        } else {
+            hairline().with_alpha(0.75)
+        },
+        1.px(),
+    )
+    .corner_radius(4.px())
+}
+
+fn item(
+    app: &App,
+    name: &'static str,
+    command: Command,
+    active: bool,
+) -> impl WidgetView<App> + use<> {
+    let chord = short_key(&app.shortcuts.map.binding(command).chord);
+    let has_key = !chord.is_empty();
+    button(
+        flex_row((
+            label(name)
+                .text_size(11.)
+                .color(if active { accent() } else { FG })
+                .line_break_mode(LineBreaking::Clip),
+            FlexSpacer::Flex(1.),
+            has_key.then(|| keycap(chord, active)),
+        ))
+        .gap(4.px()),
+        move |a: &mut App| {
+            if !locked(a) {
+                a.layer_ui.close_quick_actions();
+                a.dispatch(command);
+            }
+        },
+    )
+    .height(26.px())
+    .padding(Padding::from_vh(3.px(), 7.px()))
+    .background_color(if active {
+        selected_bg()
+    } else {
+        recessed_bg().with_alpha(0.82)
+    })
+    .border(
+        if active {
+            accent().with_alpha(0.7)
+        } else {
+            hairline().with_alpha(0.75)
+        },
+        1.px(),
+    )
+    .corner_radius(6.px())
+}
+
+fn swatch_row(app: &App) -> impl WidgetView<App> + use<> {
+    let current = app.editor.session.brush.ink;
+    let chips = app
+        .color
+        .palette
+        .iter()
+        .enumerate()
+        .map(|(index, &[r, g, b])| {
+            let selected = current[0] == r && current[1] == g && current[2] == b;
+            button(label(" "), move |a: &mut App| {
+                if !locked(a) {
+                    a.layer_ui.close_quick_actions();
+                    a.dispatch(Swatch(index));
+                }
+            })
+            .height(18.px())
+            .padding(0.px())
+            .background_color(Color::from_rgb8(r, g, b))
+            .border(
+                if selected {
+                    accent()
+                } else {
+                    Color::from_rgba8(255, 255, 255, 42)
+                },
+                if selected { 1.5.px() } else { 1.px() },
+            )
+            .corner_radius(4.px())
+            .flex(1.)
+        })
+        .collect::<Vec<_>>();
+    flex_row(chips).gap(5.px())
+}
+
+fn clamp_anchor(anchor: Point, view: Rect) -> (f64, f64) {
+    let max_x = (view.width() - CARD_WIDTH - EDGE_MARGIN).max(EDGE_MARGIN);
+    let max_y = (view.height() - CARD_ESTIMATED_HEIGHT - EDGE_MARGIN).max(EDGE_MARGIN);
+    let x = if anchor.x + CURSOR_OFFSET + CARD_WIDTH + EDGE_MARGIN <= view.width() {
+        anchor.x + CURSOR_OFFSET
+    } else {
+        anchor.x - CARD_WIDTH - CURSOR_OFFSET
+    };
+    let y = anchor.y - CARD_ESTIMATED_HEIGHT * 0.42;
+    (x.clamp(EDGE_MARGIN, max_x), y.clamp(EDGE_MARGIN, max_y))
+}
+
+pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64))> {
+    if !app.layer_ui.quick_actions_open || app.viewport.focus_mode || locked(app) {
+        return None;
+    }
+    let session = &app.editor.session;
+    let layer = session.current_layer();
+    let trigger = short_key(&app.shortcuts.map.binding(QuickActions).chord);
+    let rule = || {
+        sized_box(label(""))
+            .height(1.px())
+            .background_color(hairline().with_alpha(0.7))
+    };
+    let card = flex_col((
+        flex_row((
+            label("Quick actions").text_size(12.).color(FG),
+            FlexSpacer::Flex(1.),
+            (!trigger.is_empty()).then(|| keycap(trigger, false)),
+        ))
+        .gap(6.px()),
+        rule(),
+        flex_col((
+            flex_row((
+                item(app, "Flip view", Mirror, app.editor.canvas.mirrored).flex(1.),
+                item(app, "Alpha lock", AlphaLock, layer.alpha_locked).flex(1.),
+            ))
+            .gap(5.px()),
+            flex_row((
+                item(app, "Value check", ValueCheck, app.layer_ui.value_check).flex(1.),
+                item(app, "Liquify", Liquify, session.liquify_draft().is_some()).flex(1.),
+            ))
+            .gap(5.px()),
+            flex_row((
+                item(app, "Finish", Finish, session.finish_draft().is_some()).flex(1.),
+                item(app, "Clip layer", ClipLayer, layer.clipped).flex(1.),
+            ))
+            .gap(5.px()),
+            flex_row((
+                item(app, "Clear", Clear, false).flex(1.),
+                item(app, "Fit view", Fit, false).flex(1.),
+            ))
+            .gap(5.px()),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(5.px()),
+        rule(),
+        swatch_row(app),
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(7.px())
+    .width(CARD_WIDTH.px())
+    .padding(10.px())
+    .background_color(floating_bg())
+    .border(hairline(), 1.px())
+    .corner_radius(10.px())
+    .box_shadow(floating_shadow());
+
+    let view = app.editor.canvas.viewport.view_rect();
+    let positioned = sized_box(Slide(card, Offset::Enter)).dims((Dim::MaxContent, Dim::MaxContent));
+    let offset = match app.layer_ui.quick_actions_at {
+        Some(anchor) if view.width() > 0. && view.height() > 0. => clamp_anchor(anchor, view),
+        _ => (
+            ((view.width() - CARD_WIDTH) * 0.5).max(EDGE_MARGIN),
+            ((view.height() - CARD_ESTIMATED_HEIGHT) * 0.5).max(EDGE_MARGIN),
+        ),
+    };
+    Some((positioned, offset))
+}

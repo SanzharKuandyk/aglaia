@@ -706,3 +706,72 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     pump(&mut root, &mut app, true);
     assert_eq!(app.editor.session.document.layers[0].id.0, 1);
 }
+
+#[test]
+fn quick_actions_popover_runs_actions_and_dismisses_without_painting() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    let area = bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+    let revision = app.editor.session.revision();
+
+    // Open Quick Actions via K and trigger Flip view.
+    root.handle_text_event(TextEvent::key_down(Key::Character("k".into())));
+    pump(&mut root, &mut app, true);
+    assert!(app.layer_ui.quick_actions_open);
+    let tree = root.get_subwindow_root(0);
+    let flip = action_bounds(tree, "Flip view");
+    assert!(area.contains_rect(flip));
+    drag(&mut root, flip.center(), flip.center());
+    pump(&mut root, &mut app, true);
+    assert!(app.editor.canvas.mirrored);
+    assert!(!app.layer_ui.quick_actions_open);
+
+    // Reopen and click outside on the canvas — must dismiss without painting.
+    app.dispatch(Command::QuickActions);
+    pump(&mut root, &mut app, true);
+    assert!(app.layer_ui.quick_actions_open);
+    let outside = Point::new(area.x0 + 18., area.y0 + 18.);
+    drag(&mut root, outside, outside);
+    pump(&mut root, &mut app, true);
+    assert!(!app.layer_ui.quick_actions_open);
+    assert_eq!(app.editor.session.revision(), revision);
+
+    // Escape also dismisses cleanly.
+    app.dispatch(Command::QuickActions);
+    pump(&mut root, &mut app, true);
+    assert!(app.layer_ui.quick_actions_open);
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+    pump(&mut root, &mut app, true);
+    assert!(!app.layer_ui.quick_actions_open);
+}
+
+#[test]
+fn context_footer_updates_keycaps_across_tools_modes_and_rebindings() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    let tree = root.get_subwindow_root(0);
+    assert!(find_named(tree, "Quick").is_some());
+    assert!(find_named(tree, "K").is_some());
+
+    // Rebinding QuickActions updates the footer badge live.
+    app.shortcuts
+        .map
+        .rebind(Command::QuickActions, "J".into())
+        .unwrap();
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    assert!(find_named(tree, "J").is_some());
+
+    // Liquify switches the footer to Liquify mode hints.
+    app.dispatch(Command::Liquify);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    assert!(find_named(tree, "1–5").is_some());
+    assert!(find_named(tree, "Scope").is_some());
+}

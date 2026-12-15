@@ -17,10 +17,9 @@ use xilem::{
 use crate::config::Command::{Brush, Clear, Deselect, Transform};
 use crate::editor::{LiquifyMode, Tool};
 
-use super::super::{App, FG, accent, hairline, hinted, selected_bg};
+use super::super::{App, FG, accent, floating_bg, hairline, hinted, selected_bg};
 use super::locked;
 
-const STRIP_BG: Color = Color::from_rgba8(18, 22, 30, 236);
 const DIVIDER: Color = Color::from_rgba8(255, 255, 255, 22);
 const KEY_MUTED: Color = Color::from_rgba8(146, 157, 174, 185);
 const TRANSPARENT: Color = Color::from_rgba8(0, 0, 0, 0);
@@ -40,15 +39,17 @@ fn sep() -> impl WidgetView<App> {
 
 fn action(
     text: &'static str,
-    key: &'static str,
+    key: impl Into<String>,
     accented: bool,
     click: impl Fn(&mut App) + Send + Sync + 'static,
 ) -> impl WidgetView<App> {
+    let key = key.into();
     let fg = if accented { accent() } else { FG };
-    let key_color = if accented {
-        accent().with_alpha(0.72)
+    let key_color = if accented { accent() } else { KEY_MUTED };
+    let key_bg = if accented {
+        accent().with_alpha(0.16)
     } else {
-        KEY_MUTED
+        Color::from_rgba8(255, 255, 255, 15)
     };
     button(
         flex_row((
@@ -57,10 +58,15 @@ fn action(
                 .color(fg)
                 .line_break_mode(LineBreaking::Clip),
             (!key.is_empty()).then(|| {
-                label(key)
-                    .text_size(10.)
-                    .color(key_color)
-                    .line_break_mode(LineBreaking::Clip)
+                sized_box(
+                    label(key)
+                        .text_size(9.5)
+                        .color(key_color)
+                        .line_break_mode(LineBreaking::Clip),
+                )
+                .padding(Padding::from_vh(0.px(), 4.px()))
+                .background_color(key_bg)
+                .corner_radius(3.px())
             }),
         ))
         .gap(5.px()),
@@ -147,7 +153,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         ))
         .gap(2.px())
         .padding(Padding::from_vh(3.px(), 4.px()))
-        .background_color(STRIP_BG)
+        .background_color(floating_bg())
         .border(hairline(), 1.px())
         .corner_radius(7.px())
         .box_shadow(strip_shadow());
@@ -161,9 +167,10 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
     }
     if let Some(floating) = session.floating() {
         let modified = !floating.unchanged();
+        let compact = app.viewport.narrow;
         let strip = flex_row((
             hinted(
-                action("Apply", "A", true, |a| {
+                action("Apply", if compact { "" } else { "A" }, true, |a| {
                     if let Err(error) = a.editor.session.commit_transform() {
                         a.notice = error.into();
                     }
@@ -173,23 +180,33 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             ),
             sep(),
             hinted(
-                action("Flip H", "", floating.flip_x, |a| {
-                    a.editor.session.flip_floating(true);
-                }),
+                action(
+                    "Flip H",
+                    if compact { "" } else { "H" },
+                    floating.flip_x,
+                    |a| {
+                        a.editor.session.flip_floating(true);
+                    },
+                ),
                 "Flip horizontally",
                 "H · Mirror selected pixels left to right",
             ),
             hinted(
-                action("Flip V", "", floating.flip_y, |a| {
-                    a.editor.session.flip_floating(false);
-                }),
+                action(
+                    "Flip V",
+                    if compact { "" } else { "V" },
+                    floating.flip_y,
+                    |a| {
+                        a.editor.session.flip_floating(false);
+                    },
+                ),
                 "Flip vertically",
                 "V · Mirror selected pixels top to bottom",
             ),
             modified.then(sep),
             modified.then(|| {
                 hinted(
-                    action("Reset", "R", false, |a| {
+                    action("Reset", if compact { "" } else { "R" }, false, |a| {
                         a.editor.session.reset_floating();
                     }),
                     "Reset transform",
@@ -198,7 +215,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             }),
             sep(),
             hinted(
-                action("Cancel", "Esc", false, |a| {
+                action("Cancel", if compact { "" } else { "Esc" }, false, |a| {
                     a.editor.session.cancel_transform();
                 }),
                 "Cancel transform",
@@ -207,7 +224,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         ))
         .gap(2.px())
         .padding(Padding::from_vh(3.px(), 4.px()))
-        .background_color(STRIP_BG)
+        .background_color(floating_bg())
         .border(hairline(), 1.px())
         .corner_radius(7.px())
         .box_shadow(strip_shadow());
@@ -222,46 +239,62 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
 
     session.selection.as_ref()?;
     let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
+    let compact = app.viewport.narrow;
+    let key = |cmd| match app.shortcuts.map.binding(cmd).chord.as_str() {
+        "Backspace" => "Bksp".to_owned(),
+        "Delete" => "Del".to_owned(),
+        other => other.to_owned(),
+    };
+    let transform_key = if compact {
+        String::new()
+    } else if selecting {
+        "T".into()
+    } else {
+        key(Transform)
+    };
+    let paint_key = if compact { String::new() } else { key(Brush) };
+    let clear_key = if compact { String::new() } else { key(Clear) };
+    let deselect_key = if compact {
+        String::new()
+    } else if selecting {
+        "D".into()
+    } else {
+        key(Deselect)
+    };
     let strip = flex_row((
         hinted(
-            action(
-                "Transform",
-                if selecting { "T" } else { "Ctrl+T" },
-                selecting,
-                |a| a.dispatch(Transform),
-            ),
+            action("Transform", transform_key, selecting, |a| {
+                a.dispatch(Transform)
+            }),
             "Transform selection",
             "T, Ctrl+T, or drag inside · Move, stretch, rotate or flip",
         ),
         selecting.then(sep),
         selecting.then(|| {
             hinted(
-                action("Paint", "B", false, |a| a.dispatch(Brush)),
+                action("Paint", paint_key, false, |a| a.dispatch(Brush)),
                 "Paint inside selection",
                 "B · Switch to Brush and paint clipped inside this mask",
             )
         }),
         sep(),
         hinted(
-            action("Clear", "Bksp", false, |a| a.dispatch(Clear)),
+            action("Clear", clear_key, false, |a| a.dispatch(Clear)),
             "Clear selected pixels",
             "Backspace · Erase pixels inside selection",
         ),
         sep(),
         hinted(
-            action(
-                "Deselect",
-                if selecting { "D" } else { "Ctrl+D" },
-                !selecting,
-                |a| a.dispatch(Deselect),
-            ),
+            action("Deselect", deselect_key, !selecting, |a| {
+                a.dispatch(Deselect)
+            }),
             "Deselect",
             "D, Esc or Ctrl+D · Remove active selection mask",
         ),
     ))
     .gap(2.px())
     .padding(Padding::from_vh(3.px(), 4.px()))
-    .background_color(STRIP_BG)
+    .background_color(floating_bg())
     .border(hairline(), 1.px())
     .corner_radius(7.px())
     .box_shadow(strip_shadow());

@@ -33,6 +33,14 @@ const LOGICAL_PIXELS_PER_ZOOM_STEP: f64 = 40.0;
 const MAX_ZOOM_STEPS_PER_EVENT: f64 = 8.0;
 const ZOOM_FACTOR_PER_STEP: f64 = 1.1;
 
+thread_local! {
+    static LAST_CANVAS_POINTER: Cell<Option<Point>> = const { Cell::new(None) };
+}
+
+pub(crate) fn last_canvas_pointer() -> Option<Point> {
+    LAST_CANVAS_POINTER.with(Cell::get)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum PointerAreaAction {
     Moved {
@@ -319,6 +327,9 @@ impl PointerArea {
         }
         if at.is_some() {
             self.suppress_center = true;
+        }
+        if self.wheel_zoom {
+            LAST_CANVAS_POINTER.with(|slot| slot.set(at));
         }
         if self.cursor_at.replace(at) != at {
             if old_icon != self.cursor_icon() {
@@ -644,6 +655,12 @@ impl Widget for PointerArea {
     fn layout(&mut self, _: &mut LayoutCtx<'_>, _: &PropertiesRef<'_>, _: Size) {}
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _: &mut PropertiesMut<'_>, event: &Update) {
+        if let Update::HoveredChanged(hovered) = event
+            && !hovered
+            && self.wheel_zoom
+        {
+            LAST_CANVAS_POINTER.with(|slot| slot.set(None));
+        }
         if let Update::HoveredChanged(hovered) = event
             && self.cursor.is_some()
         {

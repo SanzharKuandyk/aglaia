@@ -6,7 +6,9 @@ use crate::{
 };
 
 use super::FrameForm;
-use super::{App, Intent, Overlay, Page, QuickKeys as QuickKeysState};
+use super::{
+    App, Intent, Overlay, Page, QuickKeys as QuickKeysState, widgets::last_canvas_pointer,
+};
 
 impl App {
     /// A worker may be preparing a change for the active document. Keep
@@ -63,6 +65,9 @@ impl App {
                 | ValueCheck
         ) {
             self.layer_ui.close_blend();
+        }
+        if command != QuickActions {
+            self.layer_ui.close_quick_actions();
         }
         if matches!(
             command,
@@ -414,6 +419,16 @@ impl App {
             Focus => self.viewport.focus_mode = !self.viewport.focus_mode,
             QuickKeys if self.shortcuts.loading => self.notice = "Loading shortcuts…".into(),
             QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
+            QuickActions => {
+                if self.layer_ui.quick_actions_open {
+                    self.layer_ui.close_quick_actions();
+                } else {
+                    self.layer_ui.close_blend();
+                    self.layer_ui.brushes_open = false;
+                    self.layer_ui.quick_actions_open = true;
+                    self.layer_ui.quick_actions_at = last_canvas_pointer();
+                }
+            }
         }
     }
 }

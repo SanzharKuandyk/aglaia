@@ -5,7 +5,8 @@ use xilem::kurbo::{Point, Rect, Size};
 use super::Scale;
 
 const FIELD_WIDTH: f64 = 48.;
-const GAP: f64 = 9.;
+const CAPTION_PAD: f64 = 7.;
+const GAP: f64 = 7.;
 const MIN_TRACK: f64 = 30.;
 const THUMB_RADIUS: f64 = 5.;
 
@@ -28,20 +29,20 @@ impl Geometry {
         let center = size.height / 2.;
         // Reserve the same label column for adjacent rows of the brush editor.
         let column: f64 = if size.width >= 320. { 112. } else { 48. };
-        let start = column.max(label.width + GAP);
+        let start = column.max(CAPTION_PAD + label.width + GAP);
         let end = field.x0 - GAP;
         let compact = end - start < MIN_TRACK;
-        let (left, y, label_y) = if compact {
-            // Compact toolbars keep the label above the rail, with the entire
-            // height of the numeric field still available for text entry.
-            (GAP, size.height - THUMB_RADIUS, center - THUMB_RADIUS)
+        let (left, y) = if compact {
+            // Compact toolbars keep the rail near the bottom while centering
+            // the label inside the filled-bar pill.
+            (GAP, size.height - THUMB_RADIUS)
         } else {
-            (start, center, center)
+            (start, center)
         };
         Self {
             compact,
             field,
-            caption: Point::new(0., label_y - label.height / 2.),
+            caption: Point::new(CAPTION_PAD, center - label.height / 2.),
             track: Rect::new(left, y - 1.5, end.max(left + 1.), y + 1.5),
         }
     }

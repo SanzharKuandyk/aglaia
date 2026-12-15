@@ -25,6 +25,19 @@ impl App {
             self.drawing_editor().suppress();
             return;
         }
+        if matches!(
+            action,
+            PointerAreaAction::Pressed { .. }
+                | PointerAreaAction::PanPressed { .. }
+                | PointerAreaAction::TouchPressed { .. }
+                | PointerAreaAction::EraserPressed { .. }
+        ) && !practice
+            && self.layer_ui.quick_actions_open
+        {
+            self.layer_ui.close_quick_actions();
+            self.drawing_editor().suppress();
+            return;
+        }
         if let PointerAreaAction::Pressed { point, .. } = action {
             self.notice.clear();
             if !practice
@@ -101,11 +114,13 @@ impl App {
                 self.focus_regained = None;
                 self.layer_ui.drag = None;
                 self.layer_ui.close_blend();
+                self.layer_ui.close_quick_actions();
                 self.hint = None;
                 self.brushes.size_preview = false;
                 self.shortcuts.prefix.clear();
                 self.layer_ui.picking_layer = false;
                 self.shortcuts.held = None;
+                self.shortcuts.shift = false;
                 self.io.home_preview = false;
                 self.collection.reset_view();
                 self.brushes.test_pad.cancel();
@@ -118,25 +133,34 @@ impl App {
                 self.focus_regained = Some(Instant::now());
                 false
             }
-            AppEvents::KeyboardEvent(e) if e.state == KeyState::Down => self.key(e),
-            AppEvents::KeyboardEvent(e) if self.shortcuts.held == Some(e.code) => {
-                self.drawing_editor().release();
-                self.shortcuts.held = None;
-                true
-            }
-            // Releasing Ctrl while Space is still held drops HoldZoom back to HoldPan
-            // instead of leaving drag-zoom stuck until Space lifts.
-            AppEvents::KeyboardEvent(e)
-                if matches!(e.code, Code::ControlLeft | Code::ControlRight)
+            AppEvents::KeyboardEvent(e) => {
+                let prev_shift = self.shortcuts.shift;
+                if matches!(e.code, Code::ShiftLeft | Code::ShiftRight) {
+                    self.shortcuts.shift = e.state == KeyState::Down;
+                } else {
+                    self.shortcuts.shift = e.modifiers.shift();
+                }
+                let handled = if e.state == KeyState::Down {
+                    self.key(e)
+                } else if self.shortcuts.held == Some(e.code) {
+                    self.drawing_editor().release();
+                    self.shortcuts.held = None;
+                    true
+                } else if matches!(e.code, Code::ControlLeft | Code::ControlRight)
                     && self.shortcuts.held == Some(Code::Space)
                     && self.drawing_editor().tool() == Tool::Zoom
-                    && !self.drawing_editor().busy() =>
-            {
-                self.drawing_editor().release();
-                self.drawing_editor().hold(Tool::Hand);
-                true
+                    && !self.drawing_editor().busy()
+                {
+                    // Releasing Ctrl while Space is still held drops HoldZoom back to HoldPan
+                    // instead of leaving drag-zoom stuck until Space lifts.
+                    self.drawing_editor().release();
+                    self.drawing_editor().hold(Tool::Hand);
+                    true
+                } else {
+                    false
+                };
+                handled || (prev_shift != self.shortcuts.shift && self.page == Page::Canvas)
             }
-            _ => false,
         }
     }
 
@@ -147,6 +171,10 @@ impl App {
         self.focus_regained = None;
         self.pen.cancel_tap();
         self.hint = None;
+        if self.layer_ui.quick_actions_open && e.key == Key::Named(NamedKey::Escape) {
+            self.layer_ui.close_quick_actions();
+            return true;
+        }
         if self.layer_ui.blend_open && e.key == Key::Named(NamedKey::Escape) {
             self.layer_ui.close_blend();
             return true;

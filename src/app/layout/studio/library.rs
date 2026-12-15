@@ -21,7 +21,7 @@ use crate::{
 };
 
 use super::super::{
-    FG, MUTED, accent, control, floating_shadow, hairline, hinted, panel_bg, raised_bg,
+    FG, MUTED, accent, control, floating_bg, floating_shadow, hairline, hinted, raised_bg,
     recessed_bg, selected_bg,
 };
 use super::{CATEGORIES, preview};
@@ -223,7 +223,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
     .gap(8.px())
     .padding(11.px())
     .width(layout.width.px())
-    .background_color(panel_bg())
+    .background_color(floating_bg())
     .corner_radius(10.px())
     .border(hairline(), 1.px())
     .box_shadow(floating_shadow());

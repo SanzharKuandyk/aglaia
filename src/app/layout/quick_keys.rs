@@ -106,6 +106,7 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
         Redo => Icon::Redo,
         Save => Icon::Save,
         History => Icon::History,
+        QuickActions => Icon::Grid,
         _ => match cmd.group() {
             Group::Tools => Icon::Edit,
             Group::Brushes => Icon::Brush,

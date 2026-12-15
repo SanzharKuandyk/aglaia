@@ -12,6 +12,7 @@ pub(super) mod dock;
 mod finish;
 mod footer;
 mod mode_bar;
+mod quick_actions;
 
 pub(super) use footer::footer;
 
@@ -68,6 +69,11 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 })
         });
     let mode_bar = mode_bar::bar(app).map(|(card, align)| card.alignment(align));
+    let quick_actions = quick_actions::menu(app).map(|(card, offset)| {
+        transformed(card)
+            .translate(offset)
+            .alignment(UnitPoint::TOP_LEFT)
+    });
     let center = flex_col((
         (!app.viewport.focus_mode).then(|| context(app)),
         (!app.viewport.focus_mode).then(|| {
@@ -89,6 +95,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             brushes,
             rendering,
             finishing,
+            quick_actions,
             mode_bar,
         ))
         .flex(1.),
@@ -459,11 +466,6 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
         flex_row((
             label("Transform").text_size(12.).color(accent()),
             label(dims).text_size(12.).color(MUTED),
-            (available >= 620.).then(|| {
-                label("Drag edges to stretch · Arrows nudge (Shift 10 px)")
-                    .text_size(12.)
-                    .color(MUTED)
-            }),
         ))
         .gap(8.px())
         .boxed()
@@ -554,6 +556,13 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
             show_size.then(|| {
+                let smaller = &app.shortcuts.map.binding(Smaller).chord;
+                let larger = &app.shortcuts.map.binding(Larger).chord;
+                let detail = if !smaller.is_empty() && !larger.is_empty() {
+                    format!("{smaller} / {larger} · Decrease or increase size")
+                } else {
+                    "Decrease or increase size".into()
+                };
                 hinted(
                     sized_box(
                         scrub("Size", s.tool_diameter(), TOOL_DIAMETER, " px", |a, v| {
@@ -565,7 +574,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                     )
                     .width(width.px()),
                     if erasing { "Eraser size" } else { "Brush size" },
-                    "[ / ] · Decrease or increase size",
+                    detail,
                 )
             }),
             show_size.then(|| {
@@ -573,6 +582,12 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                     "Restore eraser size"
                 } else {
                     "Restore brush size"
+                };
+                let reset_chord = &app.shortcuts.map.binding(ResetSize).chord;
+                let detail = if reset_chord.is_empty() {
+                    "Return to brush default size".into()
+                } else {
+                    format!("{reset_chord} · Return to brush default size")
                 };
                 hinted(
                     icon(
@@ -582,7 +597,7 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
                         |a| a.dispatch(ResetSize),
                     ),
                     caption,
-                    ", B · Return to brush default size",
+                    detail,
                 )
             }),
             (!erasing).then(|| {
@@ -707,11 +722,6 @@ fn context(app: &App) -> impl WidgetView<App> + use<> {
             s.selection
                 .is_none()
                 .then(|| tab("Select ink in frame", false, SelectOpaque)),
-            (s.selection.is_some() && available >= 620.).then(|| {
-                label("Drag inside to move · Switch to Brush to mask")
-                    .text_size(12.)
-                    .color(MUTED)
-            }),
         ))
         .gap(8.px())
         .boxed()

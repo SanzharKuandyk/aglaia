@@ -2,7 +2,11 @@
 //! Grouping related fields keeps window layout, color picking, brush editing,
 //! shortcut handling and document I/O decoupled and easy to reason about.
 
-use xilem::{kurbo::Size, masonry::core::keyboard::Code, tokio::sync::mpsc::UnboundedSender};
+use xilem::{
+    kurbo::{Point, Size},
+    masonry::core::keyboard::Code,
+    tokio::sync::mpsc::UnboundedSender,
+};
 
 use crate::{
     brush::Shelf,
@@ -132,6 +136,7 @@ pub(super) struct ShortcutState {
     pub map: Keymap,
     pub prefix: String,
     pub held: Option<Code>,
+    pub shift: bool,
     pub writes: usize,
     pub file_ready: bool,
     pub loading: bool,
@@ -195,6 +200,8 @@ pub(super) struct LayerUi {
     pub blend_open: bool,
     pub blend_preview: Option<Blend>,
     pub brushes_open: bool,
+    pub quick_actions_open: bool,
+    pub quick_actions_at: Option<Point>,
     pub value_check: bool,
     pub picking_layer: bool,
     pub drag: Option<LayerDrag>,
@@ -205,5 +212,10 @@ impl LayerUi {
     pub fn close_blend(&mut self) {
         self.blend_open = false;
         self.blend_preview = None;
+    }
+
+    pub fn close_quick_actions(&mut self) {
+        self.quick_actions_open = false;
+        self.quick_actions_at = None;
     }
 }

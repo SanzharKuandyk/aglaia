@@ -101,6 +101,7 @@ pub enum Command {
     Open,
     Focus,
     QuickKeys,
+    QuickActions,
 }
 
 use Command::*;
@@ -185,6 +186,7 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (Open, "Open", "Ctrl+O"),
     (Focus, "Focus mode", "Tab"),
     (QuickKeys, "Quick keys", "Ctrl+K"),
+    (QuickActions, "Quick actions", "K"),
     (LayerAbove, "Select layer above", ""),
     (LayerBelow, "Select layer below", ""),
     (LayersOnly, "Expand or collapse layers", ""),

@@ -54,7 +54,7 @@ pub(super) use frame::FrameForm;
 use icons::{Icon, icon};
 pub(super) use layer_drag::LayerDrag;
 pub(super) use palette::{
-    accent, bar_bg, base_bg, hairline, panel_bg, raised_bg, recessed_bg, selected_bg,
+    accent, bar_bg, base_bg, floating_bg, hairline, panel_bg, raised_bg, recessed_bg, selected_bg,
 };
 use scrub::scrub;
 pub(super) use studio::PreviewCache;
@@ -148,7 +148,7 @@ fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64,
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(2.px())
     .padding(Padding::from_vh(6.px(), 9.px()))
-    .background_color(raised_bg())
+    .background_color(raised_bg().with_alpha(0.94))
     .border(hairline(), 1.px())
     .corner_radius(7.px())
     .box_shadow(floating_shadow());

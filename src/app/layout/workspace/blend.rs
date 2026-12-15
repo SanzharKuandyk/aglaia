@@ -22,8 +22,8 @@ use crate::{
 };
 
 use super::{
-    App, FG, Icon, MUTED, accent, dock::dock_icon, floating_shadow, hairline, hinted, icons,
-    locked, panel_bg, raised_bg, recessed_bg, selected_bg,
+    App, FG, Icon, MUTED, accent, dock::dock_icon, floating_bg, floating_shadow, hairline, hinted,
+    icons, locked, raised_bg, recessed_bg, selected_bg,
 };
 
 pub(super) fn controls(app: &App) -> impl WidgetView<App> + use<> {
@@ -299,7 +299,7 @@ pub(super) fn menu(app: &App) -> impl WidgetView<App> + use<> {
     .gap(8.px())
     .padding(11.px())
     .width(306.px())
-    .background_color(panel_bg())
+    .background_color(floating_bg())
     .corner_radius(10.px())
     .border(hairline(), 1.px())
     .box_shadow(floating_shadow());

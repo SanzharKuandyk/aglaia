@@ -43,6 +43,7 @@ fn render_workspace_offscreen() {
             "blend",
             "brushes",
             "finish",
+            "quick-actions",
             "history",
             "drag-layer",
             "close",
@@ -77,6 +78,11 @@ fn render_workspace_offscreen() {
             app.layer_ui.blend_open = name == "blend";
             app.layer_ui.blend_preview = None;
             app.layer_ui.brushes_open = name == "brushes";
+            app.layer_ui.quick_actions_open = name == "quick-actions";
+            app.layer_ui.quick_actions_at = (name == "quick-actions").then_some(Point::new(
+                app.editor.canvas.viewport.view_rect().center().x - 36.,
+                app.editor.canvas.viewport.view_rect().center().y,
+            ));
             if name != "finish" {
                 app.editor.session.cancel_finish();
             }

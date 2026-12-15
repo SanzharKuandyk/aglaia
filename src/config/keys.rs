@@ -49,7 +49,7 @@ impl Command {
             | SelectOpaque | LayersOnly | MarkReference => Group::Layers,
             Panel | Layouts | Focus | Fit | Mirror | Straighten | ZoomIn | ZoomOut | Dock
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference
-            | ToggleReference | ValueCheck => Group::View,
+            | ToggleReference | ValueCheck | QuickActions => Group::View,
             Brush | Eraser | Fill | Picker | HoldPick | Lasso | Select | Transform | Liquify
             | Object | Line | Rectangle | Ellipse | StylePath | Deselect | Clear | FillSource
             | Colors | Swap | Swatch(_) => Group::Tools,

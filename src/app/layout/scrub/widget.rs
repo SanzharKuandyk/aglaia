@@ -1,6 +1,6 @@
 use xilem::{
     Color,
-    kurbo::{Axis, Circle, Point, Rect, Size},
+    kurbo::{Axis, Point, Rect, RoundedRect, Size},
     masonry::{
         accesskit::{Action, ActionData, Node, Orientation, Role},
         core::{
@@ -319,53 +319,65 @@ impl Widget for Scrubber {
     }
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, painter: &mut Painter<'_>) {
-        let track = self.geometry.track;
+        let bounds = Rect::new(0., 0., self.geometry.field.x1, self.geometry.field.y1);
+        let inner = bounds.inset(-1.);
         let accent = self.scale.accent;
-        let thumb = self.geometry.thumb(self.scale.fraction(self.value));
         let highlighted = ctx.is_active() || ctx.is_hovered() || ctx.is_focus_target();
-        if highlighted || self.entry.is_some() {
-            let capsule = Rect::new(0., 0., self.geometry.field.x1, self.geometry.field.y1);
-            painter
-                .fill(
-                    capsule.to_rounded_rect(6.),
-                    self.scale.recessed.with_alpha(0.55),
-                )
-                .draw();
-        }
-        painter
-            .fill(track.to_rounded_rect(1.5), self.scale.hairline)
-            .draw();
-        if !self.scale.automatic {
-            let filled = Rect {
-                x1: thumb.x,
-                ..track
-            };
-            painter.fill(filled.to_rounded_rect(1.5), accent).draw();
-            if highlighted {
-                painter
-                    .fill(Circle::new(thumb, 8.), accent.with_alpha(0.18))
-                    .draw();
-            }
-            painter
-                .fill(
-                    Circle::new(thumb, 5.),
-                    if ctx.is_active() { FG } else { accent },
-                )
-                .draw();
-        }
+        let editing = self.entry.is_some();
 
-        let field = self.geometry.field;
-        let border = if self.entry.is_some() {
+        let border = if editing {
             accent
         } else if highlighted {
             self.scale.hairline.with_alpha(0.95)
         } else {
-            self.scale.hairline.with_alpha(0.65)
+            self.scale.hairline.with_alpha(0.72)
         };
-        painter.fill(field.to_rounded_rect(5.), border).draw();
+        painter.fill(bounds.to_rounded_rect(6.), border).draw();
         painter
-            .fill(field.inset(-1.).to_rounded_rect(4.), self.scale.recessed)
+            .fill(inner.to_rounded_rect(5.), self.scale.recessed)
             .draw();
+
+        if !self.scale.automatic && inner.width() > 0. {
+            let fraction = self.scale.fraction(self.value).clamp(0., 1.);
+            let fill_w = inner.width() * fraction;
+            if fill_w > 0.5 {
+                let fill_x1 = inner.x0 + fill_w;
+                let fill_rect = Rect::new(inner.x0, inner.y0, fill_x1, inner.y1);
+                let fill_alpha = if ctx.is_active() {
+                    0.26
+                } else if highlighted {
+                    0.21
+                } else {
+                    0.16
+                };
+                let right_r = (fill_x1 - (inner.x1 - 5.)).clamp(0., 5.);
+                let fill_shape = RoundedRect::from_rect(fill_rect, (5., right_r, right_r, 5.));
+                painter
+                    .fill(fill_shape, accent.with_alpha(fill_alpha))
+                    .draw();
+
+                if fraction < 0.995 {
+                    let edge_x0 = (fill_x1 - 1.5).max(inner.x0);
+                    let edge = Rect::new(edge_x0, inner.y0, fill_x1.min(inner.x1), inner.y1);
+                    let edge_color = if ctx.is_active() {
+                        FG
+                    } else if highlighted {
+                        accent
+                    } else {
+                        accent.with_alpha(0.55)
+                    };
+                    painter.fill(edge, edge_color).draw();
+                }
+            }
+        }
+
+        if editing {
+            let field = self.geometry.field;
+            painter.fill(field.to_rounded_rect(5.), accent).draw();
+            painter
+                .fill(field.inset(-1.).to_rounded_rect(4.), self.scale.recessed)
+                .draw();
+        }
     }
 
     fn accessibility_role(&self) -> Role {
