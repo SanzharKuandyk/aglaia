@@ -41,6 +41,7 @@ pub struct Session {
     pub fill_sampling: Sampling,
     pub fill_options: FillOptions,
     pub brush: Brush,
+    pub secondary_ink: [u8; 4],
     default_eraser_px: u32,
     pub(crate) eraser_override_px: Option<u32>,
     active: LayerId,
@@ -75,6 +76,7 @@ impl Session {
             fill_sampling: Sampling::Current,
             fill_options: FillOptions::default(),
             brush: Brush::default(),
+            secondary_ink: [255; 4],
             default_eraser_px: EditorConfig::default().eraser_diameter_px,
             eraser_override_px: None,
             stroke: None,
@@ -216,13 +218,16 @@ impl Session {
         }
         self.filtered = None;
         let pool = std::mem::take(&mut self.coverage_pool);
-        self.stroke = Some(Stroke::with_pool(
-            self.active,
-            brush,
-            self.document.tile_count(),
-            self.selection.clone(),
-            pool,
-        ));
+        self.stroke = Some(
+            Stroke::with_pool(
+                self.active,
+                brush,
+                self.document.tile_count(),
+                self.selection.clone(),
+                pool,
+            )
+            .with_secondary(self.secondary_ink),
+        );
         self.input_sample(sample, false)
     }
 
@@ -280,7 +285,8 @@ impl Session {
             brush,
             self.document.tile_count(),
             self.selection.clone(),
-        );
+        )
+        .with_secondary(self.secondary_ink);
         for position in points {
             let sample = Sample::at(position, 1.);
             if let Err(error) = stroke.paint(&mut self.document, sample) {

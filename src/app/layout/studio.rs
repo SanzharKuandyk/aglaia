@@ -96,6 +96,9 @@ fn sample(brush: Brush) -> Document {
         s.finish_sample();
     }
     s.brush = brush;
+    // Preview two-color ribbons with a distinct cool-toned secondary fill so the
+    // dual-color cross-section reads immediately on dark library cards.
+    s.secondary_ink = [108, 152, 212, 255];
     for i in 0..=SAMPLE_STEPS {
         let t = i as f64 / SAMPLE_STEPS as f64;
         let p = Point::new(
@@ -182,25 +185,37 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
         (Tip::Nib, "Nib"),
         (Tip::Wash, "Wash"),
         (Tip::Flat, "Flat"),
+        (Tip::Wedge, "Wedge"),
         (Tip::Air, "Air"),
         (Tip::Bristle, "Bristle"),
         (Tip::Blender, "Blend"),
         (Tip::Pastel, "Pastel"),
         (Tip::Rake, "Rake"),
         (Tip::Lock, "Lock"),
+        (Tip::OutlineLock, "Outline"),
+        (Tip::ShadeRibbon, "Ribbon"),
         (Tip::Silk, "Silk"),
         (Tip::Shine, "Shine"),
         (Tip::Flick, "Flick"),
     ];
     let tips = tips
-        .chunks(7)
+        .chunks(6)
         .map(|row| {
             flex_row(
                 row.iter()
                     .map(|&(tip, name)| {
-                        control(name, brush.tip == tip, move |a| {
-                            adjust(a, |b| *b = b.preset(tip))
-                        })
+                        let active = brush.tip == tip;
+                        button(
+                            label(name)
+                                .text_size(12.)
+                                .color(if active { BASE } else { FG }),
+                            move |a: &mut App| adjust(a, |b| *b = b.preset(tip)),
+                        )
+                        .height(26.px())
+                        .padding(Padding::from_vh(2.px(), 6.px()))
+                        .background_color(if active { accent() } else { raised_bg() })
+                        .border_width(0.px())
+                        .corner_radius(6.px())
                         .flex(1.)
                     })
                     .collect::<Vec<_>>(),
@@ -347,9 +362,17 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
                 .flex(1.),
             ))
             .gap(10.px()),
-            parameter("Smoothing", brush.smoothing as u32, 0, 100, |b, v| {
-                b.smoothing = v as u8
-            }),
+            flex_row((
+                parameter("Smoothing", brush.smoothing as u32, 0, 100, |b, v| {
+                    b.smoothing = v as u8
+                })
+                .flex(1.),
+                parameter("Edge pool", brush.edge_pool as u32, 0, 100, |b, v| {
+                    b.edge_pool = v as u8
+                })
+                .flex(1.),
+            ))
+            .gap(10.px()),
             flex_row(quality).gap(6.px()),
             label(app.notice.clone()).text_size(13.).color(accent()),
             flex_row((

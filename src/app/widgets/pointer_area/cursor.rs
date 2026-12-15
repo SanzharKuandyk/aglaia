@@ -8,7 +8,9 @@ use xilem::masonry::core::CursorIcon;
 use xilem::masonry::imaging::{PaintSink, Painter};
 
 use crate::app::widgets::handles::Handles;
-use crate::brush::{BRISTLES, Brush, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Tip};
+use crate::brush::{
+    BRISTLES, Brush, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Tip, WEDGE_ALONG_RATIO, WEDGE_HARD_OFFSET,
+};
 
 // Keep ultra-fine tips legible even when zoomed far out (and with the OS
 // crosshair hidden) by clamping the drawn ring to a visible minimum radius.
@@ -199,6 +201,22 @@ pub fn draw_tip_outline<S: PaintSink + ?Sized>(
                     .transform(xf)
                     .draw();
             }
+            Tip::Wedge => {
+                // D-shaped wedge outline: crisp flat line on the hard edge (+across),
+                // soft curved arc on the feathered side (-across).
+                let path = wedge_outline(r, outline.roundness);
+                stroke_path(painter, &path, xf);
+            }
+            Tip::OutlineLock => {
+                let outer_lock = almond_outline(r, 0.56 * outline.roundness);
+                let inner_lock = almond_outline(r * 0.72, 0.56 * outline.roundness);
+                stroke_path(painter, &outer_lock, xf);
+                stroke_path(painter, &inner_lock, xf);
+            }
+            Tip::ShadeRibbon => {
+                let path = almond_outline(r, 0.48 * outline.roundness);
+                stroke_path(painter, &path, xf);
+            }
             Tip::Bristle => {
                 let path = bristle_silhouette(r, outline.roundness);
                 stroke_path(painter, &path, xf);
@@ -278,6 +296,22 @@ fn draw_round_or_ellipse<S: PaintSink + ?Sized>(
 }
 
 /// Organic multi-tuft hog-bristle contour built from the stamp engine's 9 bristle offsets.
+fn wedge_outline(r: f64, roundness: f64) -> BezPath {
+    let half_along = (r * WEDGE_ALONG_RATIO * roundness).max(2.0);
+    let hard_y = r * WEDGE_HARD_OFFSET;
+    let soft_y = -r * 0.92;
+    let mut path = BezPath::new();
+    path.move_to((-half_along, hard_y));
+    path.line_to((half_along, hard_y));
+    path.curve_to(
+        (half_along * 0.9, soft_y),
+        (-half_along * 0.9, soft_y),
+        (-half_along, hard_y),
+    );
+    path.close_path();
+    path
+}
+
 fn bristle_silhouette(r: f64, roundness: f64) -> BezPath {
     let half_len = (r * 0.68 * roundness).max(2.2);
     let mut path = BezPath::new();

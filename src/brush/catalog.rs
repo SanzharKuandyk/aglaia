@@ -33,6 +33,7 @@ struct Preset {
     velocity_taper: u8,
     scatter: u8,
     jitter: u8,
+    edge_pool: u8,
 }
 
 impl Preset {
@@ -61,6 +62,7 @@ impl Preset {
             velocity_taper: 0,
             scatter: 0,
             jitter: 0,
+            edge_pool: 0,
         }
     }
 
@@ -84,6 +86,7 @@ impl Preset {
             velocity_taper: self.velocity_taper,
             scatter: self.scatter,
             jitter: self.jitter,
+            edge_pool: self.edge_pool,
             smoothing: self.smoothing,
             quality,
             ..Brush::default()
@@ -96,7 +99,7 @@ impl Preset {
     }
 }
 
-const PRESETS: [Preset; 25] = {
+const PRESETS: [Preset; 29] = {
     use Category::*;
     use Tip::*;
     [
@@ -252,12 +255,44 @@ const PRESETS: [Preset; 25] = {
             opacity_pressure: 84,
             tilt_shading: 20,
             jitter: 10,
+            edge_pool: 45,
             ..Preset::new(
                 "Wet watercolor",
-                "Soft wet glaze that mixes colors on canvas with subtle paper grain",
+                "Soft wet glaze with subtle pigment border and paper grain",
                 Paint,
                 Wash,
                 44,
+            )
+        },
+        Preset {
+            opacity: 62,
+            hardness: 74,
+            size_pressure: 52,
+            grain: 12,
+            smoothing: 20,
+            flow: 100,
+            opacity_pressure: 55,
+            edge_pool: 82,
+            ..Preset::new(
+                "Watercolor edge",
+                "Translucent wash that pools darker pigment along the outer stroke rim",
+                Paint,
+                Wash,
+                40,
+            )
+        },
+        Preset {
+            opacity: 96,
+            hardness: 88,
+            size_pressure: 76,
+            smoothing: 44,
+            velocity_taper: 20,
+            ..Preset::new(
+                "Shade ribbon",
+                "Two-color tapered ribbon grading from primary to secondary ink across its width",
+                Paint,
+                ShadeRibbon,
+                34,
             )
         },
         Preset {
@@ -379,6 +414,21 @@ const PRESETS: [Preset; 25] = {
                 14,
             )
         },
+        Preset {
+            opacity: 76,
+            hardness: 24,
+            size_pressure: 56,
+            smoothing: 18,
+            flow: 54,
+            opacity_pressure: 72,
+            ..Preset::new(
+                "Fold wedge",
+                "Hard on one edge and feathered on the other for cloth wrinkles and cast shadows",
+                Tone,
+                Wedge,
+                38,
+            )
+        },
         // Dry
         Preset {
             opacity: 94,
@@ -486,6 +536,20 @@ const PRESETS: [Preset; 25] = {
                 Hair,
                 Silk,
                 27,
+            )
+        },
+        Preset {
+            opacity: 98,
+            hardness: 96,
+            size_pressure: 86,
+            smoothing: 54,
+            velocity_taper: 20,
+            ..Preset::new(
+                "Outlined lock",
+                "Two-color tapered hair lock — secondary ink fills center, primary inks both edges",
+                Hair,
+                OutlineLock,
+                36,
             )
         },
         Preset {

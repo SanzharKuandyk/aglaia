@@ -81,7 +81,9 @@ impl App {
             }
         }
         let stylus = self.pen.stylus;
+        let secondary_ink = self.color.secondary;
         let editor = self.drawing_editor();
+        editor.session.secondary_ink = secondary_ink;
         let before = editor.session.revision();
         let marking = matches!(
             editor.tool(),

@@ -20,6 +20,93 @@ const WET_DILUTION_BOOST: f64 = 0.42;
 const WET_PULL_RATE: f64 = 0.44;
 const WET_RECHARGE_RATE: f64 = 0.34;
 const MAX_POOLED_COVERAGE_TILES: usize = 32;
+const EDGE_POOL_DARKEN: f64 = 0.38;
+const EDGE_POOL_ALPHA_BOOST: f64 = 0.36;
+
+fn mix_rgb(primary: [u8; 4], secondary: [u8; 4], mix: u8) -> [u8; 3] {
+    let m = u32::from(mix);
+    let inv = 255 - m;
+    [
+        ((u32::from(primary[0]) * inv + u32::from(secondary[0]) * m + 127) / 255) as u8,
+        ((u32::from(primary[1]) * inv + u32::from(secondary[1]) * m + 127) / 255) as u8,
+        ((u32::from(primary[2]) * inv + u32::from(secondary[2]) * m + 127) / 255) as u8,
+    ]
+}
+
+fn coverage_at(coverage: &BTreeMap<TileKey, Vec<u8>>, x: i32, y: i32) -> u8 {
+    let (key, offset) = TileKey::address(x, y);
+    coverage.get(&key).map_or(0, |buf| buf[offset / 4])
+}
+
+/// Darken and gently intensify pigment along the outer silhouette of a finished
+/// stroke, producing a continuous watercolor edge without internal dab rings.
+fn apply_watercolor_edge(layer: &mut Layer, coverage: &BTreeMap<TileKey, Vec<u8>>, edge_pool: u8) {
+    const OFFSETS: [(i32, i32); 8] = [
+        (-2, 0),
+        (2, 0),
+        (0, -2),
+        (0, 2),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+    ];
+    let strength = f64::from(edge_pool) / 100.;
+    let alpha_locked = layer.alpha_locked;
+    for (&key, mask) in coverage {
+        let Some(tile) = layer.raster_mut().get_mut(&key) else {
+            continue;
+        };
+        let origin_x = key.x * EDGE as i32;
+        let origin_y = key.y * EDGE as i32;
+        let pixels = tile.edit().as_chunks_mut::<4>().0;
+        for ly in 0..EDGE as i32 {
+            let row_base = ly as usize * EDGE as usize;
+            let wy = origin_y + ly;
+            for lx in 0..EDGE as i32 {
+                let idx = row_base + lx as usize;
+                let a = mask[idx];
+                if a == 0 {
+                    continue;
+                }
+                let wx = origin_x + lx;
+                let mut min_nb = a;
+                for (dx, dy) in OFFSETS {
+                    let nx = lx + dx;
+                    let ny = ly + dy;
+                    let nb = if (0..EDGE as i32).contains(&nx) && (0..EDGE as i32).contains(&ny) {
+                        mask[ny as usize * EDGE as usize + nx as usize]
+                    } else {
+                        coverage_at(coverage, wx + dx, wy + dy)
+                    };
+                    if nb < min_nb {
+                        min_nb = nb;
+                        if min_nb == 0 {
+                            break;
+                        }
+                    }
+                }
+                let diff = a.saturating_sub(min_nb);
+                if diff == 0 {
+                    continue;
+                }
+                let rim = f64::from(diff) / 255.;
+                let shade = (1. - EDGE_POOL_DARKEN * strength * rim).clamp(0.45, 1.);
+                let px = &mut pixels[idx];
+                if px[3] == 0 {
+                    continue;
+                }
+                px[0] = (f64::from(px[0]) * shade).round().clamp(0., 255.) as u8;
+                px[1] = (f64::from(px[1]) * shade).round().clamp(0., 255.) as u8;
+                px[2] = (f64::from(px[2]) * shade).round().clamp(0., 255.) as u8;
+                if !alpha_locked {
+                    let boost = EDGE_POOL_ALPHA_BOOST * strength * rim * f64::from(255 - px[3]);
+                    px[3] = (f64::from(px[3]) + boost).round().clamp(0., 255.) as u8;
+                }
+            }
+        }
+    }
+}
 
 /// Reusable pool of per-tile coverage masks so interactive strokes avoid
 /// repeatedly allocating and freeing 16 KB buffers on every pen-down.
@@ -136,6 +223,7 @@ fn smudge_pixel(pickup: [f64; 4], dst: [u8; 4], strength: f64, alpha_locked: boo
 pub(super) struct Stroke {
     layer: LayerId,
     brush: Brush,
+    secondary_ink: [u8; 4],
     last: Option<Sample>,
     heading: Option<Vec2>,
     dab_counter: u32,
@@ -163,6 +251,7 @@ impl Stroke {
         Self {
             layer,
             brush,
+            secondary_ink: [255; 4],
             last: None,
             heading: None,
             dab_counter: 0,
@@ -174,6 +263,11 @@ impl Stroke {
             tile_count,
             clip,
         }
+    }
+
+    pub fn with_secondary(mut self, secondary_ink: [u8; 4]) -> Self {
+        self.secondary_ink = secondary_ink;
+        self
     }
 
     pub fn disconnect(&mut self) {
@@ -279,24 +373,44 @@ impl Stroke {
                         *tile_count += 1;
                     }
                     before.entry(key).or_insert_with(|| old.cloned());
+                    let track_edge = brush.edge_pool > 0 && !is_blender;
+                    let mask = track_edge.then(|| {
+                        let buf = coverage.entry(key).or_insert_with(|| pool.take());
+                        &mut buf[start / 4..start / 4 + n]
+                    });
                     let tile = layer.raster_mut().entry(key).or_default();
                     let pixels = tile.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
                     let flow_scale = f64::from(brush.flow) / 100.;
-                    for (i, &a) in span.iter().enumerate() {
-                        if a == 0 {
-                            continue;
-                        }
-                        if is_blender {
-                            let pickup = row_pickup.unwrap_or([0.; 4]);
-                            let strength = (f64::from(a) / 255.) * flow_scale;
-                            pixels[i] = smudge_pixel(pickup, pixels[i], strength, alpha_locked);
-                        } else {
+                    if let Some(mask) = mask {
+                        for (i, (&a, m)) in span.iter().zip(mask.iter_mut()).enumerate() {
+                            if a == 0 {
+                                continue;
+                            }
                             let eff = ((f64::from(a) * flow_scale).round() as u8).max(1);
+                            *m = (*m).max(eff);
                             pixels[i] = paint_pixel(
                                 [row_ink[0], row_ink[1], row_ink[2], eff],
                                 pixels[i],
                                 alpha_locked,
                             );
+                        }
+                    } else {
+                        for (i, &a) in span.iter().enumerate() {
+                            if a == 0 {
+                                continue;
+                            }
+                            if is_blender {
+                                let pickup = row_pickup.unwrap_or([0.; 4]);
+                                let strength = (f64::from(a) / 255.) * flow_scale;
+                                pixels[i] = smudge_pixel(pickup, pixels[i], strength, alpha_locked);
+                            } else {
+                                let eff = ((f64::from(a) * flow_scale).round() as u8).max(1);
+                                pixels[i] = paint_pixel(
+                                    [row_ink[0], row_ink[1], row_ink[2], eff],
+                                    pixels[i],
+                                    alpha_locked,
+                                );
+                            }
                         }
                     }
                     continue;
@@ -359,7 +473,72 @@ impl Stroke {
             }
         };
 
-        if brush.tip.directional() && !erasing {
+        let secondary_ink = self.secondary_ink;
+        if brush.tip.dual_color() && !erasing {
+            self.ribbon
+                .extend_dual(brush, to, bounds, &mut |y, mut x, mut values| {
+                    if let Some(clip) = clip_ref.as_ref().map(|s| s.bounds) {
+                        if y < clip.y0 as i32 || y >= clip.y1 as i32 {
+                            return;
+                        }
+                        let end = (x + values.len() as i32).min(clip.x1 as i32);
+                        let left = x.max(clip.x0 as i32);
+                        if left >= end {
+                            return;
+                        }
+                        values = &values[(left - x) as usize..(end - x) as usize];
+                        x = left;
+                    }
+                    while !values.is_empty() && !full {
+                        let (key, start) = TileKey::address(x, y);
+                        let n = values
+                            .len()
+                            .min((EDGE as i32 - x.rem_euclid(EDGE as i32)) as usize);
+                        let (span, rest) = values.split_at(n);
+                        let poly = clip_ref.as_ref().filter(|s| s.polygon().is_some());
+                        let base_x = x;
+                        values = rest;
+                        x += n as i32;
+                        if span.iter().all(|(a, _)| *a == 0) {
+                            continue;
+                        }
+                        let old = layer.raster().get(&key);
+                        if old.is_none() && alpha_locked {
+                            continue;
+                        }
+                        let mask = coverage.entry(key).or_insert_with(|| pool.take());
+                        let mask = &mut mask[start / 4..start / 4 + n];
+                        if mask.iter().zip(span).all(|(m, (a, _))| m >= a) {
+                            continue;
+                        }
+                        if old.is_none() {
+                            if *tile_count >= MAX_TILES {
+                                full = true;
+                                break;
+                            }
+                            *tile_count += 1;
+                        }
+                        let original = before.entry(key).or_insert_with(|| old.cloned());
+                        let tile = layer.raster_mut().entry(key).or_default();
+                        let pixels = tile.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
+                        for (i, (m, &(a, mix))) in mask.iter_mut().zip(span).enumerate() {
+                            if a == 0 || a <= *m {
+                                continue;
+                            }
+                            if let Some(clip) = poly
+                                && !clip.contains(base_x + i as i32, y)
+                            {
+                                continue;
+                            }
+                            *m = a;
+                            let rgb = mix_rgb(brush.ink, secondary_ink, mix);
+                            let offset = start + i * 4;
+                            let dst = original.as_ref().map_or([0; 4], |t| t.pixel(offset));
+                            pixels[i] = paint_pixel([rgb[0], rgb[1], rgb[2], a], dst, alpha_locked);
+                        }
+                    }
+                })?;
+        } else if brush.tip.directional() && !erasing {
             self.ribbon.extend(brush, to, bounds, &mut |y, x, values| {
                 apply_row(layer, y, x, values, active_ink, active_pickup, max_alpha);
             })?;
@@ -506,6 +685,9 @@ impl Stroke {
                         let dst = original.as_ref().map_or([0; 4], |t| t.pixel(index));
                         let color = if a == 0 {
                             dst
+                        } else if let Some(mix) = tail.color_mix(x, y) {
+                            let rgb = mix_rgb(self.brush.ink, self.secondary_ink, mix);
+                            paint_pixel([rgb[0], rgb[1], rgb[2], a], dst, lock)
                         } else {
                             paint_pixel([r, g, b, a], dst, lock)
                         };
@@ -513,6 +695,13 @@ impl Stroke {
                     }
                 }
             }
+        }
+        if self.brush.edge_pool > 0 && self.brush.ink[3] != 0 && !self.coverage.is_empty() {
+            apply_watercolor_edge(
+                doc.layer_mut(self.layer),
+                &self.coverage,
+                self.brush.edge_pool,
+            );
         }
         let tiles = doc.layer_mut(self.layer).raster_mut();
         self.before.retain(|key, before| {
@@ -728,5 +917,112 @@ mod tests {
         assert_ne!(s.document.sample(48, 48), [255; 4]);
         assert_eq!(s.past().len(), 1);
         assert_eq!(s.brush.tip, Tip::Flick);
+    }
+
+    #[test]
+    fn wedge_tip_is_crisp_on_one_side_and_feathered_on_the_other() {
+        use crate::{brush::Tip, editor::Session};
+        let mut s = Session::new(Document::new("Wedge".into(), 256, 256).unwrap());
+        s.brush = s.brush.preset(Tip::Wedge);
+        s.brush.diameter = 48;
+        s.brush.opacity = 100;
+        s.brush.flow = 100;
+        s.brush.hardness = 20;
+        s.brush.opacity_pressure = 0;
+        s.begin((40., 128.).into()).unwrap();
+        s.extend((200., 128.).into()).unwrap();
+        s.finish();
+
+        // Moving +x gives +across = +y (hard cut near y = 128 + r * 0.28 ≈ 134)
+        // and -across = -y (wide soft feathered falloff extending upward toward y = 104).
+        let alpha = |y| s.current_layer().pixel(120, y).unwrap_or_default()[3];
+        assert!(alpha(132) > 200, "near hard edge should be dense");
+        assert_eq!(
+            alpha(138),
+            0,
+            "just past hard edge must drop cleanly to zero"
+        );
+        assert!(
+            alpha(116) > 20 && alpha(116) < alpha(132),
+            "soft side should feather smoothly"
+        );
+        assert!(
+            alpha(112) > 0,
+            "soft side should extend much further than hard side"
+        );
+    }
+
+    #[test]
+    fn two_color_ribbons_combine_primary_and_secondary_ink_in_one_stroke() {
+        use crate::{brush::Tip, editor::Session};
+        // Outlined lock: primary outlines outer rim, secondary fills center.
+        let mut s = Session::new(Document::new("Lock".into(), 256, 256).unwrap());
+        s.brush = s.brush.preset(Tip::OutlineLock);
+        s.brush.diameter = 36;
+        s.brush.ink = [20, 20, 30, 255];
+        s.secondary_ink = [240, 200, 120, 255];
+        s.begin((30., 128.).into()).unwrap();
+        s.extend((220., 128.).into()).unwrap();
+        s.finish();
+
+        let center = s.current_layer().pixel(125, 128).unwrap();
+        let edge = s.current_layer().pixel(125, 113).unwrap();
+        assert!(
+            center[0] > 200 && center[1] > 170,
+            "center should use secondary fill: {center:?}"
+        );
+        assert!(
+            edge[3] > 180 && edge[0] < 60,
+            "outer rim should use primary outline: {edge:?}"
+        );
+
+        // Shade ribbon: smooth gradient from primary on one edge to secondary on the other.
+        let mut g = Session::new(Document::new("Ribbon".into(), 256, 256).unwrap());
+        g.brush = g.brush.preset(Tip::ShadeRibbon);
+        g.brush.diameter = 36;
+        g.brush.ink = [20, 40, 200, 255];
+        g.secondary_ink = [220, 80, 30, 255];
+        g.begin((30., 128.).into()).unwrap();
+        g.extend((220., 128.).into()).unwrap();
+        g.finish();
+
+        let top_side = g.current_layer().pixel(125, 115).unwrap();
+        let bottom_side = g.current_layer().pixel(125, 141).unwrap();
+        assert!(top_side[3] > 100 && bottom_side[3] > 100);
+        assert!(
+            (top_side[0] as i32 - bottom_side[0] as i32).abs() > 100,
+            "opposite sides should grade between primary and secondary: top={top_side:?}, bottom={bottom_side:?}"
+        );
+    }
+
+    #[test]
+    fn watercolor_edge_darkens_outer_silhouette_while_keeping_interior_luminous() {
+        use crate::{brush::Tip, editor::Session};
+        let mut s = Session::new(Document::new("Edge".into(), 256, 256).unwrap());
+        s.brush = s.brush.preset(Tip::Wash);
+        s.brush.diameter = 44;
+        s.brush.opacity = 65;
+        s.brush.hardness = 90;
+        s.brush.flow = 100;
+        s.brush.wet = 0;
+        s.brush.grain = 0;
+        s.brush.opacity_pressure = 0;
+        s.brush.edge_pool = 90;
+        s.brush.ink = [120, 160, 220, 255];
+        s.begin((50., 128.).into()).unwrap();
+        s.extend((190., 128.).into()).unwrap();
+        s.finish();
+
+        let interior = s.current_layer().pixel(120, 128).unwrap();
+        // Find outermost painted pixel along the vertical slice at x = 120.
+        let rim_y = (128..160)
+            .rev()
+            .find(|&y| s.current_layer().pixel(120, y).unwrap_or_default()[3] > 80)
+            .unwrap();
+        let rim = s.current_layer().pixel(120, rim_y).unwrap();
+        assert!(
+            rim[0] < interior[0] && rim[1] < interior[1] && rim[2] < interior[2],
+            "outer watercolor rim should be darker than interior: rim={rim:?}, interior={interior:?}"
+        );
     }
 }

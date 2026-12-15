@@ -137,6 +137,8 @@ const TILT_SQUEEZE_FLOOR: f64 = 0.45;
 const TILT_SOFTNESS_BOOST: f64 = 0.28;
 pub(crate) const FLAT_MAJOR_RATIO: f64 = 0.86;
 pub(crate) const FLAT_MINOR_RATIO: f64 = 0.31;
+pub(crate) const WEDGE_HARD_OFFSET: f64 = 0.28;
+pub(crate) const WEDGE_ALONG_RATIO: f64 = 0.62;
 const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
 const VELOCITY_TAPER_MAX: f64 = 0.55;
 const SCATTER_RADIUS_RATIO: f64 = 0.75;
@@ -156,7 +158,7 @@ pub(crate) const BRISTLES: [(f64, f64, f64); 9] = [
 
 impl Stamp {
     fn is_isotropic(&self) -> bool {
-        !matches!(self.brush.tip, Tip::Flat | Tip::Bristle)
+        !matches!(self.brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge)
             && self.brush.roundness >= 100
             && !(self.brush.tilt_shading > 0 && self.tilt > TILT_THRESHOLD)
     }
@@ -185,13 +187,13 @@ impl Stamp {
         let (ex, ey) = if tilt_amount > 0.02 {
             let stretch = 1. + TILT_STRETCH_MAX * tilt_amount;
             let squeeze = (1. - TILT_SQUEEZE_MAX * tilt_amount).max(TILT_SQUEEZE_FLOOR);
-            let minor = if matches!(b.tip, Tip::Flat | Tip::Bristle) {
+            let minor = if matches!(b.tip, Tip::Flat | Tip::Bristle | Tip::Wedge) {
                 stretch
             } else {
                 stretch * roundness
             };
             (along / minor, across / squeeze)
-        } else if !matches!(b.tip, Tip::Flat | Tip::Bristle) && roundness < 1. {
+        } else if !matches!(b.tip, Tip::Flat | Tip::Bristle | Tip::Wedge) && roundness < 1. {
             (along / roundness, across)
         } else {
             (along, across)
@@ -214,6 +216,19 @@ impl Stamp {
                 let minor = along.abs();
                 ((r * FLAT_MAJOR_RATIO - major).min(r * FLAT_MINOR_RATIO * roundness - minor) + 0.5)
                     / (1. + r * 0.33 * softness)
+            }
+            Tip::Wedge => {
+                // Asymmetric crease/fold profile: razor-crisp on +across,
+                // creamy feathered roll-off across -across for cloth folds and shadows.
+                let hard_edge = r * WEDGE_HARD_OFFSET;
+                let hard_side = (hard_edge - across + 0.5).clamp(0., 1.);
+                let soft_span = (r * (0.45 + 0.78 * softness)).max(1.);
+                let soft_t = ((across + soft_span) / (hard_edge + soft_span)).clamp(0., 1.);
+                let soft_side = soft_t * (0.35 + 0.65 * soft_t);
+                let along_env = ((r * WEDGE_ALONG_RATIO * roundness - along.abs() + 0.5)
+                    / (1. + r * 0.28 * softness))
+                    .clamp(0., 1.);
+                hard_side * soft_side * along_env
             }
             Tip::Bristle => {
                 let length_falloff = ((r * 0.72 * roundness - along.abs() + 0.5)
@@ -285,7 +300,7 @@ impl Stamp {
         };
         let raw = k * scale;
         // Break up 8-bit banding on soft brush falloffs without altering solid cores.
-        if (b.hardness < 80 || matches!(b.tip, Tip::Air | Tip::Wash | Tip::Blender))
+        if (b.hardness < 80 || matches!(b.tip, Tip::Air | Tip::Wash | Tip::Blender | Tip::Wedge))
             && raw > 0.
             && raw < 254.5
         {
@@ -454,7 +469,7 @@ impl Brush {
             Quality::Balanced => 0.32,
             Quality::Fine => 0.14,
         };
-        let spacing = if self.is_wet() || self.flow < 100 {
+        let spacing = if self.is_wet() || self.flow < 100 || self.tip == Tip::Wedge {
             spacing.min(0.24)
         } else {
             spacing

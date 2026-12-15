@@ -406,6 +406,7 @@ impl App {
                     &mut self.color.secondary,
                     &mut self.editor.session.brush.ink,
                 );
+                self.editor.session.secondary_ink = self.color.secondary;
             }
             Object => {
                 if self.editor.session.current_layer().image().is_some() {

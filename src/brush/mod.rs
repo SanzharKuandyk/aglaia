@@ -12,7 +12,8 @@ pub use catalog::Category;
 pub(crate) use ribbon::Ribbon;
 pub use shelf::{Recipe, Shelf};
 pub(crate) use stamp::{
-    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Neighbors, SpanStep, jitter_ink,
+    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Neighbors, SpanStep, WEDGE_ALONG_RATIO,
+    WEDGE_HARD_OFFSET, jitter_ink,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,9 @@ pub enum Tip {
     Air,
     Bristle,
     Blender,
+    Wedge,
+    OutlineLock,
+    ShadeRibbon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +74,8 @@ pub struct Brush {
     pub roundness: u8,
     /// Fixed tip angle in degrees (1–180°). `0` follows stroke direction and stylus azimuth.
     pub angle: u16,
+    /// Watercolor pigment-pooling border (0–100%): concentrates darker pigment along the outer stroke rim.
+    pub edge_pool: u8,
     pub quality: Quality,
     pub smoothing: u8,
 }
@@ -93,6 +99,7 @@ impl Default for Brush {
             jitter: 0,
             roundness: 100,
             angle: 0,
+            edge_pool: 0,
             quality: Quality::Balanced,
             smoothing: 0,
         }

@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use super::{Brush, Category, Quality, Recipe, Shelf, Tip};
 
-const HEADER: &str = "INSOMNIA-BRUSHES-4";
+const HEADER: &str = "INSOMNIA-BRUSHES-5";
 
 // The v1 writer included its bundled brushes in this exact order.
 const LEGACY_STARTERS: [&str; 9] = [
@@ -30,7 +30,7 @@ impl Shelf {
             let b = recipe.brush;
             writeln!(
                 text,
-                "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 recipe.name,
                 b.tip,
                 b.diameter,
@@ -49,6 +49,7 @@ impl Shelf {
                 b.jitter,
                 b.roundness,
                 b.angle,
+                b.edge_pool,
             )
             .expect("writing to String");
         }
@@ -58,7 +59,8 @@ impl Shelf {
     pub fn decode(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let version = match lines.next()? {
-            HEADER => 4,
+            HEADER => 5,
+            "INSOMNIA-BRUSHES-4" => 4,
             "INSOMNIA-BRUSHES-3" => 3,
             "INSOMNIA-BRUSHES-2" => 2,
             "INSOMNIA-BRUSHES-1" => 1,
@@ -105,6 +107,9 @@ fn parse_recipe(line: &str, version: u8) -> Option<Recipe> {
         "Flat" => Tip::Flat,
         "Bristle" if version >= 3 => Tip::Bristle,
         "Blender" if version >= 3 => Tip::Blender,
+        "Wedge" if version >= 5 => Tip::Wedge,
+        "OutlineLock" if version >= 5 => Tip::OutlineLock,
+        "ShadeRibbon" if version >= 5 => Tip::ShadeRibbon,
         _ => return None,
     };
     let mut brush = Brush {
@@ -142,6 +147,9 @@ fn parse_recipe(line: &str, version: u8) -> Option<Recipe> {
                 return None;
             }
             brush.angle = angle;
+            if version >= 5 {
+                brush.edge_pool = parse_percent(fields.next(), 0)?;
+            }
         }
     } else if matches!(tip, Tip::Air | Tip::Wash) {
         brush.opacity_pressure = 70;
@@ -190,4 +198,28 @@ fn v3_brushes_round_trip_pro_dynamics() {
     shelf.add(Recipe::new("My oil", custom).unwrap()).unwrap();
     let decoded = Shelf::decode(&shelf.encode()).unwrap();
     assert_eq!(decoded.entries().last().unwrap().brush, custom);
+}
+
+#[test]
+fn v5_brushes_round_trip_edge_pool_and_new_tips() {
+    let mut shelf = Shelf::default();
+    for (name, tip, edge_pool) in [
+        ("Custom wedge", Tip::Wedge, 35),
+        ("Custom lock", Tip::OutlineLock, 0),
+        ("Custom ribbon", Tip::ShadeRibbon, 60),
+    ] {
+        let brush = Brush {
+            tip,
+            edge_pool,
+            ..Brush::default()
+        };
+        shelf.add(Recipe::new(name, brush).unwrap()).unwrap();
+    }
+    let decoded = Shelf::decode(&shelf.encode()).unwrap();
+    let tail: Vec<_> = decoded.entries().iter().rev().take(3).collect();
+    assert_eq!(tail[2].brush.tip, Tip::Wedge);
+    assert_eq!(tail[2].brush.edge_pool, 35);
+    assert_eq!(tail[1].brush.tip, Tip::OutlineLock);
+    assert_eq!(tail[0].brush.tip, Tip::ShadeRibbon);
+    assert_eq!(tail[0].brush.edge_pool, 60);
 }
