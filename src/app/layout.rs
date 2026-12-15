@@ -28,6 +28,7 @@ use super::{App, Intent, Overlay, Page, components::NewDocumentForm, screens::Ca
 
 mod activity;
 mod color;
+mod cookbook;
 mod dialogs;
 mod frame;
 mod home;
@@ -50,6 +51,9 @@ mod training;
 mod try_brush;
 mod workspace;
 
+#[cfg(test)]
+pub(super) use cookbook::CookbookSection;
+pub(super) use cookbook::CookbookState;
 pub(super) use frame::FrameForm;
 use icons::{Icon, icon};
 pub(super) use layer_drag::LayerDrag;
@@ -272,6 +276,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Library => Some(library::content(app).boxed()),
         Overlay::New => Some(new_document(app).boxed()),
         Overlay::Keys(keys) => Some(quick_keys::content(app, keys)),
+        Overlay::Cookbook(state) => Some(cookbook::content(app, state).boxed()),
         Overlay::Confirm(intent) => Some(dialogs::confirm(app, *intent).boxed()),
     };
     let drawing = app.page == Page::Canvas;
@@ -507,6 +512,21 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 ),
             ))
             .gap(4.px())
+        }),
+        (!app.viewport.narrow).then(|| {
+            let chord = &app.shortcuts.map.binding(Cookbook).chord;
+            let detail = if chord.is_empty() {
+                "Visual guide to brushes, tools and workflows".to_owned()
+            } else {
+                format!("{chord} · Visual guide to brushes, tools and workflows")
+            };
+            hinted(
+                icon(Icon::Book, "Cookbook guide", false, |a| {
+                    a.dispatch(Cookbook)
+                }),
+                "Cookbook",
+                detail,
+            )
         }),
         hinted(
             icon(Icon::Keyboard, "Quick keys", false, |a| {

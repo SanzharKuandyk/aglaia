@@ -44,6 +44,8 @@ fn render_workspace_offscreen() {
             "brushes",
             "finish",
             "quick-actions",
+            "cookbook",
+            "cookbook-tools",
             "history",
             "drag-layer",
             "close",
@@ -106,6 +108,15 @@ fn render_workspace_offscreen() {
                 app.brushes.previews.prepare(&app.brushes.shelf);
             }
             match name {
+                "cookbook" => {
+                    app.dispatch(super::Command::Cookbook);
+                }
+                "cookbook-tools" => {
+                    app.dispatch(super::Command::Cookbook);
+                    if let Overlay::Cookbook(state) = &mut app.overlay {
+                        state.section = crate::app::layout::CookbookSection::Tools;
+                    }
+                }
                 "selection" => {
                     if !app.editor.session.current_layer().visible {
                         app.dispatch(super::Visibility);

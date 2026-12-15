@@ -45,8 +45,8 @@ pub(crate) use widgets::PointerArea;
 use activity::Activity;
 use collection::Collection;
 use components::NewDocumentForm;
-use layout::FrameForm;
 pub(crate) use layout::theme;
+use layout::{CookbookState, FrameForm};
 use layouts::{LayoutDraft, Layouts};
 use preferences::DisplaySettings;
 use quick_keys::QuickKeys;
@@ -103,6 +103,7 @@ enum Overlay {
     RemoveProject(Option<Location>),
     Export,
     Keys(QuickKeys),
+    Cookbook(CookbookState),
     Confirm(Intent),
 }
 

@@ -775,3 +775,40 @@ fn context_footer_updates_keycaps_across_tools_modes_and_rebindings() {
     assert!(find_named(tree, "1–5").is_some());
     assert!(find_named(tree, "Scope").is_some());
 }
+
+#[test]
+fn cookbook_modal_opens_switches_tabs_and_launches_tools_without_dirtying_art() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    // Open Cookbook via F1.
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::F1)));
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Cookbook(_)));
+
+    // Switch to Tools & Modes tab and launch Fill directly from the card.
+    let tools_tab = action_bounds(root.get_subwindow_root(0), "Tools & Modes").center();
+    drag(&mut root, tools_tab, tools_tab);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    assert!(find_named(tree, "Smart Fill & Reference Layers").is_some());
+    let use_fill = action_bounds(tree, "Use Fill").center();
+    drag(&mut root, use_fill, use_fill);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.editor.tool(), Tool::Fill);
+    assert!(!app.dirty());
+
+    // Reopen Cookbook and filter brush category, then dismiss with Esc.
+    app.dispatch(Command::Cookbook);
+    pump(&mut root, &mut app, true);
+    let hair_chip = action_bounds(root.get_subwindow_root(0), "Hair").center();
+    drag(&mut root, hair_chip, hair_chip);
+    pump(&mut root, &mut app, true);
+    assert!(find_named(root.get_subwindow_root(0), "Outlined lock").is_some());
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::None));
+}

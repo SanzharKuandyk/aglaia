@@ -10,7 +10,8 @@ use crate::{
 
 use super::FrameForm;
 use super::{
-    App, Intent, Overlay, Page, QuickKeys as QuickKeysState, widgets::last_canvas_pointer,
+    App, CookbookState, Intent, Overlay, Page, QuickKeys as QuickKeysState,
+    widgets::last_canvas_pointer,
 };
 
 const ZOOM_IN_FACTOR: f64 = 1.25;
@@ -53,13 +54,25 @@ impl App {
         }
         self.prepare_dispatch(command);
         if self.page == Page::Training
-            && !matches!(command, Home | Training | Canvas | QuickKeys | Settings)
+            && !matches!(
+                command,
+                Home | Training | Canvas | QuickKeys | Cookbook | Settings
+            )
         {
             return self.training_command(command);
         }
         if !matches!(
             command,
-            Training | Home | Canvas | QuickKeys | Save | New | Open | Library | Settings
+            Training
+                | Home
+                | Canvas
+                | QuickKeys
+                | Cookbook
+                | Save
+                | New
+                | Open
+                | Library
+                | Settings
         ) {
             self.page = Page::Canvas;
         }
@@ -106,6 +119,7 @@ impl App {
                 | Studio
                 | Layouts
                 | QuickKeys
+                | Cookbook
                 | Library
                 | New
                 | Open
@@ -178,6 +192,10 @@ impl App {
             Save => self.save(SaveMode::Replace),
             QuickKeys if self.shortcuts.loading => self.notice = "Loading shortcuts…".into(),
             QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
+            Cookbook => {
+                self.brushes.previews.prepare(&self.brushes.shelf);
+                self.overlay = Overlay::Cookbook(CookbookState::default());
+            }
             Undo | Redo => self.editor.travel(command == Redo, 1),
             _ => return false,
         }

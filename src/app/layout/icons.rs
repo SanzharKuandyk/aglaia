@@ -60,11 +60,15 @@ pub(super) enum Icon {
     Save,
     Reference,
     Keyboard,
+    Book,
 }
 
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Self::Book => {
+                "M3 5.5 Q7.5 4 12 6.5 Q16.5 4 21 5.5 V18.5 Q16.5 17 12 19.5 Q7.5 17 3 18.5 Z M12 6.5 V19.5"
+            }
             Self::Flag => "M5 21 V4 Q8 2 12 4 T20 4 V15 Q16 17 12 15 T5 15",
             Self::Finish => "M12 3 L14.2 9.8 L21 12 L14.2 14.2 L12 21 L9.8 14.2 L3 12 L9.8 9.8 Z",
             // Flowing warp waves representing Liquify distortion.
@@ -251,6 +255,7 @@ mod tests {
             Save,
             Reference,
             Keyboard,
+            Book,
             ChevronLeft,
             ChevronRight,
             ChevronDown,
