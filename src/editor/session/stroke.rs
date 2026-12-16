@@ -1152,4 +1152,79 @@ mod tests {
         );
         assert!(stroke.finish(&mut doc).is_some());
     }
+
+    #[test]
+    #[ignore = "local benchmark"]
+    fn bench_large_brushes() {
+        use crate::{brush::Shelf, render::Images};
+        use std::time::Instant;
+        use xilem::kurbo::Affine;
+        use xilem::masonry::imaging::{Painter, record::Scene};
+
+        let shelf = Shelf::default();
+        for name in [
+            "Pencil",
+            "Round",
+            "G-Pen",
+            "Water blend",
+            "Wet watercolor",
+            "Opaque paint",
+            "Gouache flat",
+            "Soft blender",
+            "Soft airbrush",
+            "Fold wedge",
+            "Pastel",
+            "Hair lock",
+            "Outlined lock",
+            "Shade ribbon",
+        ] {
+            let mut brush = shelf
+                .entries()
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap()
+                .brush;
+            brush.diameter = 400;
+            let mut doc = Document::new("Bench".into(), 1600, 1000).unwrap();
+            let id = doc.layers[0].id;
+            let mut images = Images::default();
+            let cam = Affine::scale(0.619);
+            let clip = xilem::kurbo::Rect::new(0., 0., 1280., 800.);
+            let mut stroke = Stroke::new(id, brush, doc.tile_count(), None);
+            let mut paint_ns = 0u128;
+            let mut draw_ns = 0u128;
+            // 12 frames of 8 moves each across 600 px (realistic 60 fps fast drag).
+            let mut x = 200.;
+            let t0 = Instant::now();
+            stroke
+                .paint(&mut doc, Sample::at((x, 500.).into(), 0.8))
+                .unwrap();
+            paint_ns += t0.elapsed().as_nanos();
+            for _frame in 0..12 {
+                let tp = Instant::now();
+                for _m in 0..8 {
+                    x += 6.25;
+                    stroke
+                        .paint(&mut doc, Sample::at((x, 500.).into(), 0.8))
+                        .unwrap();
+                }
+                paint_ns += tp.elapsed().as_nanos();
+                let td = Instant::now();
+                let mut scene = Scene::default();
+                let mut painter = Painter::new(&mut scene);
+                images.draw(&mut painter, &doc, cam, clip, 1.);
+                draw_ns += td.elapsed().as_nanos();
+            }
+            let dabs = stroke.dab_counter;
+            let tf = Instant::now();
+            let _ = stroke.finish(&mut doc);
+            let finish_ms = tf.elapsed().as_secs_f64() * 1000.;
+            eprintln!(
+                "{name:<15} dabs={dabs:<3} paint={:>6.2}ms/f  draw={:>5.2}ms/f  finish={:>5.2}ms",
+                paint_ns as f64 / 12e6,
+                draw_ns as f64 / 12e6,
+                finish_ms
+            );
+        }
+    }
 }

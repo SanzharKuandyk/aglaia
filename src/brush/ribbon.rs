@@ -110,7 +110,14 @@ impl Ribbon {
         };
         let step = to.position - start.sample.position;
         let distance = step.hypot();
-        if distance < 0.001 {
+        let min_step = if self.links.len() > self.leg_start
+            && (to.pressure - start.sample.pressure).abs() <= 0.08
+        {
+            (brush.diameter as f64 * 0.08).clamp(0.5, 16.)
+        } else {
+            0.001
+        };
+        if distance < min_step {
             return Ok(());
         }
         if self.links.len() >= 65_536 {
@@ -158,7 +165,14 @@ impl Ribbon {
         };
         let step = to.position - start.sample.position;
         let distance = step.hypot();
-        if distance < 0.001 {
+        let min_step = if self.links.len() > self.leg_start
+            && (to.pressure - start.sample.pressure).abs() <= 0.08
+        {
+            (brush.diameter as f64 * 0.08).clamp(0.5, 16.)
+        } else {
+            0.001
+        };
+        if distance < min_step {
             return Ok(());
         }
         if self.links.len() >= 65_536 {
@@ -303,11 +317,12 @@ fn draw_link(
     emit: &mut impl FnMut(i32, i32, &[u8]),
 ) {
     let span = b.length - a.length;
-    let resolution = match brush.quality {
+    let resolution: f64 = match brush.quality {
         Quality::Fast => 20.,
         Quality::Balanced => 10.,
         Quality::Fine => 5.,
     };
+    let resolution = resolution.max(brush.diameter as f64 * 0.25);
     let chord = b.sample.position - a.sample.position;
     let chord_len = chord.hypot();
     let m0 = prev.map_or(chord, |p| {
@@ -406,6 +421,9 @@ impl Segment {
         let softness = 1. - brush.hardness as f64 / 100.;
         let gain = self.opacity * brush.opacity as f64 * 2.55;
         let taper = fade_length(brush);
+        let grain_scale = f64::from(brush.grain) / 100.;
+        let op0 = brush.opacity_factor(self.pressure.0).clamp(0.05, 1.);
+        let op1 = brush.opacity_factor(self.pressure.1).clamp(0.05, 1.);
         for y in rect.y0 as i32..rect.y1 as i32 {
             let span = &mut row[..rect.width() as usize];
             for (i, value) in span.iter_mut().enumerate() {
@@ -420,14 +438,18 @@ impl Segment {
                 };
                 let end = ((finish - at) / taper).clamp(0.025, 1.);
                 let radius = (r0 + (r1 - r0) * u) * entrance.min(end);
-                let d = (delta - vector * u).hypot();
-                let mut amount = ((radius + 0.5 - d) / (1. + softness * radius)).clamp(0., 1.);
-                if amount > 0. && brush.opacity_pressure > 0 {
-                    let press = self.pressure.0 + (self.pressure.1 - self.pressure.0) * u;
-                    amount *= brush.opacity_factor(press).clamp(0.05, 1.);
+                let lim = radius + 0.5;
+                let d2 = (delta - vector * u).hypot2();
+                if d2 >= lim * lim {
+                    *value = 0;
+                    continue;
                 }
-                if amount > 0. && brush.grain != 0 {
-                    amount *= 1. - super::stamp::paper(x, y) * brush.grain as f64 / 100.;
+                let mut amount = ((lim - d2.sqrt()) / (1. + softness * radius)).clamp(0., 1.);
+                if brush.opacity_pressure > 0 {
+                    amount *= op0 + (op1 - op0) * u;
+                }
+                if brush.grain != 0 {
+                    amount *= 1. - super::stamp::paper(x, y) * grain_scale;
                 }
                 *value = (amount * gain).round() as u8;
             }
@@ -446,11 +468,12 @@ fn draw_link_dual(
     emit: &mut impl FnMut(i32, i32, &[(u8, u8)]),
 ) {
     let span = b.length - a.length;
-    let resolution = match brush.quality {
+    let resolution: f64 = match brush.quality {
         Quality::Fast => 20.,
         Quality::Balanced => 10.,
         Quality::Fine => 5.,
     };
+    let resolution = resolution.max(brush.diameter as f64 * 0.25);
     let chord = b.sample.position - a.sample.position;
     let chord_len = chord.hypot();
     let m0 = prev.map_or(chord, |p| {
@@ -506,6 +529,9 @@ fn draw_link_dual(
         if rect.area() > 0. && (rect.width() as usize) <= row.len() {
             let seg_at = a.length + span * (step - 1) as f64 / steps as f64;
             let seg_len = span / steps as f64;
+            let grain_scale = f64::from(brush.grain) / 100.;
+            let op0 = brush.opacity_factor(pr0).clamp(0.05, 1.);
+            let op1 = brush.opacity_factor(pr1).clamp(0.05, 1.);
             for y in rect.y0 as i32..rect.y1 as i32 {
                 let span_out = &mut row[..rect.width() as usize];
                 for (i, slot) in span_out.iter_mut().enumerate() {
@@ -516,19 +542,20 @@ fn draw_link_dual(
                     let entrance = (at / (taper * 0.52)).clamp(0.06, 1.);
                     let tail_end = ((finish - at) / taper).clamp(0.025, 1.);
                     let radius = (r0 + (r1 - r0) * u) * entrance.min(tail_end);
+                    let lim = radius + 0.5;
                     let perp = delta - vector * u;
-                    let d = perp.hypot();
-                    let mut amount = ((radius + 0.5 - d) / (1. + softness * radius)).clamp(0., 1.);
-                    if amount <= 0. {
+                    let d2 = perp.hypot2();
+                    if d2 >= lim * lim {
                         *slot = (0, 0);
                         continue;
                     }
+                    let d = d2.sqrt();
+                    let mut amount = ((lim - d) / (1. + softness * radius)).clamp(0., 1.);
                     if brush.opacity_pressure > 0 {
-                        let press = pr0 + (pr1 - pr0) * u;
-                        amount *= brush.opacity_factor(press).clamp(0.05, 1.);
+                        amount *= op0 + (op1 - op0) * u;
                     }
                     if brush.grain != 0 {
-                        amount *= 1. - super::stamp::paper(x, y) * brush.grain as f64 / 100.;
+                        amount *= 1. - super::stamp::paper(x, y) * grain_scale;
                     }
                     let mix_f = match brush.tip {
                         Tip::OutlineLock => {

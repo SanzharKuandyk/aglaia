@@ -22,15 +22,9 @@ windows-sys = { version = "=0.52.0", features = ["Win32_Foundation", "Win32_UI_C
 [dev-dependencies]
 masonry_imaging = { git = "https://github.com/linebender/xilem", branch = "main" }
 
-# Keep the normal cargo run path usable with high-rate pointer devices.
-# Only optimize hot packages. Debug assertions stay on.
-[profile.dev.package.tree_arena]
-opt-level = 2
-
-[profile.dev.package.masonry_core]
-opt-level = 2
-
-[profile.dev.package.masonry]
+# Keep the normal cargo run path responsive with high-rate pointer devices and
+# large brushes by optimizing renderer/UI dependencies while keeping debug info.
+[profile.dev.package."*"]
 opt-level = 2
 
 [profile.dev.package.insomnia]

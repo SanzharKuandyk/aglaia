@@ -9,6 +9,7 @@ use crate::config::TOOL_DIAMETER;
 use super::{Brush, Quality, Sample, Tip};
 
 /// Paper stays fixed under the tip. A fine tooth sits over a coarser fiber pattern.
+#[inline(always)]
 pub(super) fn paper(x: i32, y: i32) -> f64 {
     fn noise(x: i32, y: i32) -> f64 {
         let seed = (x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663);
@@ -309,13 +310,15 @@ impl Stamp {
                     0.
                 } else {
                     let norm_across = across / r.max(0.5);
+                    let soft_k = 0.45 + 0.55 * softness;
                     let mut peak = 0.0_f64;
                     for &(offset, half_w, weight) in &BRISTLES {
                         let dist = (norm_across - offset).abs();
-                        let ridge = ((half_w - dist) / (half_w * (0.45 + 0.55 * softness) + 0.04))
-                            .clamp(0., 1.)
-                            * weight;
-                        peak = peak.max(ridge);
+                        if dist < half_w {
+                            let ridge =
+                                ((half_w - dist) / (half_w * soft_k + 0.04)).min(1.) * weight;
+                            peak = peak.max(ridge);
+                        }
                     }
                     // Keep the bristle core cohesive while preserving fibrous ridges.
                     let body = ((r * 0.88 - across.abs() + 0.5) / (1. + r * 0.35 * softness))
@@ -522,7 +525,7 @@ impl Brush {
             .radius(from.pressure, from.velocity)
             .min(self.radius(to.pressure, to.velocity));
         let spacing = if self.is_wet() || self.flow < 100 || self.tip == Tip::Wedge {
-            if min_r >= 24. && (self.is_wet() || self.hardness < 50 || self.tip == Tip::Air) {
+            if min_r >= 24. {
                 spacing.min(0.28)
             } else {
                 spacing.min(0.24)

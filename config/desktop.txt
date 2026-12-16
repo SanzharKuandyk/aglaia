@@ -1,7 +1,7 @@
 # Insomnia desktop build. All keys are required. Cargo tracks this file.
 # Shape of the compiled code. These keys are unavailable in editor.txt.
 motion_capacity = 256      # 4..1024 samples per update, including stationary pressure changes
-motion_interval_us = 2000  # 100..16000 microseconds between sustained input updates
+motion_interval_us = 6500  # 100..16000 microseconds between sustained input updates
 quick_brush_slots = 6      # 3..24 brushes kept in the Quick list
 
 # Defaults that editor.txt can override per installation.
