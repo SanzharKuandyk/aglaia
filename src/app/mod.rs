@@ -1,4 +1,12 @@
-use std::{io::Error, iter, sync::Arc, time::Instant};
+use std::{
+    io::Error,
+    iter,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, AtomicU64, Ordering},
+    },
+    time::Instant,
+};
 
 use xilem::{
     AppState, WindowId, WindowView,
@@ -107,6 +115,15 @@ enum Overlay {
     Confirm(Intent),
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum FrameScope {
+    #[default]
+    Full = 0,
+    CanvasOnly = 1,
+    DirtyChrome = 2,
+}
+
 pub struct App {
     display: DisplaySettings,
     activity: Activity,
@@ -133,6 +150,8 @@ pub struct App {
     layer_ui: LayerUi,
     focus_regained: Option<Instant>,
     pub(super) hint: Option<widgets::hint::ActiveHint>,
+    frame_scope: AtomicU8,
+    chrome_epoch: AtomicU64,
 }
 
 impl AppState for App {
@@ -191,7 +210,40 @@ impl App {
             layer_ui: LayerUi::default(),
             focus_regained: None,
             hint: None,
+            frame_scope: AtomicU8::new(FrameScope::Full as u8),
+            chrome_epoch: AtomicU64::new(0),
         }
+    }
+
+    pub(super) fn mark_chrome_dirty(&self) {
+        self.frame_scope
+            .store(FrameScope::DirtyChrome as u8, Ordering::Relaxed);
+    }
+
+    pub(super) fn mark_canvas_only(&self) {
+        let _ = self.frame_scope.compare_exchange(
+            FrameScope::Full as u8,
+            FrameScope::CanvasOnly as u8,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(super) fn take_chrome_epoch(&self) -> u64 {
+        let scope = self
+            .frame_scope
+            .swap(FrameScope::Full as u8, Ordering::Relaxed);
+        if scope != FrameScope::CanvasOnly as u8 {
+            self.chrome_epoch
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1)
+        } else {
+            self.chrome_epoch.load(Ordering::Relaxed)
+        }
+    }
+
+    pub(super) fn chrome_epoch(&self) -> u64 {
+        self.chrome_epoch.load(Ordering::Relaxed)
     }
 
     pub fn run(app: &mut App) -> impl Iterator<Item = WindowView<App>> + use<> {

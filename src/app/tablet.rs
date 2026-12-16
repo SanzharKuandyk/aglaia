@@ -123,11 +123,15 @@ impl App {
         });
         if let Err(error) = editor.session.input_packet(samples) {
             self.notice = error.into();
+            self.mark_chrome_dirty();
+        } else {
+            self.mark_canvas_only();
         }
         true
     }
 
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
+        self.mark_chrome_dirty();
         self.hint = None;
         self.brushes.size_preview = false;
         if self.layer_ui.blend_open

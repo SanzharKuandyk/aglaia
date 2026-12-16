@@ -184,7 +184,10 @@ impl CanvasView {
             live.then_some(editor.canvas.scene_builds),
         );
         resize_observer(
-            |a: &mut App, size| a.drawing_editor().canvas.resize(size),
+            |a: &mut App, size| {
+                a.mark_chrome_dirty();
+                a.drawing_editor().canvas.resize(size);
+            },
             zstack((
                 memoize(key, |_| {
                     canvas(|app: &mut App, ctx, scene, size| {

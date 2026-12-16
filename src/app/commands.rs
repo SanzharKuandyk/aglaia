@@ -40,6 +40,7 @@ impl App {
 
     pub(super) fn dispatch(&mut self, command: Command) {
         use Command::*;
+        self.mark_chrome_dirty();
         if self.io.pending == Some(Library)
             || self.layer_ui.drag.is_some()
             || self.drawing_editor().busy()

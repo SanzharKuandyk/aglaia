@@ -1,11 +1,9 @@
-//! Limit how often high-rate input asks Xilem to rebuild. Each packet keeps
-//! its samples in order, including pressure changes at the same position.
-use std::{
-    mem,
-    time::{Duration, Instant},
-};
+//! Coalesce high-rate pointer moves into at most one packet per display frame.
+//! The first move after an idle tick flushes immediately for low start latency,
+//! then subsequent moves accumulate until `on_anim_frame` (or capacity).
+use std::mem;
 
-use xilem::masonry::core::EventCtx;
+use xilem::masonry::core::{EventCtx, UpdateCtx};
 
 use crate::{
     brush::Stylus,
@@ -14,20 +12,16 @@ use crate::{
 
 use super::{PointerAreaAction, PointerPacket};
 
-pub(super) type Motion = MotionBatch<{ Desktop::MOTION_CAPACITY }, { Desktop::MOTION_INTERVAL_US }>;
+pub(super) type Motion = MotionBatch<{ Desktop::MOTION_CAPACITY }>;
 
 #[derive(Default)]
-pub(super) struct MotionBatch<const CAPACITY: usize, const INTERVAL_US: u64> {
+pub(super) struct MotionBatch<const CAPACITY: usize> {
     pending: Vec<PointerAreaAction>,
     stylus: Stylus,
-    last_send: Option<Instant>,
+    awaiting_frame: bool,
 }
 
-impl<const CAPACITY: usize, const INTERVAL_US: u64> MotionBatch<CAPACITY, INTERVAL_US> {
-    // Masonry delivers animation actions after presentation. Flush sustained
-    // input sooner to keep the displayed stroke close to the cursor.
-    const INTERVAL: Duration = Duration::from_micros(INTERVAL_US);
-
+impl<const CAPACITY: usize> MotionBatch<CAPACITY> {
     pub(super) fn push(&mut self, ctx: &mut EventCtx<'_>, sample: PointerAreaAction) {
         self.push_with_stylus(ctx, sample, self.stylus);
     }
@@ -39,26 +33,30 @@ impl<const CAPACITY: usize, const INTERVAL_US: u64> MotionBatch<CAPACITY, INTERV
         stylus: Stylus,
     ) {
         self.stylus = stylus;
-        if self.enqueue(sample, Instant::now()) {
+        if self.enqueue(sample) {
             self.flush(ctx);
-        } else if self.pending.len() == 1 {
-            // A stationary pen may never send another move.
             ctx.request_anim_frame();
         }
     }
 
-    // Return true when this sample completes an immediate packet.
-    fn enqueue(&mut self, sample: PointerAreaAction, now: Instant) -> bool {
+    // Flush the first move of an idle frame immediately, then hold subsequent
+    // moves until `on_anim_frame` (unless the bounded buffer fills).
+    fn enqueue(&mut self, sample: PointerAreaAction) -> bool {
         self.pending.push(sample);
-        if self.pending.len() >= CAPACITY
-            || self
-                .last_send
-                .is_none_or(|t| now.duration_since(t) >= Self::INTERVAL)
-        {
-            self.last_send = Some(now);
+        if !self.awaiting_frame || self.pending.len() >= CAPACITY {
+            self.awaiting_frame = true;
             true
         } else {
             false
+        }
+    }
+
+    pub(super) fn on_anim_frame(&mut self, ctx: &mut UpdateCtx<'_>) {
+        if let Some(packet) = self.take() {
+            ctx.submit_action::<PointerPacket>(packet);
+            ctx.request_anim_frame();
+        } else {
+            self.awaiting_frame = false;
         }
     }
 
@@ -81,7 +79,7 @@ impl<const CAPACITY: usize, const INTERVAL_US: u64> MotionBatch<CAPACITY, INTERV
     }
 
     pub(super) fn finish(&mut self, ctx: &mut EventCtx<'_>, action: Option<PointerAreaAction>) {
-        self.last_send = None;
+        self.awaiting_frame = false;
         if let Some(action) = action {
             if matches!(action, PointerAreaAction::Cancelled) {
                 self.pending.clear();
@@ -102,12 +100,13 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
         pressure,
     };
     let mut motion = Motion::default();
-    let start = Instant::now();
-    assert!(motion.enqueue(sample(0.1), start));
+    // First move of a fresh frame flushes immediately.
+    assert!(motion.enqueue(sample(0.1)));
     assert!(matches!(motion.take(), Some(PointerPacket::Single(..))));
-    assert!(!motion.enqueue(sample(0.9), start));
-    assert!(!motion.enqueue(sample(0.3), start));
-    assert!(motion.enqueue(sample(0.6), start + Motion::INTERVAL));
+    // Subsequent moves in the same frame coalesce until the next frame tick.
+    assert!(!motion.enqueue(sample(0.9)));
+    assert!(!motion.enqueue(sample(0.3)));
+    assert!(!motion.enqueue(sample(0.6)));
     let Some(PointerPacket::Motion(packet, _)) = motion.take() else {
         panic!("missing pressure samples");
     };
@@ -121,11 +120,9 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
         })
         .collect();
     assert_eq!(pressures, [0.9, 0.3, 0.6]);
+    // Extreme bursts still flush at capacity.
     for n in 1..=Desktop::MOTION_CAPACITY {
-        assert_eq!(
-            motion.enqueue(sample(0.5), start + Motion::INTERVAL),
-            n == Desktop::MOTION_CAPACITY
-        );
+        assert_eq!(motion.enqueue(sample(0.5)), n == Desktop::MOTION_CAPACITY);
     }
 }
 
@@ -137,19 +134,14 @@ fn specialized_batches_flush_at_their_own_limits() {
         point: Point::ORIGIN,
         pressure: 0.5,
     };
-    let mut tiny = MotionBatch::<2, 500>::default();
-    let mut larger = MotionBatch::<8, 1000>::default();
-    let start = Instant::now();
-    assert!(tiny.enqueue(sample, start));
-    assert!(larger.enqueue(sample, start));
+    let mut tiny = MotionBatch::<2>::default();
+    let mut larger = MotionBatch::<8>::default();
+    assert!(tiny.enqueue(sample));
+    assert!(larger.enqueue(sample));
     tiny.take();
     larger.take();
-    assert!(!tiny.enqueue(sample, start));
-    assert!(!larger.enqueue(sample, start));
-    assert!(tiny.enqueue(sample, start));
-    assert!(!larger.enqueue(sample, start));
-    tiny.take();
-    let later = start + Duration::from_micros(500);
-    assert!(tiny.enqueue(sample, later));
-    assert!(!larger.enqueue(sample, later));
+    assert!(!tiny.enqueue(sample));
+    assert!(!larger.enqueue(sample));
+    assert!(tiny.enqueue(sample));
+    assert!(!larger.enqueue(sample));
 }

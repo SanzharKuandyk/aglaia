@@ -81,6 +81,7 @@ impl App {
     }
 
     pub(super) fn receive(&mut self, reply: Reply) {
+        self.mark_chrome_dirty();
         let saving_sheet = self.io.pending == Some(Command::Training);
         if !matches!(
             reply,

@@ -22,6 +22,7 @@ const TOOL_ICON_PX: f64 = 18.;
 const SWATCH_CHIP_PX: f64 = 20.;
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
+    let epoch = app.chrome_epoch();
     let layout = app.layout_spec();
     let dock_width = f64::from(layout.width);
     let visible = app.viewport.show_inspector && !app.viewport.focus_mode;
@@ -31,7 +32,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         && app.reference.image.is_some())
     .then(|| {
         let (size, at) = reference::bounds(app);
-        sized_box(reference::card(app))
+        sized_box(chrome_memo(epoch, reference::card))
             .dims((size.width.px(), size.height.px()))
             .padding(8.px())
             .alignment(at)
@@ -77,7 +78,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .alignment(UnitPoint::TOP_LEFT)
     });
     let center = flex_col((
-        (!app.viewport.focus_mode).then(|| context::bar(app)),
+        (!app.viewport.focus_mode).then(|| chrome_memo(epoch, context::bar)),
         (!app.viewport.focus_mode).then(|| {
             sized_box(label(""))
                 .height(1.px())
@@ -110,24 +111,26 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .background_color(hairline())
     };
     let area = flex_row((
-        (!app.viewport.focus_mode && !layout.left).then(|| tools(app)),
+        (!app.viewport.focus_mode && !layout.left).then(|| chrome_memo(epoch, tools)),
         (!app.viewport.focus_mode && !layout.left).then(rail_edge),
         (docked && layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
         center.flex(1.),
         (docked && !layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
         (!app.viewport.focus_mode && layout.left).then(rail_edge),
-        (!app.viewport.focus_mode && layout.left).then(|| tools(app)),
+        (!app.viewport.focus_mode && layout.left).then(|| chrome_memo(epoch, tools)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px());
     let dock = visible.then(|| {
-        sized_box(dock::inspector(app, dock_width))
-            .width(dock_width.px())
-            .alignment(if layout.left {
-                UnitPoint::TOP_LEFT
-            } else {
-                UnitPoint::TOP_RIGHT
-            })
+        sized_box(chrome_memo((epoch, dock_width.to_bits()), move |app| {
+            dock::inspector(app, dock_width)
+        }))
+        .width(dock_width.px())
+        .alignment(if layout.left {
+            UnitPoint::TOP_LEFT
+        } else {
+            UnitPoint::TOP_RIGHT
+        })
     });
     zstack((area, dock))
 }

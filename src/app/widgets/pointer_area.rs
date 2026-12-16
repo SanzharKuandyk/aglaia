@@ -627,9 +627,7 @@ impl Widget for PointerArea {
     }
 
     fn on_anim_frame(&mut self, ctx: &mut UpdateCtx<'_>, _: &mut PropertiesMut<'_>, _: u64) {
-        if let Some(packet) = self.motion.take() {
-            ctx.submit_action::<PointerPacket>(packet);
-        }
+        self.motion.on_anim_frame(ctx);
     }
 
     fn register_children(&mut self, _: &mut RegisterCtx<'_>) {}
@@ -841,13 +839,24 @@ where
     ) -> MessageResult<()> {
         match message.take_message::<PointerPacket>() {
             Some(action) => {
-                if let PointerPacket::Motion(samples, stylus) = action.as_ref() {
-                    app.pen.stylus = *stylus;
-                    if let Some(handle) = self.motion
-                        && handle(app, samples)
-                    {
-                        return MessageResult::Action(());
+                match action.as_ref() {
+                    PointerPacket::Motion(samples, stylus) => {
+                        app.pen.stylus = *stylus;
+                        if let Some(handle) = self.motion
+                            && handle(app, samples)
+                        {
+                            return MessageResult::Action(());
+                        }
                     }
+                    PointerPacket::Single(sample @ PointerAreaAction::Moved { .. }, stylus) => {
+                        app.pen.stylus = *stylus;
+                        if let Some(handle) = self.motion
+                            && handle(app, &[*sample])
+                        {
+                            return MessageResult::Action(());
+                        }
+                    }
+                    _ => {}
                 }
                 action.dispatch(app, &self.callback);
                 MessageResult::Action(())

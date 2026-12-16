@@ -27,6 +27,7 @@ use crate::{
 use super::{App, Intent, Overlay, Page, components::NewDocumentForm, screens::CanvasView};
 
 mod activity;
+mod chrome_memo;
 mod color;
 mod cookbook;
 mod dialogs;
@@ -51,6 +52,7 @@ mod training;
 mod try_brush;
 mod workspace;
 
+use chrome_memo::chrome_memo;
 #[cfg(test)]
 pub(super) use cookbook::CookbookSection;
 pub(super) use cookbook::CookbookState;
@@ -207,6 +209,7 @@ fn action(
 }
 
 pub fn content(app: &App) -> impl WidgetView<App> + use<> {
+    app.take_chrome_epoch();
     palette::build(app.display.current.scheme, || workspace_tree(app))
 }
 
@@ -293,8 +296,9 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     } else {
         home::content(app).boxed()
     };
+    let epoch = app.chrome_epoch();
     let shell = flex_col((
-        (!editing).then(|| header(app)),
+        (!editing).then(|| chrome_memo(epoch, header)),
         (!editing).then(|| {
             sized_box(label(""))
                 .height(1.px())
@@ -309,7 +313,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
             },
         ),
         (drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer)
-            .then(|| workspace::footer(app)),
+            .then(|| chrome_memo(epoch, workspace::footer)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
@@ -338,7 +342,10 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         .alt_text("Dialog backdrop")
     });
     resize_observer(
-        |app: &mut App, size| app.viewport.resize(size),
+        |app: &mut App, size| {
+            app.mark_chrome_dirty();
+            app.viewport.resize(size);
+        },
         zstack((
             Backdrop {
                 page: shell,

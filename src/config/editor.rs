@@ -23,7 +23,6 @@ pub(crate) struct HistoryPolicy {
 
 pub(crate) trait Profile {
     const EDITOR: EditorValues;
-    const MOTION_INTERVAL_US: u64;
     const MOTION_CAPACITY: usize;
     const QUICK_BRUSH_SLOTS: usize;
 }

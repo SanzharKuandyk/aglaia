@@ -111,6 +111,7 @@ impl App {
     }
 
     pub(super) fn event(&mut self, event: AppEvents) -> bool {
+        self.mark_chrome_dirty();
         match event {
             AppEvents::FocusChanged(false) => {
                 self.focus_regained = None;

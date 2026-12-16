@@ -4,7 +4,6 @@ use super::settings::{EditorValues, Settings};
 pub fn desktop(text: &str) -> Result<String, String> {
     let mut settings = Settings::parse(text)?;
     let capacity: usize = settings.number("motion_capacity", 4..=1024, None)?;
-    let interval_us: u64 = settings.number("motion_interval_us", 100..=16_000, None)?;
     let slots: usize = settings.number("quick_brush_slots", 3..=24, None)?;
     let EditorValues {
         eraser_diameter_px,
@@ -22,7 +21,6 @@ pub fn desktop(text: &str) -> Result<String, String> {
     Ok(format!(
         r#"impl Profile for Desktop {{
     const MOTION_CAPACITY: usize = {capacity};
-    const MOTION_INTERVAL_US: u64 = {interval_us};
     const QUICK_BRUSH_SLOTS: usize = {slots};
     const EDITOR: EditorValues = EditorValues {{
         eraser_diameter_px: {eraser_diameter_px},
@@ -73,7 +71,6 @@ mod tests {
         }
         for (key, bad) in [
             ("motion_capacity", "3"),
-            ("motion_interval_us", "16001"),
             ("quick_brush_slots", "25"),
             ("motion_capacity", "4; panic!()"),
         ] {
