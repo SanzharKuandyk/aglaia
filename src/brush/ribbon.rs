@@ -449,7 +449,7 @@ impl Segment {
                     amount *= op0 + (op1 - op0) * u;
                 }
                 if brush.grain != 0 {
-                    amount *= 1. - super::stamp::paper(x, y) * grain_scale;
+                    amount *= 1. - (1. - super::stamp::paper_height(x, y)) * grain_scale;
                 }
                 *value = (amount * gain).round() as u8;
             }
@@ -555,7 +555,7 @@ fn draw_link_dual(
                         amount *= op0 + (op1 - op0) * u;
                     }
                     if brush.grain != 0 {
-                        amount *= 1. - super::stamp::paper(x, y) * grain_scale;
+                        amount *= 1. - (1. - super::stamp::paper_height(x, y)) * grain_scale;
                     }
                     let mix_f = match brush.tip {
                         Tip::OutlineLock => {

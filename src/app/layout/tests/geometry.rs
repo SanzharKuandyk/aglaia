@@ -102,6 +102,7 @@ fn high_dpi_value_field_supports_paste_backspace_and_blur() {
     let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), scale, runtime);
     pump(&mut root, &mut app, true);
     let rect = first_slider(root.get_subwindow_root(0));
+    let initial = app.editor.session.tool_diameter();
     let at = Point::new((rect.x1 - 16.) * scale, (rect.y1 - 3.) * scale);
     drag(&mut root, at, at);
     pump(&mut root, &mut app, true);
@@ -109,7 +110,7 @@ fn high_dpi_value_field_supports_paste_backspace_and_blur() {
     root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Backspace)));
     root.handle_text_event(TextEvent::key_down(Key::Character("2".into())));
     pump(&mut root, &mut app, true);
-    assert_eq!(app.editor.session.tool_diameter(), 8);
+    assert_eq!(app.editor.session.tool_diameter(), initial);
     let next = (action_bounds(root.get_subwindow_root(0), "History")
         .center()
         .to_vec2()
@@ -130,17 +131,19 @@ fn label_scrubs_in_steps_and_a_thumb_grab_keeps_its_offset() {
     let tree = root.get_subwindow_root(0);
     let rect = first_slider(tree);
     let rail = first_track(tree);
+    let initial = app.editor.session.tool_diameter();
     let label = Point::new(rect.x0 + 12., rect.center().y);
     drag(&mut root, label, label + (9., 0.));
     pump(&mut root, &mut app, true);
-    assert_eq!(app.editor.session.tool_diameter(), 11);
+    let scrubbed = initial + 3;
+    assert_eq!(app.editor.session.tool_diameter(), scrubbed);
     let edge = Point::new(
-        rail.x0 + rail.width() * (10_f64 / 511.).cbrt() + 4.,
+        rail.x0 + rail.width() * (f64::from(scrubbed - 1) / 511.).cbrt() + 4.,
         rail.center().y,
     );
     drag(&mut root, edge, edge);
     pump(&mut root, &mut app, true);
-    assert_eq!(app.editor.session.tool_diameter(), 11);
+    assert_eq!(app.editor.session.tool_diameter(), scrubbed);
 }
 
 #[test]

@@ -8,15 +8,50 @@ use crate::config::TOOL_DIAMETER;
 
 use super::{Brush, Quality, Sample, Tip};
 
-/// Paper stays fixed under the tip. A fine tooth sits over a coarser fiber pattern.
 #[inline(always)]
-pub(super) fn paper(x: i32, y: i32) -> f64 {
-    fn noise(x: i32, y: i32) -> f64 {
-        let seed = (x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663);
-        let value = (seed ^ (seed >> 11)).wrapping_mul(2654435761);
-        f64::from(value >> 24) / 255.
-    }
-    0.64 * noise(x, y) + 0.26 * noise(x >> 1, y >> 1) + 0.10 * noise((x + y) >> 2, y >> 1)
+fn cell_hash(x: i32, y: i32) -> f64 {
+    let seed = (x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663);
+    let value = (seed ^ (seed >> 11)).wrapping_mul(2654435761);
+    f64::from(value >> 24) * (1. / 255.)
+}
+
+/// Bilinear smoothstep value noise on a `1 << shift` pixel lattice.
+#[inline(always)]
+fn smooth_noise(x: i32, y: i32, shift: u32) -> f64 {
+    let mask = (1i32 << shift) - 1;
+    let inv = 1. / f64::from(1u32 << shift);
+    let gx = x >> shift;
+    let gy = y >> shift;
+    let fx = f64::from(x & mask) * inv;
+    let fy = f64::from(y & mask) * inv;
+    let ux = fx * fx * (3. - 2. * fx);
+    let uy = fy * fy * (3. - 2. * fy);
+    let n00 = cell_hash(gx, gy);
+    let n10 = cell_hash(gx + 1, gy);
+    let n01 = cell_hash(gx, gy + 1);
+    let n11 = cell_hash(gx + 1, gy + 1);
+    let top = n00 + (n10 - n00) * ux;
+    let bot = n01 + (n11 - n01) * ux;
+    top + (bot - top) * uy
+}
+
+/// Continuous paper heightmap in `[0.0, 1.0]` (`1.0` = raised peak, `0.0` = valley).
+/// Combines smooth organic paper bumps (4 px and 2 px) with subtle micro-tooth.
+#[inline(always)]
+pub(super) fn paper_height(x: i32, y: i32) -> f64 {
+    let raw = 0.50 * smooth_noise(x, y, 2)
+        + 0.32 * smooth_noise(x + 17, y - 11, 1)
+        + 0.18 * cell_hash(x, y);
+    ((raw - 0.18) * (1. / 0.64)).clamp(0., 1.)
+}
+
+/// Coarser cold-press heightmap (8 px, 4 px, 2 px) for chalk and pastel media.
+#[inline(always)]
+fn pastel_height(x: i32, y: i32) -> f64 {
+    let raw = 0.42 * smooth_noise(x, y, 3)
+        + 0.38 * smooth_noise(x + 17, y - 11, 2)
+        + 0.20 * smooth_noise(x - 7, y + 23, 1);
+    ((raw - 0.18) * (1. / 0.64)).clamp(0., 1.)
 }
 
 fn dab_hash(seed: u32) -> f64 {
@@ -60,9 +95,7 @@ struct Stamp {
     isotropic_circle: bool,
     gain: f64,
     grain_scale: f64,
-    pencil_contact: f64,
-    pencil_density: f64,
-    pastel_contact: f64,
+    contact_reach: f64,
     dither: bool,
 }
 
@@ -133,23 +166,20 @@ const SIZE_PRESSURE_GAMMA: f64 = 1.25;
 const NIB_PRESSURE_GAMMA: f64 = 1.50;
 const MIN_RADIUS_PX: f64 = 0.4;
 
-// Paper grain contact response for dry media (graphite & pastel).
-// At light pressure only the highest paper peaks catch pigment; pressing harder
-// fills deeper into the tooth and lifts overall pigment density.
-const PENCIL_CONTACT_BASE: f64 = 0.38;
-const PENCIL_CONTACT_PRESSURE_GAIN: f64 = 1.15;
-const PENCIL_TOOTH_DEPTH: f64 = 1.65;
-const PENCIL_DENSITY_FLOOR: f64 = 0.14;
-const PASTEL_CONTACT_BASE: f64 = 0.40;
-const PASTEL_CONTACT_PRESSURE_GAIN: f64 = 1.10;
-const PASTEL_RELIEF_DEPTH: f64 = 1.85;
+// Physical heightmap contact for dry media (graphite, charcoal and pastel):
+// light pressure grazes raised paper peaks (leaving deep valleys clean), while
+// heavier pressure reaches deeper into the paper tooth.
+const DRY_CONTACT_FLOOR: f64 = 0.20;
+const MAX_TOOTH_DEPTH: f64 = 0.85;
+const TOOTH_TRANSITION: f64 = 0.22;
 
-// Brush geometry and dynamic response tuning constants.
-const TILT_THRESHOLD: f64 = 0.05;
-const TILT_STRETCH_MAX: f64 = 1.45;
-const TILT_SQUEEZE_MAX: f64 = 0.32;
+// Stylus tilt (0 = vertical, 1 = flat) stays a focused upright point through a
+// normal sketching grip (~42° from vertical), then opens smoothly into side shading.
+const TILT_SHADING_START: f64 = 0.46;
+const TILT_STRETCH_MAX: f64 = 1.65;
+const TILT_SQUEEZE_MAX: f64 = 0.30;
 const TILT_SQUEEZE_FLOOR: f64 = 0.45;
-const TILT_SOFTNESS_BOOST: f64 = 0.28;
+const TILT_SOFTNESS_BOOST: f64 = 0.25;
 pub(crate) const FLAT_MAJOR_RATIO: f64 = 0.86;
 pub(crate) const FLAT_MINOR_RATIO: f64 = 0.31;
 pub(crate) const WEDGE_HARD_OFFSET: f64 = 0.28;
@@ -181,25 +211,26 @@ impl Stamp {
         cos: f64,
         sin: f64,
     ) -> Self {
-        let tilt_amount = if brush.tilt_shading > 0 {
-            tilt * f64::from(brush.tilt_shading) / 100.
+        let tilt_amount = if brush.tilt_shading > 0 && tilt > TILT_SHADING_START {
+            let engaged = ((tilt - TILT_SHADING_START) / (1. - TILT_SHADING_START)).clamp(0., 1.);
+            let smooth = engaged * engaged * (3. - 2. * engaged);
+            smooth * f64::from(brush.tilt_shading) / 100.
         } else {
             0.
         };
-        let tilt_stretch = if brush.tilt_shading > 0 && tilt > TILT_THRESHOLD {
+        let tilt_stretch = if tilt_amount > 0. {
             1. + TILT_STRETCH_MAX * tilt_amount
         } else {
             1.
         };
         let roundness = (f64::from(brush.roundness) / 100.).clamp(0.15, 1.);
         let oriented = matches!(brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge);
-        let (inv_ex, inv_ey, isotropic_circle) = if tilt_amount > 0.02 {
-            let stretch = 1. + TILT_STRETCH_MAX * tilt_amount;
+        let (inv_ex, inv_ey, isotropic_circle) = if tilt_amount > 0. {
             let squeeze = (1. - TILT_SQUEEZE_MAX * tilt_amount).max(TILT_SQUEEZE_FLOOR);
             let minor = if oriented {
-                stretch
+                tilt_stretch
             } else {
-                stretch * roundness
+                tilt_stretch * roundness
             };
             (minor.recip(), squeeze.recip(), false)
         } else if !oriented && roundness < 1. {
@@ -215,13 +246,16 @@ impl Stamp {
             f64::from(brush.opacity) * 2.55
         };
         let mut gain = scale * brush.opacity_factor(pressure);
-        if tilt_amount > 0.02 {
-            gain *= 1. - 0.42 * tilt_amount;
+        if tilt_amount > 0. {
+            gain *= 1. - 0.35 * tilt_amount;
         }
         if brush.velocity_taper > 0 && brush.grain > 0 && velocity > 0. {
             let speed = (velocity / VELOCITY_REFERENCE_PX_MS).clamp(0., 1.);
             gain *= 1. - 0.32 * speed * f64::from(brush.velocity_taper) / 100.;
         }
+        // Tilting a pencil spreads force over a wider lead face, exposing more paper tooth.
+        let contact_reach =
+            (DRY_CONTACT_FLOOR + (1. - DRY_CONTACT_FLOOR) * pressure) * (1. - 0.35 * tilt_amount);
         Self {
             brush,
             radius,
@@ -240,9 +274,7 @@ impl Stamp {
             isotropic_circle,
             gain,
             grain_scale: f64::from(brush.grain) / 100.,
-            pencil_contact: PENCIL_CONTACT_BASE + PENCIL_CONTACT_PRESSURE_GAIN * pressure,
-            pencil_density: PENCIL_DENSITY_FLOOR + (1. - PENCIL_DENSITY_FLOOR) * pressure,
-            pastel_contact: PASTEL_CONTACT_BASE + PASTEL_CONTACT_PRESSURE_GAIN * pressure,
+            contact_reach,
             dither: brush.hardness < 80
                 || matches!(brush.tip, Tip::Air | Tip::Wash | Tip::Blender | Tip::Wedge),
         }
@@ -251,7 +283,7 @@ impl Stamp {
     fn is_isotropic(&self) -> bool {
         !matches!(self.brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge)
             && self.brush.roundness >= 100
-            && !(self.brush.tilt_shading > 0 && self.tilt > TILT_THRESHOLD)
+            && !(self.brush.tilt_shading > 0 && self.tilt > TILT_SHADING_START)
     }
 
     #[inline(always)]
@@ -334,23 +366,21 @@ impl Stamp {
         }
 
         if b.grain > 0 {
-            let tooth = paper(x, y);
-            let texture = if b.tip == Tip::Pencil {
-                let fibers = paper((2 * x + y).div_euclid(7), y - x.div_euclid(3));
-                let tooth = 0.74 * tooth + 0.26 * fibers;
-                let contact = (self.pencil_contact - tooth * PENCIL_TOOTH_DEPTH).clamp(0., 1.);
-                contact * self.pencil_density
-            } else if b.tip == Tip::Pastel {
-                // Scattered pigment on rough paper. Keep all noise in page coordinates.
-                let clusters = paper(x.div_euclid(4), y.div_euclid(3));
-                let drag = paper((x + y).div_euclid(8), (x - y).div_euclid(2));
-                let relief = 0.43 * tooth + 0.34 * clusters + 0.23 * drag;
-                let contact = (self.pastel_contact - relief * PASTEL_RELIEF_DEPTH).clamp(0., 1.);
-                contact * contact * (3. - 2. * contact)
+            let height = if b.tip == Tip::Pastel {
+                pastel_height(x, y)
             } else {
-                1. - tooth
+                paper_height(x, y)
             };
-            k *= 1. - (1. - texture) * self.grain_scale;
+            if matches!(b.tip, Tip::Pencil | Tip::Pastel) {
+                // Graphite and pastel only transfer where local pressure reaches past
+                // the paper valley depth, naturally breaking up light touches and edges.
+                let depth = (1. - height) * self.grain_scale * MAX_TOOTH_DEPTH;
+                let reach = k * self.contact_reach;
+                let contact = ((reach - depth) * (1. / TOOTH_TRANSITION)).clamp(0., 1.);
+                k *= contact;
+            } else {
+                k *= 1. - (1. - height) * self.grain_scale;
+            }
         }
 
         let raw = k * self.gain;
@@ -711,10 +741,38 @@ mod tests {
         };
         assert!(brush.radius(1., 2.2) < brush.radius(1., 0.) * 0.55);
         let upright = Stamp::new(brush, 20., 1., 0., 0., 1., 0.);
+        let normal_grip = Stamp::new(brush, 20., 1., 0.35, 0., 1., 0.);
         let tilted = Stamp::new(brush, 20., 1., 0.9, 0., 1., 0.);
-        // Along the azimuth axis (x = 30), upright misses while tilted covers.
+        // Upright and normal sketching grips (~32° tilt) stay focused; flat side-tilt stretches.
         assert_eq!(upright.coverage(30., 0., 30, 0), 0);
+        assert_eq!(normal_grip.coverage(30., 0., 30, 0), 0);
         assert!(tilted.coverage(30., 0., 30, 0) > 0);
+    }
+
+    #[test]
+    fn pencil_heightmap_leaves_clean_valleys_at_light_pressure_and_fills_under_firm_pressure() {
+        let pencil = crate::brush::Shelf::default().active().brush;
+        let light = Stamp::new(pencil, 20., 0.12, 0., 0., 1., 0.);
+        let firm = Stamp::new(pencil, 20., 1.0, 0., 0., 1., 0.);
+        let mut light_hits = 0usize;
+        let mut light_valleys = 0usize;
+        let mut firm_hits = 0usize;
+        for y in -10..10 {
+            for x in -10..10 {
+                if light.coverage(f64::from(x), f64::from(y), x, y) > 0 {
+                    light_hits += 1;
+                } else {
+                    light_valleys += 1;
+                }
+                if firm.coverage(f64::from(x), f64::from(y), x, y) > 0 {
+                    firm_hits += 1;
+                }
+            }
+        }
+        // Light pressure grazes paper peaks while leaving genuine zero-alpha valleys.
+        assert!(light_hits > 20 && light_valleys > 20);
+        // Firm pressure pushes graphite deeper into the tooth than light pressure.
+        assert!(firm_hits > light_hits);
     }
 
     #[test]

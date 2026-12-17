@@ -105,13 +105,13 @@ const PRESETS: [Preset; 29] = {
     [
         // Pencils
         Preset {
-            opacity: 85,
-            hardness: 62,
-            size_pressure: 78,
-            grain: 68,
-            smoothing: 12,
-            flow: 52,
-            opacity_pressure: 82,
+            opacity: 90,
+            hardness: 78,
+            size_pressure: 86,
+            grain: 72,
+            smoothing: 10,
+            flow: 100,
+            opacity_pressure: 80,
             tilt_shading: 75,
             velocity_taper: 15,
             ..Preset::new(
@@ -119,7 +119,7 @@ const PRESETS: [Preset; 29] = {
                 "Everyday sketching graphite with paper tooth and tilt side-shading",
                 Pencils,
                 Pencil,
-                8,
+                6,
             )
         },
         // Paint (index 1 kept as Round for predictable quick-slot defaults)
@@ -131,13 +131,13 @@ const PRESETS: [Preset; 29] = {
             16,
         ),
         Preset {
-            opacity: 75,
-            hardness: 42,
-            size_pressure: 85,
-            grain: 72,
+            opacity: 82,
+            hardness: 54,
+            size_pressure: 82,
+            grain: 76,
             smoothing: 8,
-            flow: 42,
-            opacity_pressure: 86,
+            flow: 58,
+            opacity_pressure: 84,
             tilt_shading: 85,
             velocity_taper: 10,
             ..Preset::new(
@@ -145,7 +145,7 @@ const PRESETS: [Preset; 29] = {
                 "Broad 6B-style shading pencil for soft tonal studies and tilt shading",
                 Pencils,
                 Pencil,
-                20,
+                18,
             )
         },
         // Ink
