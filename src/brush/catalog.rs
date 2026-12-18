@@ -33,6 +33,7 @@ struct Preset {
     velocity_taper: u8,
     scatter: u8,
     jitter: u8,
+    roundness: u8,
     edge_pool: u8,
 }
 
@@ -62,6 +63,7 @@ impl Preset {
             velocity_taper: 0,
             scatter: 0,
             jitter: 0,
+            roundness: 100,
             edge_pool: 0,
         }
     }
@@ -86,6 +88,7 @@ impl Preset {
             velocity_taper: self.velocity_taper,
             scatter: self.scatter,
             jitter: self.jitter,
+            roundness: self.roundness,
             edge_pool: self.edge_pool,
             smoothing: self.smoothing,
             quality,
@@ -106,14 +109,16 @@ const PRESETS: [Preset; 29] = {
         // Pencils
         Preset {
             opacity: 90,
-            hardness: 78,
+            hardness: 68,
             size_pressure: 86,
-            grain: 72,
+            grain: 58,
             smoothing: 10,
-            flow: 100,
+            flow: 30,
             opacity_pressure: 80,
             tilt_shading: 75,
             velocity_taper: 15,
+            scatter: 3,
+            roundness: 94,
             ..Preset::new(
                 "Pencil",
                 "Everyday sketching graphite with paper tooth and tilt side-shading",

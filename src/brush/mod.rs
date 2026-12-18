@@ -12,8 +12,8 @@ pub use catalog::Category;
 pub(crate) use ribbon::Ribbon;
 pub use shelf::{Recipe, Shelf};
 pub(crate) use stamp::{
-    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Neighbors, SpanStep, WEDGE_ALONG_RATIO,
-    WEDGE_HARD_OFFSET, jitter_ink,
+    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Neighbors, PreviousStamp, SpanStep,
+    WEDGE_ALONG_RATIO, WEDGE_HARD_OFFSET, jitter_ink, tilt_shading_amount, tilt_shading_axes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

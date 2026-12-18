@@ -10,6 +10,7 @@ use xilem::masonry::imaging::{PaintSink, Painter};
 use crate::app::widgets::handles::Handles;
 use crate::brush::{
     BRISTLES, Brush, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Tip, WEDGE_ALONG_RATIO, WEDGE_HARD_OFFSET,
+    tilt_shading_amount, tilt_shading_axes,
 };
 
 // Keep ultra-fine tips legible even when zoomed far out (and with the OS
@@ -118,11 +119,7 @@ impl PointerCursor {
                 let angle =
                     outline
                         .fixed_angle
-                        .unwrap_or(if tilt > 0.08 && outline.tilt_shading > 0. {
-                            azimuth
-                        } else {
-                            travel_angle
-                        });
+                        .unwrap_or(if tilt > 0.08 { azimuth } else { travel_angle });
                 draw_tip_outline(painter, center, outline, angle, tilt, Color::WHITE, 1.15);
             }
             Self::Eraser {
@@ -181,7 +178,8 @@ pub fn draw_tip_outline<S: PaintSink + ?Sized>(
             .draw();
     };
 
-    let use_shape = outline.shape_mode && outline.radius >= DETAIL_SHAPE_MIN_RADIUS;
+    let use_shape = outline.shape_mode
+        && (outline.radius >= DETAIL_SHAPE_MIN_RADIUS || outline.tip == Tip::Pencil);
     let xf = Affine::translate(center.to_vec2()) * Affine::rotate(angle);
 
     if use_shape {
@@ -277,13 +275,10 @@ fn draw_round_or_ellipse<S: PaintSink + ?Sized>(
     outer: Color,
     inner: Color,
 ) {
-    let tilt_amount = if outline.tilt_shading > 0. && tilt > 0.05 {
-        tilt * outline.tilt_shading
-    } else {
-        0.
-    };
-    let rx = (r * outline.roundness * (1. + 1.45 * tilt_amount)).max(2.0);
-    let ry = (r * (1. - 0.32 * tilt_amount).max(0.45)).max(2.0);
+    let amount = tilt_shading_amount(tilt, outline.tilt_shading);
+    let axes = tilt_shading_axes(amount);
+    let rx = (r * outline.roundness * axes.x).max(2.0);
+    let ry = (r * axes.y).max(2.0);
     if (rx - ry).abs() < 0.35 {
         let ring = Circle::new(center, rx);
         painter.stroke(ring, outer_stroke, outer).draw();

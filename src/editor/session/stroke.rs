@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use xilem::kurbo::{Point, Vec2};
 
 use crate::{
-    brush::{Brush, Neighbors, Ribbon, Sample, SpanStep, Tip, jitter_ink, over},
+    brush::{Brush, Neighbors, PreviousStamp, Ribbon, Sample, SpanStep, Tip, jitter_ink, over},
     document::{Document, EDGE, Layer, LayerId, MAX_TILES, TILE_BYTES, TileKey},
     editor::{MAX_SEGMENT_PX, Selection},
 };
@@ -227,7 +227,7 @@ pub(super) struct Stroke {
     heading: Option<Vec2>,
     dab_counter: u32,
     spacing_carry: f64,
-    last_stamped: Option<(Point, f64)>,
+    last_stamped: Option<PreviousStamp>,
     pickup: Option<[f64; 4]>,
     ribbon: Ribbon,
     before: Patch,
@@ -903,6 +903,39 @@ mod tests {
             medium > light + 25 && firm > medium + 25,
             "pressure should ramp smoothly: light={light}, medium={medium}, firm={firm}"
         );
+    }
+
+    #[test]
+    fn pencil_builds_graphite_on_the_same_pixel_without_lifting() {
+        let pencil = crate::brush::Shelf::default().active().brush;
+        let mut doc = Document::new("Graphite".into(), 128, 128).unwrap();
+        let id = doc.layers[0].id;
+        let pressure = 0.65;
+        let mut stroke = Stroke::new(id, pencil, doc.tile_count(), None);
+        stroke
+            .paint(&mut doc, Sample::at((64., 64.).into(), pressure))
+            .unwrap();
+
+        let mut strongest = (64, 64, 0);
+        for y in 61..68 {
+            for x in 61..68 {
+                let alpha = doc.layers[0].pixel(x, y).unwrap_or_default()[3];
+                if alpha > strongest.2 {
+                    strongest = (x, y, alpha);
+                }
+            }
+        }
+        let (x, y, first) = strongest;
+        let ceiling = pencil.pressure_alpha_ceiling(pressure);
+        assert!(first > 0 && first < ceiling);
+        for step in 0..12 {
+            let x = if step % 2 == 0 { 65. } else { 64. };
+            stroke
+                .paint(&mut doc, Sample::at((x, 64.).into(), pressure))
+                .unwrap();
+        }
+        let built = doc.layers[0].pixel(x, y).unwrap()[3];
+        assert!(built > first && built <= ceiling);
     }
 
     #[test]

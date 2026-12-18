@@ -6,7 +6,7 @@ use xilem::kurbo::{Point, Rect, Vec2};
 
 use crate::config::TOOL_DIAMETER;
 
-use super::{Brush, Quality, Sample, Tip};
+use super::{Brush, Quality, Sample, Tip, lerp_angle};
 
 #[inline(always)]
 fn cell_hash(x: i32, y: i32) -> f64 {
@@ -45,6 +45,22 @@ pub(super) fn paper_height(x: i32, y: i32) -> f64 {
     ((raw - 0.18) * (1. / 0.64)).clamp(0., 1.)
 }
 
+/// Fine graphite tooth for small tips, blending into the broader paper texture
+/// as the nominal brush diameter grows. The pattern stays fixed on the paper.
+#[inline(always)]
+fn pencil_height(x: i32, y: i32, fine_mix: f64) -> f64 {
+    if fine_mix == 0. {
+        return paper_height(x, y);
+    }
+    let raw = 0.28 * smooth_noise(x + 17, y - 11, 1) + 0.72 * cell_hash(x, y);
+    let fine = ((raw - 0.12) * (1. / 0.76)).clamp(0., 1.);
+    if fine_mix == 1. {
+        return fine;
+    }
+    let coarse = paper_height(x, y);
+    coarse + (fine - coarse) * fine_mix
+}
+
 /// Coarser cold-press heightmap (8 px, 4 px, 2 px) for chalk and pastel media.
 #[inline(always)]
 fn pastel_height(x: i32, y: i32) -> f64 {
@@ -81,7 +97,6 @@ struct Stamp {
     brush: Brush,
     radius: f64,
     pressure: f64,
-    tilt: f64,
     cos: f64,
     sin: f64,
     outer_r: f64,
@@ -95,8 +110,19 @@ struct Stamp {
     isotropic_circle: bool,
     gain: f64,
     grain_scale: f64,
+    fine_tooth: f64,
     contact_reach: f64,
     dither: bool,
+}
+
+/// Coverage parameters of the previous isotropic dab, used to establish when
+/// the nearest-center and covered-interior optimizations are valid.
+#[derive(Clone, Copy)]
+pub(crate) struct PreviousStamp {
+    center: Point,
+    radius: f64,
+    pressure: f64,
+    gain: f64,
 }
 
 /// A streamed stamp can rely on the previous solid core. Inside a packet,
@@ -172,6 +198,10 @@ const MIN_RADIUS_PX: f64 = 0.4;
 const DRY_CONTACT_FLOOR: f64 = 0.20;
 const MAX_TOOTH_DEPTH: f64 = 0.85;
 const TOOTH_TRANSITION: f64 = 0.22;
+const PENCIL_TOOTH_TRANSITION: f64 = 0.32;
+const FINE_TOOTH_DIAMETER: f64 = 8.;
+const COARSE_TOOTH_DIAMETER: f64 = 24.;
+const PENCIL_SPACING_RADIUS_FRACTION: f64 = 0.20;
 
 // Stylus tilt (0 = vertical, 1 = flat) stays a focused upright point through a
 // normal sketching grip (~42° from vertical), then opens smoothly into side shading.
@@ -187,6 +217,24 @@ pub(crate) const WEDGE_ALONG_RATIO: f64 = 0.62;
 const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
 const VELOCITY_TAPER_MAX: f64 = 0.55;
 const SCATTER_RADIUS_RATIO: f64 = 0.75;
+
+fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+pub(crate) fn tilt_shading_amount(tilt: f64, strength: f64) -> f64 {
+    let engaged = (tilt - TILT_SHADING_START) / (1. - TILT_SHADING_START);
+    smoothstep(engaged) * strength.clamp(0., 1.)
+}
+
+/// Scale along and across the stylus azimuth, shared by stamps and cursors.
+pub(crate) fn tilt_shading_axes(amount: f64) -> Vec2 {
+    Vec2::new(
+        1. + TILT_STRETCH_MAX * amount,
+        (1. - TILT_SQUEEZE_MAX * amount).max(TILT_SQUEEZE_FLOOR),
+    )
+}
 
 // Seeded bristle offsets, relative half-widths and intensities across a bristle brush.
 pub(crate) const BRISTLES: [(f64, f64, f64); 9] = [
@@ -211,33 +259,12 @@ impl Stamp {
         cos: f64,
         sin: f64,
     ) -> Self {
-        let tilt_amount = if brush.tilt_shading > 0 && tilt > TILT_SHADING_START {
-            let engaged = ((tilt - TILT_SHADING_START) / (1. - TILT_SHADING_START)).clamp(0., 1.);
-            let smooth = engaged * engaged * (3. - 2. * engaged);
-            smooth * f64::from(brush.tilt_shading) / 100.
-        } else {
-            0.
-        };
-        let tilt_stretch = if tilt_amount > 0. {
-            1. + TILT_STRETCH_MAX * tilt_amount
-        } else {
-            1.
-        };
+        let tilt_amount = tilt_shading_amount(tilt, f64::from(brush.tilt_shading) / 100.);
+        let axes = tilt_shading_axes(tilt_amount);
         let roundness = (f64::from(brush.roundness) / 100.).clamp(0.15, 1.);
         let oriented = matches!(brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge);
-        let (inv_ex, inv_ey, isotropic_circle) = if tilt_amount > 0. {
-            let squeeze = (1. - TILT_SQUEEZE_MAX * tilt_amount).max(TILT_SQUEEZE_FLOOR);
-            let minor = if oriented {
-                tilt_stretch
-            } else {
-                tilt_stretch * roundness
-            };
-            (minor.recip(), squeeze.recip(), false)
-        } else if !oriented && roundness < 1. {
-            (roundness.recip(), 1., false)
-        } else {
-            (1., 1., !oriented)
-        };
+        let scale_x = if oriented { axes.x } else { axes.x * roundness };
+        let isotropic_circle = !oriented && roundness == 1. && tilt_amount == 0.;
         let softness = (1. - f64::from(brush.hardness) / 100. + tilt_amount * TILT_SOFTNESS_BOOST)
             .clamp(0., 1.);
         let scale = if brush.flow < 100 && !brush.is_wet() {
@@ -260,30 +287,43 @@ impl Stamp {
             brush,
             radius,
             pressure,
-            tilt,
             cos,
             sin,
-            outer_r: radius * tilt_stretch + 0.5,
+            outer_r: radius * axes.x + 0.5,
             outer_r2: (radius + 0.5) * (radius + 0.5),
             inv_r2: (radius * radius).max(1e-9).recip(),
             roundness,
             softness,
             inv_soft_denom: (1. + radius * softness).recip(),
-            inv_ex,
-            inv_ey,
+            inv_ex: scale_x.recip(),
+            inv_ey: axes.y.recip(),
             isotropic_circle,
             gain,
             grain_scale: f64::from(brush.grain) / 100.,
+            fine_tooth: ((COARSE_TOOTH_DIAMETER - f64::from(brush.diameter))
+                / (COARSE_TOOTH_DIAMETER - FINE_TOOTH_DIAMETER))
+                .clamp(0., 1.),
             contact_reach,
             dither: brush.hardness < 80
                 || matches!(brush.tip, Tip::Air | Tip::Wash | Tip::Blender | Tip::Wedge),
         }
     }
 
-    fn is_isotropic(&self) -> bool {
-        !matches!(self.brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge)
-            && self.brush.roundness >= 100
-            && !(self.brush.tilt_shading > 0 && self.tilt > TILT_SHADING_START)
+    fn matching_previous_center(&self, previous: PreviousStamp) -> Option<Point> {
+        (self.isotropic_circle
+            && previous.pressure == self.pressure
+            && previous.radius == self.radius
+            && previous.gain == self.gain)
+            .then_some(previous.center)
+    }
+
+    fn previous_stamp(&self, center: Point) -> Option<PreviousStamp> {
+        self.isotropic_circle.then_some(PreviousStamp {
+            center,
+            radius: self.radius,
+            pressure: self.pressure,
+            gain: self.gain,
+        })
     }
 
     #[inline(always)]
@@ -366,17 +406,23 @@ impl Stamp {
         }
 
         if b.grain > 0 {
-            let height = if b.tip == Tip::Pastel {
-                pastel_height(x, y)
-            } else {
-                paper_height(x, y)
+            let height = match b.tip {
+                Tip::Pencil => pencil_height(x, y, self.fine_tooth),
+                Tip::Pastel => pastel_height(x, y),
+                _ => paper_height(x, y),
             };
             if matches!(b.tip, Tip::Pencil | Tip::Pastel) {
                 // Graphite and pastel only transfer where local pressure reaches past
                 // the paper valley depth, naturally breaking up light touches and edges.
                 let depth = (1. - height) * self.grain_scale * MAX_TOOTH_DEPTH;
                 let reach = k * self.contact_reach;
-                let contact = ((reach - depth) * (1. / TOOTH_TRANSITION)).clamp(0., 1.);
+                let contact = if b.tip == Tip::Pencil {
+                    // A gradual contact band preserves faint deposits around the
+                    // edge of paper valleys while deep valleys remain clean.
+                    smoothstep((reach - depth) / PENCIL_TOOTH_TRANSITION + 0.5)
+                } else {
+                    ((reach - depth) * (1. / TOOTH_TRANSITION)).clamp(0., 1.)
+                };
                 k *= contact;
             } else {
                 k *= 1. - (1. - height) * self.grain_scale;
@@ -414,7 +460,7 @@ impl Stamp {
         let bottom = ((point.y + outer).ceil() as i32).min(bounds.y1 as i32);
         // Accommodate tilt-stretched diameters up to 2.5x TOOL_DIAMETER.
         let mut row = [0; *TOOL_DIAMETER.end() as usize * 3 + 4];
-        let isotropic = self.is_isotropic() && !self.brush.uses_flow() && self.brush.scatter == 0;
+        let isotropic = self.isotropic_circle && !self.brush.uses_flow() && self.brush.scatter == 0;
         let core = self.radius * f64::from(self.brush.hardness) / 100. - 0.5;
         let radial = previous.filter(|_| isotropic);
         let bisector = radial.map(|p| Bisector::between(p, point));
@@ -426,6 +472,20 @@ impl Stamp {
             Neighbors::Packet { next } => {
                 let split = next
                     .filter(|s| s.pressure == self.pressure && isotropic)
+                    .filter(|s| {
+                        let next_stamp = Stamp::new(
+                            self.brush,
+                            self.brush.radius(s.pressure, s.velocity),
+                            s.pressure,
+                            s.tilt,
+                            s.velocity,
+                            self.cos,
+                            self.sin,
+                        );
+                        next_stamp.isotropic_circle
+                            && next_stamp.radius == self.radius
+                            && next_stamp.gain == self.gain
+                    })
                     .map(|s| Bisector::between(s.position, point));
                 (None, split)
             }
@@ -525,7 +585,7 @@ impl Brush {
         heading: &mut Option<Vec2>,
         dab_counter: &mut u32,
         spacing_carry: &mut f64,
-        last_stamped: &mut Option<(Point, f64)>,
+        last_stamped: &mut Option<PreviousStamp>,
         mut emit: impl FnMut(SpanStep<'_>),
     ) {
         let first_contact = from.is_none();
@@ -554,7 +614,9 @@ impl Brush {
         let min_r = self
             .radius(from.pressure, from.velocity)
             .min(self.radius(to.pressure, to.velocity));
-        let spacing = if self.is_wet() || self.flow < 100 || self.tip == Tip::Wedge {
+        let spacing = if self.tip == Tip::Pencil {
+            spacing.min(PENCIL_SPACING_RADIUS_FRACTION)
+        } else if self.is_wet() || self.flow < 100 || self.tip == Tip::Wedge {
             if min_r >= 24. {
                 spacing.min(0.28)
             } else {
@@ -577,7 +639,7 @@ impl Brush {
             let azimuth = if self.angle > 0 {
                 base_angle
             } else if tilt > 0.08 {
-                from.azimuth + (to.azimuth - from.azimuth) * t
+                lerp_angle(from.azimuth, to.azimuth, t)
             } else {
                 base_angle
             };
@@ -606,9 +668,8 @@ impl Brush {
                 pressure,
                 seed,
             }));
-            let prev_pos = last_stamped
-                .filter(|&(_, prev_p)| (prev_p - pressure).abs() < 1e-9)
-                .map(|(p, _)| p);
+            let prev_pos =
+                last_stamped.and_then(|previous| stamp.matching_previous_center(previous));
             stamp.rows(
                 point,
                 prev_pos,
@@ -618,7 +679,7 @@ impl Brush {
                     emit(SpanStep::Row { y, x, alpha });
                 },
             );
-            *last_stamped = Some((point, pressure));
+            *last_stamped = stamp.previous_stamp(point);
         };
 
         if first_contact {
@@ -634,17 +695,15 @@ impl Brush {
         }
         // Carry sub-interval micro-moves across high-frequency stylus events so
         // large brushes don't stamp 10–15x denser than their own spacing.
-        let total = *spacing_carry + distance;
+        // A narrower tip can make the old carry exceed the new interval.
+        // Start at the current segment's origin at most once in that case.
+        let carry = (*spacing_carry).min(interval);
+        let total = carry + distance;
         if total < interval {
-            if (to.pressure - from.pressure).abs() > 0.15 {
-                *spacing_carry = 0.;
-                stamp_at(1.);
-            } else {
-                *spacing_carry = total;
-            }
+            *spacing_carry = total;
             return;
         }
-        let mut traveled = interval - *spacing_carry;
+        let mut traveled = interval - carry;
         while traveled <= distance + 1e-6 {
             stamp_at((traveled / distance).clamp(0., 1.));
             traveled += interval;
@@ -676,39 +735,37 @@ mod tests {
                 hardness: 88,
                 opacity: 70,
                 grain: 60,
+                velocity_taper: 80,
                 ..Brush::default()
             };
             let mut reference = vec![0u8; 128 * 128];
             let mut actual = reference.clone();
             let mut previous = None;
             let (sin, cos) = FRAC_PI_4.sin_cos();
-            for (x, y, p) in [
-                (-40., -51., 1.),
-                (-37.5, -48., 1.),
-                (-23., -37., 1.),
-                (-23., -37., 0.4),
-                (-10., -33., 0.4),
-                (13., -29., 0.4),
-                (46., 48., 1.),
-                (53., 54., 1.),
-                (53., 52.7, 1.),
-                (53., 56., 1.),
-                (48., 56., 1.),
-                (47.97, 55.99, 1.),
-                (16., 29., 1.),
+            for (x, y, p, velocity) in [
+                (-40., -51., 1., 2.2),
+                (-37.5, -48., 1., 0.),
+                (-23., -37., 1., 0.),
+                (-23., -37., 0.4, 0.),
+                (-10., -33., 0.4, 0.5),
+                (13., -29., 0.4, 0.5),
+                (46., 48., 1., 0.),
+                (53., 54., 1., 2.),
+                (53., 52.7, 1., 2.),
+                (53., 56., 1., 0.),
+                (48., 56., 1., 0.),
+                (47.97, 55.99, 1., 0.),
+                (16., 29., 1., 0.),
             ] {
                 let point = Point::new(x, y);
-                let stamp = Stamp::new(brush, brush.radius(p, 0.), p, 0., 0., cos, sin);
-                let current = Sample::at(point, p);
+                let stamp = Stamp::new(brush, brush.radius(p, velocity), p, 0., velocity, cos, sin);
                 let add = |mask: &mut [u8], y: i32, x: i32, values: &[u8]| {
                     let start = ((y + 64) * 128 + x + 64) as usize;
                     for (dst, &src) in mask[start..].iter_mut().zip(values) {
                         *dst = (*dst).max(src);
                     }
                 };
-                let last = previous
-                    .filter(|s: &Sample| s.pressure == p)
-                    .map(|s| s.position);
+                let last = previous.and_then(|previous| stamp.matching_previous_center(previous));
                 stamp.rows(point, last, Neighbors::Stream, bounds, &mut |y, x, v| {
                     add(&mut actual, y, x, v)
                 });
@@ -724,9 +781,115 @@ mod tests {
                         reference[i] = reference[i].max(a);
                     }
                 }
-                previous = Some(current);
+                previous = stamp.previous_stamp(point);
             }
             assert_eq!(actual, reference, "tip {tip:?}");
+        }
+    }
+
+    #[test]
+    fn pressure_changes_respect_dab_spacing() {
+        let count_dabs = |brush: Brush, samples: &[Sample]| {
+            let mut from = None;
+            let mut heading = None;
+            let mut counter = 0;
+            let mut carry = 0.;
+            let mut previous = None;
+            for &to in samples {
+                brush.spans(
+                    from,
+                    to,
+                    Neighbors::Stream,
+                    Rect::ZERO,
+                    &mut heading,
+                    &mut counter,
+                    &mut carry,
+                    &mut previous,
+                    |_| {},
+                );
+                from = Some(to);
+            }
+            counter
+        };
+        let brush = Brush {
+            diameter: 100,
+            sensitivity: 0,
+            ..Brush::default()
+        };
+        let samples: Vec<_> = (0..=12)
+            .map(|x| {
+                Sample::at(
+                    Point::new(f64::from(x), 0.),
+                    if x % 2 == 0 { 0.2 } else { 0.8 },
+                )
+            })
+            .collect();
+        assert_eq!(count_dabs(brush, &samples), 1);
+
+        // The carry from a wide tip cannot cause a cluster of stamps at the
+        // beginning of a segment when the tip's radius drops abruptly.
+        let brush = Brush {
+            sensitivity: 100,
+            ..brush
+        };
+        let samples = [
+            Sample::at(Point::ORIGIN, 1.),
+            Sample::at(Point::new(12., 0.), 1.),
+            Sample::at(Point::new(12.25, 0.), 0.01),
+        ];
+        assert_eq!(count_dabs(brush, &samples), 2);
+    }
+
+    #[test]
+    fn tilted_stamp_interpolation_crosses_the_azimuth_seam_without_spinning() {
+        use std::f64::consts::PI;
+
+        let brush = Brush {
+            tip: Tip::Pencil,
+            diameter: 24,
+            tilt_shading: 100,
+            ..Brush::default()
+        };
+        let from = Sample {
+            azimuth: PI - 0.2,
+            tilt: 0.85,
+            ..Sample::at(Point::new(12., 40.), 1.)
+        };
+        let rows = |azimuth| {
+            let to = Sample {
+                azimuth,
+                position: Point::new(48., 40.),
+                ..from
+            };
+            let mut rows = Vec::new();
+            brush.spans(
+                Some(from),
+                to,
+                Neighbors::Stream,
+                Rect::new(0., 0., 80., 80.),
+                &mut None,
+                &mut 0,
+                &mut 0.,
+                &mut None,
+                |step| {
+                    if let SpanStep::Row { y, x, alpha } = step {
+                        rows.push((y, x, alpha.to_vec()));
+                    }
+                },
+            );
+            rows
+        };
+        let wrapped = rows(-PI + 0.2);
+        let continuous = rows(PI + 0.2);
+        assert_eq!(wrapped.len(), continuous.len());
+        for ((y, x, alpha), (other_y, other_x, other_alpha)) in wrapped.iter().zip(&continuous) {
+            assert_eq!((y, x, alpha.len()), (other_y, other_x, other_alpha.len()));
+            assert!(
+                alpha
+                    .iter()
+                    .zip(other_alpha)
+                    .all(|(a, b)| a.abs_diff(*b) <= 1)
+            );
         }
     }
 
