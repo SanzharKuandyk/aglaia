@@ -9,7 +9,8 @@ use xilem::kurbo::Point;
 use crate::{
     config::HistoryPolicy,
     document::{
-        Blend, Document, Frame, Layer, LayerContent, LayerId, Placement, TILE_BYTES, Tile, TileKey,
+        Blend, Document, Frame, Layer, LayerContent, LayerId, Placement, Resolution, TILE_BYTES,
+        Tile, TileKey,
     },
 };
 
@@ -35,7 +36,7 @@ pub(super) enum Change {
     Clip(LayerId),
     Blend(LayerId, Blend),
     Path(LayerId, PathEdit),
-    Frame(Frame, u32, u32),
+    Frame(Frame, u32, u32, Resolution),
     Opacity(LayerId, u8),
     Rename(LayerId, String),
     Layer {
@@ -114,10 +115,11 @@ impl Change {
                 edit.exchange(doc.layer_mut(*id));
                 *active = *id
             }
-            Self::Frame(frame, w, h) => {
+            Self::Frame(frame, w, h, resolution) => {
                 swap(frame, &mut doc.frame);
                 swap(w, &mut doc.width);
                 swap(h, &mut doc.height);
+                swap(resolution, &mut doc.resolution);
             }
             Self::Opacity(id, opacity) => swap(opacity, &mut doc.layer_mut(*id).opacity),
             Self::Rename(id, name) => swap(name, &mut doc.layer_mut(*id).name),

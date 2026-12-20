@@ -1,6 +1,6 @@
 use std::{io::ErrorKind, path::PathBuf};
 
-use crate::{config::EditorConfig, workspace::export};
+use crate::{config::EditorConfig, document::Resolution, workspace::export};
 
 use super::{
     App, Command, Document, EditorScreen, Intent, Keymap, Library, Location, Overlay, Page, Reply,
@@ -420,13 +420,23 @@ impl App {
 
     pub(super) fn create(&mut self) {
         let form = &self.form;
+        let resolution = match Resolution::parse(&form.dpi) {
+            Ok(resolution) => resolution,
+            Err(message) => {
+                self.notice = message.into();
+                return;
+            }
+        };
         let doc = Document::new(
             form.name.trim().into(),
             form.width.trim().parse().unwrap_or(0),
             form.height.trim().parse().unwrap_or(0),
         );
         match doc {
-            Ok(doc) => self.install(doc, None),
+            Ok(mut doc) => {
+                doc.resolution = resolution;
+                self.install(doc, None);
+            }
             Err(msg) => self.notice = msg.into(),
         }
     }

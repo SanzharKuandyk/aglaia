@@ -6,6 +6,7 @@ pub struct NewDocumentForm {
     pub name: String,
     pub width: String,
     pub height: String,
+    pub dpi: String,
 }
 
 impl NewDocumentForm {
@@ -22,6 +23,10 @@ impl NewDocumentForm {
             label("Height (px)"),
             text_input(self.height.clone(), |form: &mut Self, text| {
                 form.height = text;
+            }),
+            label("Print resolution (DPI)"),
+            text_input(self.dpi.clone(), |form: &mut Self, text| {
+                form.dpi = text;
             }),
         ))
     }

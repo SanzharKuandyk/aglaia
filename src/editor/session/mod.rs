@@ -3,7 +3,7 @@ use xilem::kurbo::Point;
 use crate::{
     brush::{Brush, Quality, Sample, Tip},
     config::{EditorConfig, TOOL_DIAMETER},
-    document::{Document, Frame, LayerId, MAX_SIDE, WORLD_LIMIT},
+    document::{Document, Frame, LayerId, MAX_SIDE, Resolution, WORLD_LIMIT},
 };
 
 use super::{Selection, Tool};
@@ -474,6 +474,16 @@ impl Session {
     }
 
     pub fn resize(&mut self, frame: Frame, width: u32, height: u32) -> Result<(), &'static str> {
+        self.resize_with_resolution(frame, width, height, self.document.resolution)
+    }
+
+    pub fn resize_with_resolution(
+        &mut self,
+        frame: Frame,
+        width: u32,
+        height: u32,
+        resolution: Resolution,
+    ) -> Result<(), &'static str> {
         if !(1..=MAX_SIDE).contains(&width)
             || !(1..=MAX_SIDE).contains(&height)
             || frame.x.unsigned_abs() > (WORLD_LIMIT as u32 - MAX_SIDE)
@@ -481,15 +491,20 @@ impl Session {
         {
             return Err("Use 1–8192 pixels and a frame within the drawing area");
         }
-        if (frame, width, height)
+        let frame_changed = (frame, width, height)
             != (
                 self.document.frame,
                 self.document.width,
                 self.document.height,
-            )
-        {
-            self.apply("Canvas size", Change::Frame(frame, width, height));
-            self.selection = None;
+            );
+        if frame_changed || resolution != self.document.resolution {
+            self.apply(
+                "Canvas size",
+                Change::Frame(frame, width, height, resolution),
+            );
+            if frame_changed {
+                self.selection = None;
+            }
         }
         Ok(())
     }

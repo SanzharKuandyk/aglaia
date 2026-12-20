@@ -13,7 +13,7 @@ use xilem::{
 use crate::document::{
     Blend, Document, EDGE, Frame, InkPath, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME,
     MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SIDE, MAX_TILES, PlacedImage, Placement,
-    TILE_BYTES, Tile, TileKey, WORLD_LIMIT, image::rgba_len,
+    Resolution, TILE_BYTES, Tile, TileKey, WORLD_LIMIT, image::rgba_len,
 };
 
 const TILED: &[u8; 8] = b"INSOMN03";
@@ -21,6 +21,7 @@ const WITH_REFERENCES: &[u8; 8] = b"INSOMN04";
 const EXTENDED: &[u8; 8] = b"INSOMN05";
 const COMPRESSED: &[u8; 8] = b"INSOMN06";
 const WITH_FOLDERS: &[u8; 8] = b"INSOMN07";
+const WITH_RESOLUTION: &[u8; 8] = b"INSOMN08";
 const VISIBLE: u8 = 1;
 const LOCKED: u8 = 1 << 1;
 const ALPHA_LOCKED: u8 = 1 << 2;
@@ -54,7 +55,9 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             }
         }
     }
-    let has_folders = doc.layers.len() > usize::from(u8::MAX)
+    let has_resolution = doc.resolution != Resolution::DEFAULT;
+    let has_folders = has_resolution
+        || doc.layers.len() > usize::from(u8::MAX)
         || doc
             .layers
             .iter()
@@ -64,7 +67,9 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
         .iter()
         .any(|layer| layer.clipped || !layer.blend.is_legacy());
     let has_references = doc.layers.iter().any(|layer| layer.fill_reference);
-    w.write_all(if has_folders {
+    w.write_all(if has_resolution {
+        WITH_RESOLUTION
+    } else if has_folders {
         WITH_FOLDERS
     } else if use_compressed {
         COMPRESSED
@@ -81,6 +86,9 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
     w.write_all(&doc.frame.x.to_le_bytes())?;
     w.write_all(&doc.frame.y.to_le_bytes())?;
     w.write_all(&[u8::from(doc.frame.infinite)])?;
+    if has_resolution {
+        w.write_all(&doc.resolution.ppi().to_le_bytes())?;
+    }
     name(&mut w, &doc.name)?;
     if has_folders {
         w.write_all(&(doc.layers.len() as u16).to_le_bytes())?;
@@ -192,19 +200,24 @@ fn name(r: &mut impl Read) -> io::Result<String> {
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let version = bytes::<8>(&mut r)?;
     let allowed_flags = match &version {
-        WITH_FOLDERS | COMPRESSED | EXTENDED => TILED_FLAGS | FILL_REFERENCE | CLIPPED,
+        WITH_RESOLUTION | WITH_FOLDERS | COMPRESSED | EXTENDED => {
+            TILED_FLAGS | FILL_REFERENCE | CLIPPED
+        }
         WITH_REFERENCES => TILED_FLAGS | FILL_REFERENCE,
         TILED => TILED_FLAGS,
         b"INSOMN02" | b"INSOMN01" => VISIBLE,
         _ => return Err(invalid()),
     };
-    let with_folders = &version == WITH_FOLDERS;
+    let with_folders = matches!(&version, WITH_FOLDERS | WITH_RESOLUTION);
     let tiled = matches!(
         &version,
-        TILED | WITH_REFERENCES | EXTENDED | COMPRESSED | WITH_FOLDERS
+        TILED | WITH_REFERENCES | EXTENDED | COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION
     );
-    let extended = matches!(&version, EXTENDED | COMPRESSED | WITH_FOLDERS);
-    let compressed = matches!(&version, COMPRESSED | WITH_FOLDERS);
+    let extended = matches!(
+        &version,
+        EXTENDED | COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION
+    );
+    let compressed = matches!(&version, COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION);
     let width = number(&mut r)?;
     let height = number(&mut r)?;
     let frame = if tiled {
@@ -225,7 +238,13 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     } else {
         Frame::default()
     };
+    let resolution = if &version == WITH_RESOLUTION {
+        Resolution::new(number(&mut r)?).map_err(|_| invalid())?
+    } else {
+        Resolution::default()
+    };
     let mut doc = Document::new(name(&mut r)?, width, height).map_err(|_| invalid())?;
+    doc.resolution = resolution;
     doc.frame = frame;
     let count = if with_folders {
         usize::from(u16::from_le_bytes(bytes::<2>(&mut r)?))
@@ -517,8 +536,26 @@ fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerCon
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::editor::Session;
+
+    use super::*;
+
+    #[test]
+    fn resolution_round_trips_and_defaults_for_older_drafts() {
+        let mut doc = Document::new("Print".into(), 160, 100).unwrap();
+        let mut old = Vec::new();
+        encode(&doc, &mut old).unwrap();
+        assert_eq!(decode(&old[..]).unwrap().resolution, Resolution::DEFAULT);
+        doc.resolution = Resolution::new(600).unwrap();
+        let mut bytes = Vec::new();
+        encode(&doc, &mut bytes).unwrap();
+        assert_eq!(&bytes[..8], WITH_RESOLUTION);
+        let restored = decode(&bytes[..]).unwrap();
+        assert_eq!(restored.resolution.ppi(), 600);
+        assert_eq!(restored.frame_rect(), doc.frame_rect());
+        bytes[25..29].copy_from_slice(&0u32.to_le_bytes());
+        assert!(decode(&bytes[..]).is_err());
+    }
 
     #[test]
     fn placed_image_round_trip_export_undo_and_rasterize() {

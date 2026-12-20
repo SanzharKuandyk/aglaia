@@ -10,12 +10,14 @@ mod blend;
 mod composite;
 pub mod image;
 mod layer;
+mod resolution;
 mod vector;
 
 pub use blend::{Blend, BlendGroup};
 pub(crate) use composite::Scanline;
 pub use image::{PlacedImage, Placement};
 pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
+pub use resolution::Resolution;
 pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
 
 pub const MAX_SIDE: u32 = 8192;
@@ -50,6 +52,7 @@ pub struct Document {
     pub(crate) name: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub resolution: Resolution,
     pub frame: Frame,
     pub(crate) layers: Vec<Layer>,
 }
@@ -66,6 +69,7 @@ impl Document {
             name,
             width,
             height,
+            resolution: Resolution::default(),
             frame: Frame::default(),
             layers: vec![Layer::new(LayerId(1))],
         })

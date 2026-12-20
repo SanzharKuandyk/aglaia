@@ -193,23 +193,41 @@ mod tests {
     fn valid_catalog_compiles_in_shelf_order() {
         let source = compile(INPUT).unwrap();
         assert!(source.find("name: \"Pencil\"").unwrap() < source.find("name: \"Round\"").unwrap());
-        assert!(source.contains("diameter: 6,"));
-        let changed = INPUT.replace("diameter = 6\n", "diameter = 12\n");
+        let initial = INPUT
+            .lines()
+            .find(|line| line.starts_with("diameter = "))
+            .unwrap();
+        let changed = if initial.ends_with(" = 12") {
+            "diameter = 16"
+        } else {
+            "diameter = 12"
+        };
+        let changed = INPUT.replacen(initial, changed, 1);
         assert_ne!(compile(&changed).unwrap(), source);
     }
 
     #[test]
     fn rejects_invalid_catalog_values() {
+        for (key, new) in [
+            ("diameter", "diameter = 513"),
+            ("roundness", "roundness = 14"),
+            ("flow", "flow = 0"),
+            ("grain", "grainn = 58"),
+            ("grain", "grain = 58\ngrain = 12"),
+            ("quality", ""),
+        ] {
+            let original = INPUT
+                .lines()
+                .find(|line| line.starts_with(&format!("{key} = ")))
+                .unwrap();
+            let invalid = INPUT.replacen(original, new, 1);
+            assert_ne!(invalid, INPUT);
+            assert!(compile(&invalid).is_err(), "accepted {new}");
+        }
         for (old, new) in [
-            ("diameter = 6\n", "diameter = 513\n"),
-            ("roundness = 94\n", "roundness = 14\n"),
             ("tip = Pencil\n", "tip = Pencil; panic!()\n"),
             ("category = Pencils\n", "category = Custom\n"),
-            ("flow = 30\n", "flow = 0\n"),
-            ("grain = 58\n", "grainn = 58\n"),
-            ("grain = 58\n", "grain = 58\ngrain = 12\n"),
             ("[Soft lead]", "[Pencil]"),
-            ("quality = Balanced\n", ""),
         ] {
             let invalid = INPUT.replacen(old, new, 1);
             assert_ne!(invalid, INPUT);

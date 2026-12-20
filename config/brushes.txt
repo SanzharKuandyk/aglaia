@@ -36,17 +36,14 @@ category = Pencils
 tip = Pencil
 note = Everyday sketching graphite with paper tooth and tilt side-shading
 diameter = 6
-opacity = 90
-hardness = 68
-sensitivity = 86
-grain = 58
+opacity = 84
+hardness = 52
+sensitivity = 52
+grain = 68
 smoothing = 10
-flow = 30
-opacity_pressure = 80
+flow = 24
+opacity_pressure = 88
 tilt_shading = 75
-velocity_taper = 15
-scatter = 3
-roundness = 94
 
 [Round]
 category = Paint

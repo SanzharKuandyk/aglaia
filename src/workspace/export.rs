@@ -9,7 +9,7 @@ use png::ColorType;
 use png::Compression;
 #[cfg(test)]
 use png::Decoder;
-use png::Encoder;
+use png::{Encoder, PixelDimensions, Unit};
 
 use crate::document::{Document, Scanline};
 #[cfg(test)]
@@ -67,6 +67,12 @@ pub(crate) fn png(doc: &Document, transparent: bool, output: impl Write) -> io::
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
     encoder.set_compression(Compression::Fast);
+    let density = doc.resolution.pixels_per_meter();
+    encoder.set_pixel_dims(Some(PixelDimensions {
+        xppu: density,
+        yppu: density,
+        unit: Unit::Meter,
+    }));
     let mut writer = encoder.write_header()?;
     let mut stream = writer.stream_writer()?;
     let mut scanline = Scanline::new(doc.width as usize);
@@ -78,6 +84,26 @@ pub(crate) fn png(doc: &Document, transparent: bool, output: impl Write) -> io::
     stream.finish()?;
     writer.finish()?;
     Ok(())
+}
+
+#[test]
+fn print_resolution_changes_metadata_without_resampling() {
+    use crate::document::Resolution;
+
+    let mut doc = Document::new("Print".into(), 32, 18).unwrap();
+    for dpi in [72, 300, 600] {
+        doc.resolution = Resolution::new(dpi).unwrap();
+        let mut bytes = Vec::new();
+        png(&doc, true, &mut bytes).unwrap();
+        let reader = Decoder::new(io::Cursor::new(bytes)).read_info().unwrap();
+        let info = reader.info();
+        assert_eq!((info.width, info.height), (32, 18));
+        assert_eq!(
+            info.pixel_dims.unwrap().xppu,
+            doc.resolution.pixels_per_meter()
+        );
+        assert_eq!(info.pixel_dims.unwrap().unit, Unit::Meter);
+    }
 }
 
 #[test]

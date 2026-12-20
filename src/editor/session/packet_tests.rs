@@ -70,3 +70,27 @@ fn packet_lookahead_matches_each_individual_sample() {
         }
     }
 }
+#[test]
+fn print_resolution_is_undoable_without_touching_pixels() {
+    use crate::document::Resolution;
+
+    let mut session = Session::new(Document::new("Print".into(), 64, 64).unwrap());
+    session.begin((32., 32.).into()).unwrap();
+    session.finish();
+    let before = session.current_layer().raster().clone();
+    session
+        .resize_with_resolution(
+            session.document.frame,
+            64,
+            64,
+            Resolution::new(600).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(session.document.resolution.ppi(), 600);
+    assert_eq!(session.current_layer().raster(), &before);
+    session.undo();
+    assert_eq!(session.document.resolution, Resolution::DEFAULT);
+    assert_eq!(session.current_layer().raster(), &before);
+    session.redo();
+    assert_eq!(session.document.resolution.ppi(), 600);
+}

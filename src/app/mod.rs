@@ -20,7 +20,7 @@ use xilem::{
 use crate::{
     brush::{Brush, Recipe, Shelf},
     config::{Command, EditorConfig, Keymap},
-    document::Document,
+    document::{Document, Resolution},
     editor::Tool,
     workspace::{self, Catalog, Location, Reply, Request, SaveMode},
 };
@@ -195,6 +195,7 @@ impl App {
                 name: "Untitled".into(),
                 width: "1600".into(),
                 height: "1000".into(),
+                dpi: Resolution::DEFAULT.ppi().to_string(),
             },
             overlay: Overlay::None,
             notice: String::new(),

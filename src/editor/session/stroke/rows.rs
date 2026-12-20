@@ -9,7 +9,7 @@ use crate::{
 
 use super::super::history::Patch;
 use super::{
-    CoveragePool,
+    CoveragePool, graphite,
     pixels::{mix_rgb, paint_pixel},
     wet::smudge_pixel,
 };
@@ -168,10 +168,22 @@ impl RowPainter<'_> {
             let original = before.entry(key).or_insert_with(|| old.cloned());
             let tile = layer.raster_mut().entry(key).or_default();
             let pixels = tile.edit()[start..start + n * 4].as_chunks_mut::<4>().0;
+            let graphite_flow = is_flow && brush.tip == Tip::Pencil;
             for (i, (m, &a)) in mask.iter_mut().zip(span).enumerate() {
                 if a == 0 {
                     continue;
                 }
+                if is_flow && *m >= ceiling {
+                    continue;
+                }
+                let offset = start + i * 4;
+                let original_pixel = || original.as_ref().map_or([0; 4], |t| t.pixel(offset));
+                let graphite_dst = graphite_flow.then(original_pixel);
+                let ceiling = if let Some(dst) = graphite_dst {
+                    graphite::ceiling(brush, a, ceiling, dst, row_ink, alpha_locked)
+                } else {
+                    ceiling
+                };
                 let next_m = if is_flow {
                     // Accumulate flow toward the current pressure ceiling without overshooting.
                     if *m >= ceiling {
@@ -190,8 +202,7 @@ impl RowPainter<'_> {
                     a
                 };
                 *m = next_m;
-                let offset = start + i * 4;
-                let dst = original.as_ref().map_or([0; 4], |t| t.pixel(offset));
+                let dst = graphite_dst.unwrap_or_else(original_pixel);
                 pixels[i] = if erasing {
                     let alpha = ((dst[3] as u32 * (255 - next_m as u32) + 127) / 255) as u8;
                     if alpha == 0 {

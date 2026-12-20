@@ -1,4 +1,6 @@
-//! Paper heightmaps are deterministic in document coordinates.\n\n#[inline(always)]
+//! Paper heightmaps are deterministic in document coordinates.
+
+#[inline(always)]
 fn cell_hash(x: i32, y: i32) -> f64 {
     let seed = (x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663);
     let value = (seed ^ (seed >> 11)).wrapping_mul(2654435761);
@@ -42,7 +44,7 @@ pub(super) fn pencil_height(x: i32, y: i32, fine_mix: f64) -> f64 {
     if fine_mix == 0. {
         return paper_height(x, y);
     }
-    let raw = 0.28 * smooth_noise(x + 17, y - 11, 1) + 0.72 * cell_hash(x, y);
+    let raw = 0.50 * smooth_noise(x + 17, y - 11, 1) + 0.50 * cell_hash(x, y);
     let fine = ((raw - 0.12) * (1. / 0.76)).clamp(0., 1.);
     if fine_mix == 1. {
         return fine;

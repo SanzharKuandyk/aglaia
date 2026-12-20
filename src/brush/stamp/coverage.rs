@@ -6,6 +6,9 @@ use super::super::{
 };
 use super::{MAX_TOOTH_DEPTH, PENCIL_TOOTH_TRANSITION, Stamp, TOOTH_TRANSITION};
 
+// Firm graphite still leaves a visible impression of the paper tooth.
+const PENCIL_RESIDUAL_TOOTH: f64 = 0.55;
+
 pub(crate) const FLAT_MAJOR_RATIO: f64 = 0.86;
 pub(crate) const FLAT_MINOR_RATIO: f64 = 0.31;
 pub(crate) const WEDGE_HARD_OFFSET: f64 = 0.28;
@@ -118,7 +121,9 @@ impl Stamp {
                 let contact = if b.tip == Tip::Pencil {
                     // A gradual contact band preserves faint deposits around the
                     // edge of paper valleys while deep valleys remain clean.
-                    smoothstep((reach - depth) / PENCIL_TOOTH_TRANSITION + 0.5)
+                    let transfer = smoothstep((reach - depth) / PENCIL_TOOTH_TRANSITION + 0.5);
+                    let tooth = 1. - (1. - height) * self.grain_scale * PENCIL_RESIDUAL_TOOTH;
+                    transfer * tooth
                 } else {
                     ((reach - depth) * (1. / TOOTH_TRANSITION)).clamp(0., 1.)
                 };

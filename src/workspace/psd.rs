@@ -7,7 +7,9 @@ use std::io::{self, Write};
 
 use xilem::kurbo::Point;
 
-use crate::document::{Blend, Document, EDGE, Layer, LayerContent, Scanline, TileKey, vector_row};
+use crate::document::{
+    Blend, Document, EDGE, Layer, LayerContent, Resolution, Scanline, TileKey, vector_row,
+};
 
 const PSD_MAGIC: &[u8; 4] = b"8BPS";
 const PSD_VERSION: u16 = 1;
@@ -455,6 +457,25 @@ fn write_composite(doc: &Document, transparent: bool, mut output: impl Write) ->
     Ok(())
 }
 
+fn write_resolution(resolution: Resolution, output: &mut impl Write) -> io::Result<()> {
+    const RESOLUTION_INFO_ID: u16 = 1005;
+    const RESOLUTION_INFO_SIZE: u32 = 16;
+    const RESOURCE_HEADER_SIZE: u32 = 12;
+    const INCH_UNIT: u16 = 1;
+    let fixed_ppi = resolution.ppi() << 16;
+    output.write_all(&(RESOURCE_HEADER_SIZE + RESOLUTION_INFO_SIZE).to_be_bytes())?;
+    output.write_all(BLOCK_SIGNATURE)?;
+    output.write_all(&RESOLUTION_INFO_ID.to_be_bytes())?;
+    output.write_all(&[0, 0])?; // Empty Pascal name, padded to even size.
+    output.write_all(&RESOLUTION_INFO_SIZE.to_be_bytes())?;
+    for _ in 0..2 {
+        output.write_all(&fixed_ppi.to_be_bytes())?;
+        output.write_all(&INCH_UNIT.to_be_bytes())?;
+        output.write_all(&INCH_UNIT.to_be_bytes())?;
+    }
+    Ok(())
+}
+
 pub(crate) fn write(doc: &Document, transparent: bool, mut output: impl Write) -> io::Result<()> {
     // 1. File Header (26 bytes)
     output.write_all(PSD_MAGIC)?;
@@ -469,8 +490,8 @@ pub(crate) fn write(doc: &Document, transparent: bool, mut output: impl Write) -
     // 2. Color Mode Data (empty)
     output.write_all(&0u32.to_be_bytes())?;
 
-    // 3. Image Resources (empty)
-    output.write_all(&0u32.to_be_bytes())?;
+    // 3. Image Resources
+    write_resolution(doc.resolution, &mut output)?;
 
     // 4. Layer and Mask Information
     let layers = collect_layers(doc);
@@ -567,8 +588,18 @@ mod tests {
         assert_eq!(u16::from_be_bytes([bytes[22], bytes[23]]), 8);
         assert_eq!(u16::from_be_bytes([bytes[24], bytes[25]]), 3);
 
-        // Skip empty Color Mode Data (4) + Image Resources (4)
-        let mut cursor = 26 + 4 + 4;
+        // Verify the ResolutionInfo resource before reading the layer section.
+        let resources = u32::from_be_bytes(bytes[30..34].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[34..40], b"8BIM\x03\xed");
+        assert_eq!(
+            u32::from_be_bytes(bytes[46..50].try_into().unwrap()),
+            300 << 16
+        );
+        assert_eq!(
+            u32::from_be_bytes(bytes[54..58].try_into().unwrap()),
+            300 << 16
+        );
+        let mut cursor = 34 + resources;
         let section_len =
             u32::from_be_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
         cursor += 4;

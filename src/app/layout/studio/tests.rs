@@ -6,6 +6,62 @@ use crate::brush::Shelf;
 use super::*;
 
 #[test]
+#[ignore = "writes a synthetic pencil and ink comparison"]
+fn export_pencil_comparison() {
+    use crate::{
+        brush::{Sample, Stylus},
+        workspace::export,
+    };
+
+    let shelf = Shelf::default();
+    let mut sheet = Session::new(Document::new("Pencil comparison".into(), 800, 292).unwrap());
+    for (column, name) in ["Pencil", "G-Pen"].into_iter().enumerate() {
+        let preset = shelf
+            .entries()
+            .iter()
+            .find(|recipe| recipe.name == name)
+            .unwrap();
+        for (row, diameter) in [6, 14, 28, 12].into_iter().enumerate() {
+            sheet.brush = Brush {
+                diameter,
+                ink: [35, 35, 35, 255],
+                ..preset.brush
+            };
+            let base = Point::new(35. + column as f64 * 400., 40. + row as f64 * 66.);
+            for step in 0..=320 {
+                let progress = f64::from(step) / 320.;
+                let pressure = if row == 1 { 0.1 + 0.9 * progress } else { 0.65 };
+                let sample = Sample::with_stylus(
+                    base + (f64::from(step), 9. * (progress * TAU).sin()),
+                    pressure,
+                    Stylus {
+                        tilt: if row == 2 { 0.82 } else { 0.2 },
+                        azimuth: 1.2,
+                        velocity: 0.4,
+                    },
+                );
+                if step == 0 || (row == 3 && step == 160) {
+                    if step != 0 {
+                        sheet.input_sample(sample, true).unwrap();
+                        sheet.finish_sample();
+                    }
+                    sheet.begin_sample(sample, 1.).unwrap();
+                } else {
+                    sheet.input_sample(sample, step == 320).unwrap();
+                }
+            }
+            sheet.finish_sample();
+        }
+    }
+    export::png(
+        &sheet.document,
+        false,
+        File::create("target/insomnia-pencil-check.png").unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
 fn distinct_library_samples() {
     let mut samples = HashSet::new();
     for recipe in Shelf::default().entries() {

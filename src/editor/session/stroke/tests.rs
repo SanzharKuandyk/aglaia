@@ -100,6 +100,43 @@ fn light_touch_pencil_stays_delicate_and_scales_smoothly_with_pressure() {
 }
 
 #[test]
+fn restarting_graphite_does_not_create_a_dark_bead() {
+    use crate::brush::Shelf;
+
+    let pencil = Shelf::default().active().brush;
+    let draw = |split: bool| {
+        let mut doc = Document::new("Continuation".into(), 128, 128).unwrap();
+        let id = doc.layers[0].id;
+        let mut stroke = Stroke::new(id, pencil, doc.tile_count(), None);
+        for x in 20..=108 {
+            stroke
+                .paint(&mut doc, Sample::at((f64::from(x), 64.).into(), 0.65))
+                .unwrap();
+            if split && x == 64 {
+                stroke.finish(&mut doc);
+                stroke = Stroke::new(id, pencil, doc.tile_count(), None);
+                stroke
+                    .paint(&mut doc, Sample::at((f64::from(x), 64.).into(), 0.65))
+                    .unwrap();
+            }
+        }
+        stroke.finish(&mut doc);
+        doc
+    };
+    let continuous = draw(false);
+    let continued = draw(true);
+    let mut excess = 0;
+    for y in 60..69 {
+        for x in 61..68 {
+            let expected = continuous.layers[0].pixel(x, y).unwrap_or_default()[3];
+            let actual = continued.layers[0].pixel(x, y).unwrap_or_default()[3];
+            excess = excess.max(actual.saturating_sub(expected));
+        }
+    }
+    assert!(excess <= 28, "graphite join added {excess} alpha");
+}
+
+#[test]
 fn pencil_builds_graphite_on_the_same_pixel_without_lifting() {
     let pencil = crate::brush::Shelf::default().active().brush;
     let mut doc = Document::new("Graphite".into(), 128, 128).unwrap();

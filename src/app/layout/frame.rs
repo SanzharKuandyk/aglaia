@@ -1,6 +1,6 @@
 use xilem::{kurbo::Point, view::text_input};
 
-use crate::document::{Document, Frame};
+use crate::document::{Document, Frame, Resolution};
 
 use super::*;
 
@@ -8,6 +8,7 @@ use super::*;
 pub(in crate::app) struct FrameForm {
     width: String,
     height: String,
+    dpi: String,
     infinite: bool,
     center_view: bool,
 }
@@ -17,6 +18,7 @@ impl FrameForm {
         Self {
             width: doc.width.to_string(),
             height: doc.height.to_string(),
+            dpi: doc.resolution.ppi().to_string(),
             infinite: doc.frame.infinite,
             center_view: false,
         }
@@ -33,6 +35,7 @@ impl FrameForm {
             .trim()
             .parse::<u32>()
             .map_err(|_| "Enter a height in pixels")?;
+        let resolution = Resolution::parse(&self.dpi)?;
         let c = &mut app.editor.canvas;
         let Point { x, y } = if self.center_view {
             c.document_point(c.viewport.view_rect().center())
@@ -44,9 +47,15 @@ impl FrameForm {
             y: (y - h as f64 / 2.).round() as i32,
             infinite: self.infinite,
         };
-        app.editor.session.resize(frame, w, h)?;
-        c.page = app.editor.session.document.frame_rect();
-        c.fit();
+        let doc = &app.editor.session.document;
+        let changed_frame = (frame, w, h) != (doc.frame, doc.width, doc.height);
+        app.editor
+            .session
+            .resize_with_resolution(frame, w, h, resolution)?;
+        if changed_frame {
+            c.page = app.editor.session.document.frame_rect();
+            c.fit();
+        }
         Ok(())
     }
 }
@@ -89,6 +98,17 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
             ))
             .gap(8.px()),
             flex_row((
+                label("Print DPI").text_size(13.).color(MUTED),
+                text_input(f.dpi.clone(), |a: &mut App, v| a.frame.dpi = v).flex(1.),
+                [72, 150, 300, 600].map(|dpi| {
+                    control(dpi.to_string(), f.dpi == dpi.to_string(), move |a| {
+                        a.frame.dpi = dpi.to_string();
+                    })
+                }),
+            ))
+            .gap(6.px()),
+            label(print_size(f)).text_size(12.).color(MUTED),
+            flex_row((
                 control("Keep frame center", !f.center_view, |a| {
                     a.frame.center_view = false
                 })
@@ -125,4 +145,23 @@ pub(super) fn dialog_view(app: &App) -> impl WidgetView<App> + use<> {
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(11.px()),
     )
+}
+
+fn print_size(form: &FrameForm) -> String {
+    let size = form
+        .width
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .zip(form.height.trim().parse::<u32>().ok())
+        .zip(Resolution::parse(&form.dpi).ok());
+    if let Some(((width, height), dpi)) = size {
+        format!(
+            "Print {:.2} × {:.2} in · pixel dimensions unchanged by DPI",
+            dpi.print_inches(width),
+            dpi.print_inches(height)
+        )
+    } else {
+        "DPI sets the print size without changing pixels".into()
+    }
 }

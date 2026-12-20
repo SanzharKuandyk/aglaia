@@ -10,6 +10,7 @@ use crate::{
 use super::history::{Change, Patch};
 
 mod edge;
+mod graphite;
 mod paint;
 mod pixels;
 mod pool;
