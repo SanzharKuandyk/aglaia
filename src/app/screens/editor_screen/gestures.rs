@@ -3,7 +3,7 @@
 use xilem::kurbo::{BezPath, Point, Rect, Vec2};
 
 use crate::{
-    app::widgets::PointerAreaAction,
+    app::widgets::{PointerAreaAction, PointerSample},
     brush::{Sample, Stylus},
     document::MAX_PATH_POINTS,
     editor::{FillMode, Selection, Tool},
@@ -66,25 +66,26 @@ impl LassoTrace {
 impl EditorScreen {
     /// An input packet shares a single camera transform. Keep all the bends
     /// in a lasso, but a rectangle only needs the latest opposite corner.
-    pub fn selection_motion(&mut self, moves: &[PointerAreaAction]) -> Result<bool, &'static str> {
+    pub fn selection_motion(&mut self, moves: &[PointerSample]) -> Result<bool, &'static str> {
+        let last = moves.last().map(|sample| &sample.action);
         match &mut self.gesture {
             Gesture::Lasso(trace) | Gesture::Enclose(trace) => {
                 let inverse = self.canvas.transform().inverse();
                 let zoom = self.canvas.viewport.zoom();
                 for event in moves {
-                    if let PointerAreaAction::Moved { point, .. } = event {
+                    if let PointerAreaAction::Moved { point, .. } = &event.action {
                         trace.extend(inverse * *point, zoom)?;
                     }
                 }
             }
             Gesture::Pan(previous) => {
-                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                if let Some(PointerAreaAction::Moved { point, .. }) = last {
                     self.canvas.pan(*point - *previous);
                     *previous = *point;
                 }
             }
             Gesture::DragZoom { anchor, previous_x } => {
-                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                if let Some(PointerAreaAction::Moved { point, .. }) = last {
                     const PIXELS_PER_DOUBLING: f64 = 180.;
                     let factor = ((point.x - *previous_x) / PIXELS_PER_DOUBLING).exp2();
                     self.canvas.zoom(*anchor, factor);
@@ -92,7 +93,7 @@ impl EditorScreen {
                 }
             }
             Gesture::Rotate(previous) => {
-                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                if let Some(PointerAreaAction::Moved { point, .. }) = last {
                     let center = self.canvas.viewport.view_rect().center();
                     let (a, b) = (*previous - center, *point - center);
                     if a.hypot() > 3. && b.hypot() > 3. {
@@ -102,19 +103,19 @@ impl EditorScreen {
                 }
             }
             Gesture::Image(drag) | Gesture::Float(drag) => {
-                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                if let Some(PointerAreaAction::Moved { point, .. }) = last {
                     drag.update(self.canvas.document_point(*point));
                 }
             }
             Gesture::Liquify(previous) => {
-                if let Some(PointerAreaAction::Moved { point, pressure }) = moves.last() {
+                if let Some(PointerAreaAction::Moved { point, pressure }) = last {
                     let next = self.canvas.document_point(*point);
                     self.session.liquify_dab(*previous, next, *pressure);
                     *previous = next;
                 }
             }
             Gesture::Select(_, corner) => {
-                if let Some(PointerAreaAction::Moved { point, .. }) = moves.last() {
+                if let Some(PointerAreaAction::Moved { point, .. }) = last {
                     *corner = self.canvas.document_point(*point);
                 }
             }

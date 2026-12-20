@@ -1,6 +1,8 @@
 use xilem::masonry::core::keyboard::{Code, Key, KeyboardEvent, NamedKey};
 
 #[cfg(test)]
+mod brush_presets;
+#[cfg(test)]
 mod compile;
 mod editor;
 mod keys;

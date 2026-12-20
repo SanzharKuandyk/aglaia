@@ -116,20 +116,26 @@ mod tests {
 
         // Consecutive live stroke motion packets must keep chrome frozen.
         for step in 1..=5 {
-            assert!(app.paint_motion(&[PointerAreaAction::Moved {
-                point: start + (f64::from(step) * 12., 0.),
-                pressure: 0.8,
-            }]));
+            assert!(
+                app.paint_motion(&[PointerAreaAction::Moved {
+                    point: start + (f64::from(step) * 12., 0.),
+                    pressure: 0.8,
+                }
+                .into()])
+            );
             let _ = App::run(&mut app).next();
             assert_eq!(app.chrome_epoch(), drawing_epoch);
         }
 
         // If another state change happens in the same tick as paint_motion, chrome still rebuilds.
         app.mark_chrome_dirty();
-        assert!(app.paint_motion(&[PointerAreaAction::Moved {
-            point: start + (72., 0.),
-            pressure: 0.8,
-        }]));
+        assert!(
+            app.paint_motion(&[PointerAreaAction::Moved {
+                point: start + (72., 0.),
+                pressure: 0.8,
+            }
+            .into()])
+        );
         let _ = App::run(&mut app).next();
         let dirty_epoch = app.chrome_epoch();
         assert_ne!(dirty_epoch, drawing_epoch);

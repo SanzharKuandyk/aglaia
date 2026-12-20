@@ -130,6 +130,18 @@ fn parse_recipe(line: &str, version: u8) -> Option<Recipe> {
         } else {
             fields.next()?.parse().ok()?
         },
+        // Fields absent from older saved recipes keep their historical meaning
+        // even when the bundled default brush is tuned.
+        flow: 100,
+        wet: 0,
+        opacity_pressure: 0,
+        tilt_shading: 0,
+        velocity_taper: 0,
+        scatter: 0,
+        jitter: 0,
+        roundness: 100,
+        angle: 0,
+        edge_pool: 0,
         ..Brush::default()
     };
     if version >= 3 {

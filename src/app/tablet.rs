@@ -10,7 +10,10 @@ use crate::{
     editor::Tool,
 };
 
-use super::{App, Overlay, Page, widgets::PointerAreaAction};
+use super::{
+    App, Overlay, Page,
+    widgets::{PointerAreaAction, PointerSample},
+};
 
 mod pressure;
 
@@ -85,17 +88,19 @@ impl App {
 
     /// Batch consecutive moves for selections and live raster strokes.
     /// Leave gesture changes, pen-up, touch taps and cancellation to pointer().
-    pub(super) fn paint_motion(&mut self, events: &[PointerAreaAction]) -> bool {
+    pub(super) fn paint_motion(&mut self, events: &[PointerSample]) -> bool {
         if !self.accepts_drawing_input()
             || self.pen.pending_tap.is_some()
             || !events
                 .iter()
-                .all(|e| matches!(e, PointerAreaAction::Moved { .. }))
+                .all(|e| matches!(e.action, PointerAreaAction::Moved { .. }))
         {
             return false;
         }
         let curve = self.pen.settings.curve;
-        let stylus = self.pen.stylus;
+        if let Some(last) = events.last() {
+            self.pen.stylus = last.stylus;
+        }
         let editor = self.drawing_editor();
         if !editor.session.drawing() {
             return match editor.selection_motion(events) {
@@ -107,18 +112,17 @@ impl App {
                 }
             };
         }
-        let doc_stylus = Stylus {
-            azimuth: editor.canvas.document_azimuth(stylus.azimuth),
-            ..stylus
-        };
         let samples = events.iter().map(|event| {
-            let PointerAreaAction::Moved { point, pressure } = *event else {
+            let PointerAreaAction::Moved { point, pressure } = event.action else {
                 unreachable!()
             };
             Sample::with_stylus(
                 editor.canvas.document_point(point),
                 curve.map(pressure),
-                doc_stylus,
+                Stylus {
+                    azimuth: editor.canvas.document_azimuth(event.stylus.azimuth),
+                    ..event.stylus
+                },
             )
         });
         if let Err(error) = editor.session.input_packet(samples) {

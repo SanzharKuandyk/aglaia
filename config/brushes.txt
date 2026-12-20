@@ -1,0 +1,413 @@
+# Built-in brush recipes in shelf order. Rebuild to apply changes.
+# Percentages are 0–100 unless noted. Diameter is 1–512 document pixels.
+# Flow and opacity are at least 1%. Roundness is 15–100%.
+# Sensitivity controls pressure-to-size. Opacity_pressure controls pressure-to-opacity.
+# Angle is 0 (follow the stroke and pen) or 1–180 degrees (fixed).
+# Ink channels are 0–255. Quality is Fast, Balanced or Fine.
+# Existing working adjustments and saved custom brushes are independent.
+# Keep section names stable: saved tool settings and shortcut IDs use them.
+
+[defaults]
+diameter = 16
+ink_r = 24
+ink_g = 40
+ink_b = 60
+ink_a = 255
+tip = Round
+opacity = 100
+flow = 100
+wet = 0
+hardness = 100
+sensitivity = 70
+opacity_pressure = 0
+grain = 0
+tilt_shading = 0
+velocity_taper = 0
+scatter = 0
+jitter = 0
+roundness = 100
+angle = 0
+edge_pool = 0
+quality = Balanced
+smoothing = 0
+
+[Pencil]
+category = Pencils
+tip = Pencil
+note = Everyday sketching graphite with paper tooth and tilt side-shading
+diameter = 6
+opacity = 90
+hardness = 68
+sensitivity = 86
+grain = 58
+smoothing = 10
+flow = 30
+opacity_pressure = 80
+tilt_shading = 75
+velocity_taper = 15
+scatter = 3
+roundness = 94
+
+[Round]
+category = Paint
+tip = Round
+note = Clean opaque round for flatting, blocking shapes and crisp edges
+diameter = 16
+
+[Soft lead]
+category = Pencils
+tip = Pencil
+note = Broad 6B-style shading pencil for soft tonal studies and tilt shading
+diameter = 18
+opacity = 82
+hardness = 54
+sensitivity = 82
+grain = 76
+smoothing = 8
+flow = 58
+opacity_pressure = 84
+tilt_shading = 85
+velocity_taper = 10
+
+[G-Pen]
+category = Ink
+tip = Nib
+note = Classic anime and manga inking nib with snappy pressure and flick taper
+diameter = 10
+quality = Fine
+sensitivity = 96
+smoothing = 48
+velocity_taper = 42
+
+[Maru Pen]
+category = Ink
+tip = Nib
+note = Ultra-fine mapping nib for eyelashes, eyes and tiny cloth details
+diameter = 4
+quality = Fine
+sensitivity = 98
+smoothing = 56
+opacity_pressure = 10
+velocity_taper = 48
+
+[Smooth liner]
+category = Ink
+tip = Round
+note = Buttery, responsive anime liner with clean tapered ends
+diameter = 9
+quality = Fine
+hardness = 92
+sensitivity = 92
+smoothing = 38
+opacity_pressure = 28
+velocity_taper = 34
+
+[Fine liner]
+category = Ink
+tip = Round
+note = Steady technical pen with uniform width for crisp mechanical lines
+diameter = 3
+quality = Fine
+sensitivity = 10
+smoothing = 45
+velocity_taper = 15
+
+[Brush pen]
+category = Ink
+tip = Nib
+note = Sumi-style ink brush with bold swells, quick flicks and light tooth
+diameter = 24
+quality = Fine
+opacity = 98
+hardness = 90
+sensitivity = 94
+grain = 8
+smoothing = 38
+velocity_taper = 45
+
+[Lash flick]
+category = Ink
+tip = Flick
+note = Both-end tapered flick ribbon for eyelashes, brows and sharp accents
+diameter = 9
+quality = Fine
+sensitivity = 70
+smoothing = 52
+velocity_taper = 30
+
+[Water blend]
+category = Paint
+tip = Wash
+note = Heavy pressure paints cleanly; light pressure melts and blends skin or hair
+diameter = 38
+opacity = 88
+hardness = 38
+sensitivity = 58
+smoothing = 16
+flow = 38
+wet = 80
+opacity_pressure = 78
+
+[Wet watercolor]
+category = Paint
+tip = Wash
+note = Soft wet glaze with subtle pigment border and paper grain
+diameter = 44
+opacity = 72
+hardness = 28
+sensitivity = 60
+grain = 16
+smoothing = 14
+flow = 28
+wet = 64
+opacity_pressure = 84
+tilt_shading = 20
+jitter = 10
+edge_pool = 45
+
+[Watercolor edge]
+category = Paint
+tip = Wash
+note = Translucent wash that pools darker pigment along the outer stroke rim
+diameter = 40
+opacity = 62
+hardness = 74
+sensitivity = 52
+grain = 12
+smoothing = 20
+flow = 100
+opacity_pressure = 55
+edge_pool = 82
+
+[Shade ribbon]
+category = Paint
+tip = ShadeRibbon
+note = Two-color tapered ribbon grading from primary to secondary ink across its width
+diameter = 34
+opacity = 96
+hardness = 88
+sensitivity = 76
+smoothing = 44
+velocity_taper = 20
+
+[Opaque paint]
+category = Paint
+tip = Bristle
+note = Painterly multi-bristle brush that blends softly while keeping crisp edges
+diameter = 36
+opacity = 96
+hardness = 74
+sensitivity = 58
+grain = 18
+smoothing = 16
+flow = 58
+wet = 52
+opacity_pressure = 65
+tilt_shading = 45
+velocity_taper = 15
+jitter = 14
+
+[Oil impasto]
+category = Paint
+tip = Bristle
+note = Thick wet bristle paint with heavy color pull and warm/cool jitter
+diameter = 48
+hardness = 82
+sensitivity = 40
+grain = 26
+smoothing = 10
+flow = 84
+wet = 76
+opacity_pressure = 30
+tilt_shading = 50
+velocity_taper = 10
+scatter = 6
+jitter = 18
+
+[Gouache flat]
+category = Paint
+tip = Flat
+note = Direction-following chisel brush for stylized painterly planes and folds
+diameter = 34
+opacity = 96
+hardness = 86
+sensitivity = 54
+grain = 24
+smoothing = 12
+flow = 65
+wet = 38
+opacity_pressure = 55
+tilt_shading = 55
+velocity_taper = 18
+jitter = 12
+
+[Soft blender]
+category = Paint
+tip = Blender
+note = Pure smudge blender that softens and pulls paint without adding ink
+diameter = 42
+hardness = 24
+sensitivity = 45
+smoothing = 14
+flow = 78
+wet = 100
+opacity_pressure = 55
+
+[Soft airbrush]
+category = Tone
+tip = Air
+note = Feathered airbrush for skin gradients, blush, ambient shade and glow
+diameter = 76
+opacity = 55
+hardness = 6
+sensitivity = 40
+smoothing = 12
+flow = 18
+opacity_pressure = 90
+
+[Cel shadow]
+category = Tone
+tip = Round
+note = Hard-edged translucent round for clean anime cel-shading passes
+diameter = 44
+opacity = 42
+sensitivity = 30
+smoothing = 24
+
+[Cut light]
+category = Tone
+tip = Flick
+note = Razor-tapered flick brush for sharp anime rim and highlight slivers
+diameter = 14
+opacity = 80
+hardness = 92
+sensitivity = 64
+grain = 18
+smoothing = 41
+opacity_pressure = 25
+velocity_taper = 30
+
+[Fold wedge]
+category = Tone
+tip = Wedge
+note = Hard on one edge and feathered on the other for cloth wrinkles and cast shadows
+diameter = 38
+opacity = 76
+hardness = 24
+sensitivity = 56
+smoothing = 18
+flow = 54
+opacity_pressure = 72
+
+[Charcoal]
+category = Dry
+tip = Pencil
+note = Heavy toothy charcoal stick for gestural silhouettes and tilt shading
+diameter = 33
+opacity = 94
+hardness = 88
+sensitivity = 60
+grain = 97
+flow = 55
+opacity_pressure = 78
+tilt_shading = 85
+velocity_taper = 40
+scatter = 12
+
+[Pastel]
+category = Dry
+tip = Pastel
+note = Grainy scattered pastel stick for painterly fabric texture and skies
+diameter = 28
+opacity = 89
+hardness = 78
+sensitivity = 52
+grain = 96
+smoothing = 12
+flow = 55
+wet = 14
+opacity_pressure = 72
+tilt_shading = 70
+velocity_taper = 35
+scatter = 22
+jitter = 12
+
+[Dry brush]
+category = Dry
+tip = Bristle
+note = Split-bristle dry drag that breaks up organically on fast strokes
+diameter = 40
+opacity = 92
+hardness = 86
+sensitivity = 54
+grain = 78
+smoothing = 10
+flow = 58
+wet = 18
+opacity_pressure = 70
+tilt_shading = 65
+velocity_taper = 55
+scatter = 16
+jitter = 10
+
+[Hair lock]
+category = Hair
+tip = Lock
+note = Dual-tapered hair clump ribbon with fine companion strands
+diameter = 42
+hardness = 91
+sensitivity = 86
+grain = 4
+smoothing = 57
+opacity_pressure = 20
+velocity_taper = 20
+
+[Hair strands]
+category = Hair
+tip = Rake
+note = Multi-strand rake for sweeping parallel hair flow along locks
+diameter = 26
+opacity = 94
+hardness = 98
+sensitivity = 90
+grain = 2
+smoothing = 48
+opacity_pressure = 32
+velocity_taper = 25
+
+[Silk threads]
+category = Hair
+tip = Silk
+note = Delicate dual-tapered silky strands for glossy anime hair flow
+diameter = 27
+opacity = 92
+hardness = 96
+sensitivity = 74
+grain = 3
+smoothing = 51
+opacity_pressure = 35
+velocity_taper = 25
+
+[Outlined lock]
+category = Hair
+tip = OutlineLock
+note = Two-color tapered hair lock — secondary ink fills center, primary inks both edges
+diameter = 36
+opacity = 98
+hardness = 96
+sensitivity = 86
+smoothing = 54
+velocity_taper = 20
+
+[Broken shine]
+category = Hair
+tip = Shine
+note = Split specular ribbon for anime hair rings — pair with Add (Glow)
+diameter = 50
+opacity = 78
+hardness = 72
+sensitivity = 82
+grain = 24
+smoothing = 42
+opacity_pressure = 30
+velocity_taper = 20

@@ -10,20 +10,19 @@ use crate::{
     config::{Desktop, Profile},
 };
 
-use super::{PointerAreaAction, PointerPacket};
+use super::{PointerAreaAction, PointerPacket, PointerSample};
 
 pub(super) type Motion = MotionBatch<{ Desktop::MOTION_CAPACITY }>;
 
 #[derive(Default)]
 pub(super) struct MotionBatch<const CAPACITY: usize> {
-    pending: Vec<PointerAreaAction>,
-    stylus: Stylus,
+    pending: Vec<PointerSample>,
     awaiting_frame: bool,
 }
 
 impl<const CAPACITY: usize> MotionBatch<CAPACITY> {
     pub(super) fn push(&mut self, ctx: &mut EventCtx<'_>, sample: PointerAreaAction) {
-        self.push_with_stylus(ctx, sample, self.stylus);
+        self.push_with_stylus(ctx, sample, Stylus::default());
     }
 
     pub(super) fn push_with_stylus(
@@ -32,8 +31,10 @@ impl<const CAPACITY: usize> MotionBatch<CAPACITY> {
         sample: PointerAreaAction,
         stylus: Stylus,
     ) {
-        self.stylus = stylus;
-        if self.enqueue(sample) {
+        if self.enqueue(PointerSample {
+            action: sample,
+            stylus,
+        }) {
             self.flush(ctx);
             ctx.request_anim_frame();
         }
@@ -41,7 +42,7 @@ impl<const CAPACITY: usize> MotionBatch<CAPACITY> {
 
     // Flush the first move of an idle frame immediately, then hold subsequent
     // moves until `on_anim_frame` (unless the bounded buffer fills).
-    fn enqueue(&mut self, sample: PointerAreaAction) -> bool {
+    fn enqueue(&mut self, sample: PointerSample) -> bool {
         self.pending.push(sample);
         if !self.awaiting_frame || self.pending.len() >= CAPACITY {
             self.awaiting_frame = true;
@@ -67,24 +68,23 @@ impl<const CAPACITY: usize> MotionBatch<CAPACITY> {
     }
 
     pub(super) fn take(&mut self) -> Option<PointerPacket> {
-        let stylus = self.stylus;
         match self.pending.len() {
             0 => None,
             1 => self
                 .pending
                 .pop()
-                .map(|action| PointerPacket::Single(action, stylus)),
-            _ => Some(PointerPacket::Motion(mem::take(&mut self.pending), stylus)),
+                .map(|sample| PointerPacket::Single(sample.action, sample.stylus)),
+            _ => Some(PointerPacket::Motion(mem::take(&mut self.pending))),
         }
     }
 
-    pub(super) fn finish(&mut self, ctx: &mut EventCtx<'_>, action: Option<PointerAreaAction>) {
+    pub(super) fn finish(&mut self, ctx: &mut EventCtx<'_>, sample: Option<PointerSample>) {
         self.awaiting_frame = false;
-        if let Some(action) = action {
-            if matches!(action, PointerAreaAction::Cancelled) {
+        if let Some(sample) = sample {
+            if matches!(sample.action, PointerAreaAction::Cancelled) {
                 self.pending.clear();
             }
-            self.pending.push(action);
+            self.pending.push(sample);
         }
         self.flush(ctx);
     }
@@ -95,9 +95,16 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
     use xilem::kurbo::Point;
 
     use PointerAreaAction::Moved;
-    let sample = |pressure| Moved {
-        point: Point::ORIGIN,
-        pressure,
+    let sample = |pressure| PointerSample {
+        action: Moved {
+            point: Point::ORIGIN,
+            pressure,
+        },
+        stylus: Stylus {
+            tilt: pressure,
+            azimuth: pressure * 2.,
+            velocity: pressure * 3.,
+        },
     };
     let mut motion = Motion::default();
     // First move of a fresh frame flushes immediately.
@@ -107,16 +114,17 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
     assert!(!motion.enqueue(sample(0.9)));
     assert!(!motion.enqueue(sample(0.3)));
     assert!(!motion.enqueue(sample(0.6)));
-    let Some(PointerPacket::Motion(packet, _)) = motion.take() else {
+    let Some(PointerPacket::Motion(packet)) = motion.take() else {
         panic!("missing pressure samples");
     };
     let pressures: Vec<_> = packet
         .iter()
         .map(|event| {
-            let Moved { pressure, .. } = event else {
+            let Moved { pressure, .. } = event.action else {
                 panic!("expected motion")
             };
-            *pressure
+            assert_eq!(event.stylus, sample(pressure).stylus);
+            pressure
         })
         .collect();
     assert_eq!(pressures, [0.9, 0.3, 0.6]);
@@ -130,10 +138,10 @@ fn stationary_pressure_is_ordered_and_bursts_are_bounded() {
 fn specialized_batches_flush_at_their_own_limits() {
     use xilem::kurbo::Point;
 
-    let sample = PointerAreaAction::Moved {
+    let sample = PointerSample::from(PointerAreaAction::Moved {
         point: Point::ORIGIN,
         pressure: 0.5,
-    };
+    });
     let mut tiny = MotionBatch::<2>::default();
     let mut larger = MotionBatch::<8>::default();
     assert!(tiny.enqueue(sample));

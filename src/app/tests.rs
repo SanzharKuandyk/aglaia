@@ -7,6 +7,81 @@ use crate::editor::Tool;
 use super::*;
 
 #[test]
+fn batched_stylus_dynamics_match_individual_events() {
+    use super::widgets::{PointerAreaAction, PointerSample};
+    use crate::brush::{Brush, Stylus, Tip};
+
+    let start = Point::new(350., 300.);
+    let samples = [
+        (0.3, 0.1, 0.2, 0.2),
+        (0.8, 0.85, 1.4, 1.7),
+        (0.5, 0.25, -0.7, 0.6),
+        (0.9, 0.7, 2.3, 2.1),
+    ]
+    .map(|(pressure, tilt, azimuth, velocity)| {
+        (
+            pressure,
+            Stylus {
+                tilt,
+                azimuth,
+                velocity,
+            },
+        )
+    });
+    let samples = samples
+        .into_iter()
+        .enumerate()
+        .map(|(index, (pressure, stylus))| PointerSample {
+            action: PointerAreaAction::Moved {
+                point: start + (12. * (index + 1) as f64, 0.),
+                pressure,
+            },
+            stylus,
+        })
+        .collect::<Vec<_>>();
+
+    let draw = |batched: bool| {
+        let mut app = App::new();
+        app.editor.canvas.resize(Size::new(800., 600.));
+        app.editor.session.brush = Brush {
+            tip: Tip::Pencil,
+            diameter: 36,
+            tilt_shading: 100,
+            velocity_taper: 80,
+            grain: 70,
+            smoothing: 10,
+            ..Brush::default()
+        };
+        app.pointer(PointerAreaAction::Pressed {
+            point: start,
+            pressure: 0.6,
+        });
+        if batched {
+            assert!(app.paint_motion(&samples));
+        } else {
+            for sample in &samples {
+                app.pen.stylus = sample.stylus;
+                app.pointer(sample.action);
+            }
+        }
+        assert_eq!(app.pen.stylus, samples.last().unwrap().stylus);
+        app.pointer(PointerAreaAction::Released {
+            point: start + (48., 0.),
+            pressure: 0.9,
+        });
+        app
+    };
+    let batched = draw(true);
+    let streamed = draw(false);
+    assert!(!batched.editor.session.current_layer().raster().is_empty());
+    assert_eq!(
+        batched.editor.session.current_layer().raster(),
+        streamed.editor.session.current_layer().raster()
+    );
+    assert_eq!(batched.editor.session.past().count(), 1);
+}
+
+#[test]
 fn batched_selection_preserves_the_lasso_bends_and_final_box_corner() {
     use super::widgets::PointerAreaAction::*;
 
@@ -25,7 +100,7 @@ fn batched_selection_preserves_the_lasso_bends_and_final_box_corner() {
             point,
             pressure: 1.,
         });
-        assert!(app.paint_motion(&moves));
+        assert!(app.paint_motion(&moves.map(Into::into)));
         assert!(app.editor.session.selection.is_none());
         let point = if tool == Command::Lasso {
             center + (-40., 40.)
@@ -84,11 +159,13 @@ fn dragging_inside_lasso_selection_lifts_and_moves_pixels_without_ctrl_t() {
         Moved {
             point: center + (40., -40.),
             pressure: 1.,
-        },
+        }
+        .into(),
         Moved {
             point: center + (40., 40.),
             pressure: 1.,
-        },
+        }
+        .into(),
     ]);
     app.pointer(Released {
         point: center + (-40., 40.),

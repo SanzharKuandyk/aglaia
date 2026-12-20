@@ -82,11 +82,26 @@ pub enum PointerAreaAction {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct PointerSample {
+    pub action: PointerAreaAction,
+    pub stylus: Stylus,
+}
+
+impl From<PointerAreaAction> for PointerSample {
+    fn from(action: PointerAreaAction) -> Self {
+        Self {
+            action,
+            stylus: Stylus::default(),
+        }
+    }
+}
+
 // A packet is one application update, regardless of the device polling rate.
 #[derive(Debug)]
 pub enum PointerPacket {
     Single(PointerAreaAction, Stylus),
-    Motion(Vec<PointerAreaAction>, Stylus),
+    Motion(Vec<PointerSample>),
     Down {
         source: PointerType,
         stylus: Stylus,
@@ -102,10 +117,10 @@ impl PointerPacket {
                 app.pen.stylus = stylus;
                 callback(app, action);
             }
-            Self::Motion(actions, stylus) => {
-                app.pen.stylus = stylus;
-                for action in actions {
-                    callback(app, action);
+            Self::Motion(samples) => {
+                for sample in samples {
+                    app.pen.stylus = sample.stylus;
+                    callback(app, sample.action);
                 }
             }
             Self::Down {
@@ -207,9 +222,13 @@ impl PointerArea {
                 cancel_previous,
                 action,
             },
-            (false, true, Some(action)) => {
-                PointerPacket::Motion(vec![PointerAreaAction::Cancelled, action], stylus)
-            }
+            (false, true, Some(action)) => PointerPacket::Motion(vec![
+                PointerSample {
+                    action: PointerAreaAction::Cancelled,
+                    stylus,
+                },
+                PointerSample { action, stylus },
+            ]),
             (false, true, None) => PointerPacket::Single(PointerAreaAction::Cancelled, stylus),
             (false, false, Some(action)) => PointerPacket::Single(action, stylus),
             (false, false, None) => return,
@@ -384,9 +403,12 @@ impl PointerArea {
             }
             PointerEvent::Up(event) => {
                 let up = captured.then(|| finger(ctx, pointer, &event.state));
-                self.motion.finish(ctx, self.touch.end(up));
+                self.motion
+                    .finish(ctx, self.touch.end(up).map(PointerSample::from));
             }
-            PointerEvent::Cancel(_) => self.motion.finish(ctx, self.touch.end(None)),
+            PointerEvent::Cancel(_) => self
+                .motion
+                .finish(ctx, self.touch.end(None).map(PointerSample::from)),
             _ => {}
         }
         true
@@ -447,7 +469,8 @@ impl Widget for PointerArea {
                     self.contact = None;
                     self.contact_button = None;
                     self.capture_interrupted = false;
-                    self.motion.finish(ctx, Some(PointerAreaAction::Cancelled));
+                    self.motion
+                        .finish(ctx, Some(PointerAreaAction::Cancelled.into()));
                     return;
                 }
                 self.pressure = pressure(*pointer, current.pressure);
@@ -602,15 +625,18 @@ impl Widget for PointerArea {
                 let point = position(ctx, ctx.local_position(state.position));
                 self.motion.finish(
                     ctx,
-                    Some(PointerAreaAction::Released {
-                        pressure: self.pressure,
-                        point,
+                    Some(PointerSample {
+                        action: PointerAreaAction::Released {
+                            pressure: self.pressure,
+                            point,
+                        },
+                        stylus: self.stylus,
                     }),
                 );
             }
-            PointerEvent::Up(_) if self.touch.active() => {
-                self.motion.finish(ctx, self.touch.end(None))
-            }
+            PointerEvent::Up(_) if self.touch.active() => self
+                .motion
+                .finish(ctx, self.touch.end(None).map(PointerSample::from)),
             PointerEvent::Cancel(pointer)
                 if pointer.pointer_id.is_none() || self.contact == Some(*pointer) =>
             {
@@ -619,8 +645,10 @@ impl Widget for PointerArea {
                 self.contact = None;
                 self.contact_button = None;
                 self.capture_interrupted = false;
-                self.motion
-                    .finish(ctx, was_drawing.then_some(PointerAreaAction::Cancelled));
+                self.motion.finish(
+                    ctx,
+                    was_drawing.then_some(PointerAreaAction::Cancelled.into()),
+                );
             }
             _ => {}
         }
@@ -708,7 +736,7 @@ impl Widget for PointerArea {
     fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, _: &mut Node) {}
 }
 
-type MotionHandler = fn(&mut App, &[PointerAreaAction]) -> bool;
+type MotionHandler = fn(&mut App, &[PointerSample]) -> bool;
 
 pub struct PointerAreaView<F> {
     callback: F,
@@ -840,8 +868,7 @@ where
         match message.take_message::<PointerPacket>() {
             Some(action) => {
                 match action.as_ref() {
-                    PointerPacket::Motion(samples, stylus) => {
-                        app.pen.stylus = *stylus;
+                    PointerPacket::Motion(samples) => {
                         if let Some(handle) = self.motion
                             && handle(app, samples)
                         {
@@ -849,9 +876,14 @@ where
                         }
                     }
                     PointerPacket::Single(sample @ PointerAreaAction::Moved { .. }, stylus) => {
-                        app.pen.stylus = *stylus;
                         if let Some(handle) = self.motion
-                            && handle(app, &[*sample])
+                            && handle(
+                                app,
+                                &[PointerSample {
+                                    action: *sample,
+                                    stylus: *stylus,
+                                }],
+                            )
                         {
                             return MessageResult::Action(());
                         }

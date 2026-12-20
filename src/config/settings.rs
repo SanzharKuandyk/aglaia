@@ -21,6 +21,10 @@ pub struct Settings<'a> {
 }
 
 impl<'a> Settings<'a> {
+    pub fn take(&mut self, key: &str) -> Option<(usize, &'a str)> {
+        self.entries.remove(key)
+    }
+
     pub fn parse(text: &'a str) -> Result<Self, String> {
         let mut entries = BTreeMap::new();
         for (index, line) in text.lines().enumerate() {
@@ -46,7 +50,7 @@ impl<'a> Settings<'a> {
         range: RangeInclusive<T>,
         fallback: Option<T>,
     ) -> Result<T, String> {
-        let Some((line, raw)) = self.entries.remove(key) else {
+        let Some((line, raw)) = self.take(key) else {
             return fallback.ok_or_else(|| format!("missing key '{key}'"));
         };
         // Range membership rejects non-finite floating point values too.

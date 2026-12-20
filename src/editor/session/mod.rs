@@ -1,7 +1,7 @@
 use xilem::kurbo::Point;
 
 use crate::{
-    brush::{Brush, Neighbors, Quality, Sample, Tip},
+    brush::{Brush, Quality, Sample, Tip},
     config::{EditorConfig, TOOL_DIAMETER},
     document::{Document, Frame, LayerId, MAX_SIDE, WORLD_LIMIT},
 };
@@ -318,15 +318,10 @@ impl Session {
             return Ok(());
         }
         let sample = self.filter_input(sample, released);
-        self.apply_sample(sample, released, Neighbors::Stream)
+        self.apply_sample(sample, released)
     }
 
-    fn apply_sample(
-        &mut self,
-        sample: Option<Sample>,
-        released: bool,
-        neighbors: Neighbors,
-    ) -> Result<(), &'static str> {
+    fn apply_sample(&mut self, sample: Option<Sample>, released: bool) -> Result<(), &'static str> {
         let Some(stroke) = &mut self.stroke else {
             return Ok(());
         };
@@ -337,7 +332,7 @@ impl Session {
         if released {
             stroke.prepare_release(sample);
         }
-        if let Err(e) = stroke.paint_sample(&mut self.document, sample, neighbors) {
+        if let Err(e) = stroke.paint(&mut self.document, sample) {
             self.cancel();
             return Err(e);
         }
@@ -359,22 +354,16 @@ impl Session {
         self.filtered
     }
 
-    /// Process a packet already delivered by the OS. Look ahead only within
-    /// that packet, so the last point is always visible before the next event.
+    /// Process each sample in order. The last point is visible before the next event.
     pub fn input_packet(
         &mut self,
-        mut samples: impl Iterator<Item = Sample>,
+        samples: impl Iterator<Item = Sample>,
     ) -> Result<(), &'static str> {
-        let Some(first) = samples.next() else {
-            return Ok(());
-        };
-        let mut pending = self.filter_input(first, false);
         for sample in samples {
-            let next = self.filter_input(sample, false);
-            self.apply_sample(pending, false, Neighbors::Packet { next })?;
-            pending = next;
+            let filtered = self.filter_input(sample, false);
+            self.apply_sample(filtered, false)?;
         }
-        self.apply_sample(pending, false, Neighbors::Packet { next: None })
+        Ok(())
     }
 
     /// Keep pixels on the disposable pressure pad without retaining undo tiles.
