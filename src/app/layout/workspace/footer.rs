@@ -141,8 +141,6 @@ fn context_hints(app: &App) -> Vec<HintItem> {
         push_fixed(&mut items, &["1–5"], "Mode", false);
         push_fixed(&mut items, &["L"], "Scope", false);
         push_pair(&mut items, app, Smaller, Larger, "Size");
-        push_fixed(&mut items, &["Q"], "Cancel", false);
-        push_fixed(&mut items, &["A"], "Apply", false);
         items.truncate(max_items);
         return items;
     }
@@ -150,34 +148,19 @@ fn context_hints(app: &App) -> Vec<HintItem> {
     if s.floating().is_some() {
         push_fixed(&mut items, &["←↑↓→"], "Nudge", false);
         push_fixed(&mut items, &["Shift"], "10 px", app.shortcuts.shift);
-        push_fixed(&mut items, &["Q"], "Cancel", false);
-        push_fixed(&mut items, &["A"], "Apply", false);
         items.truncate(max_items);
         return items;
     }
 
     if s.finish_draft().is_some() {
         push_fixed(&mut items, &["1–4"], "Mode", false);
-        push_fixed(&mut items, &["R"], "Reset", false);
-        push_fixed(&mut items, &["Q"], "Cancel", false);
-        push_fixed(&mut items, &["A"], "Apply", false);
         items.truncate(max_items);
         return items;
     }
 
     if s.selection.is_some() {
-        let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
-        if selecting {
-            push_fixed(&mut items, &["T"], "Transform", false);
-            push_cmd(&mut items, app, Brush, "Mask");
-            push_cmd(&mut items, app, Clear, "Clear");
-            push_fixed(&mut items, &["D"], "Deselect", false);
-        } else {
-            push_cmd(&mut items, app, Transform, "Transform");
-            push_cmd(&mut items, app, Clear, "Clear");
-            push_cmd(&mut items, app, Deselect, "Deselect");
-            push_cmd(&mut items, app, QuickActions, "Quick");
-        }
+        push_cmd(&mut items, app, HoldPan, "Pan");
+        push_cmd(&mut items, app, QuickActions, "Quick");
         items.truncate(max_items);
         return items;
     }

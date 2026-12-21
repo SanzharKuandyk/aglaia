@@ -775,12 +775,23 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
 }
 
 #[test]
-fn transform_actions_stay_outside_the_canvas_at_narrow_and_wide_sizes() {
+fn floating_mode_bar_stays_consistent_and_never_shifts_the_canvas() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     for (width, height) in [(520, 560), (1280, 800)] {
         let mut app = App::new();
         app.editor.session.begin(Point::new(400., 400.)).unwrap();
         app.editor.session.finish();
+        let (mut root, mut pump) = mount(
+            &mut app,
+            PhysicalSize::new(width, height),
+            1.,
+            runtime.clone(),
+        );
+        pump(&mut root, &mut app, true);
+        let idle_canvas =
+            bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+
+        // Selection populates the bottom-center floating bar without shifting the canvas.
         app.editor.session.selection = Some(
             Selection::lasso(
                 &[
@@ -792,34 +803,55 @@ fn transform_actions_stay_outside_the_canvas_at_narrow_and_wide_sizes() {
             )
             .unwrap(),
         );
-        let (mut root, mut pump) = mount(
-            &mut app,
-            PhysicalSize::new(width, height),
-            1.,
-            runtime.clone(),
-        );
         pump(&mut root, &mut app, true);
-        let idle_canvas =
-            bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+        let window = Rect::new(0., 0., f64::from(width), f64::from(height));
+        let sel_tree = root.get_subwindow_root(0);
+        assert_eq!(
+            bounds(find_named(sel_tree, "Drawing surface").unwrap()),
+            idle_canvas,
+            "selection must never shift the canvas"
+        );
+        let sel_deselect = action_bounds(sel_tree, "Deselect");
+        assert!(window.contains_rect(sel_deselect));
+        assert!(sel_deselect.y0 >= idle_canvas.center().y && sel_deselect.y1 <= idle_canvas.y1);
 
+        // Transform populates the same bottom-center floating bar and stays fixed on pan/zoom.
         app.editor.session.begin_transform().unwrap();
         pump(&mut root, &mut app, true);
         let measure = |tree: WidgetRef<'_, dyn Widget>| {
             let canvas = bounds(find_named(tree, "Drawing surface").unwrap());
             assert_eq!(canvas, idle_canvas, "transform must never shift the canvas");
-            let window = Rect::new(0., 0., f64::from(width), f64::from(height));
-            ["Flip H", "Flip V", "Reset", "Cancel", "Apply"].map(|name| {
+            ["Flip H", "Flip V", "Cancel", "Apply"].map(|name| {
                 let action = action_bounds(tree, name);
                 assert!(window.contains_rect(action), "{name}: {action:?}");
-                assert!(action.y1 <= canvas.y0 + 1., "{name} overlaps canvas");
+                assert!(
+                    action.y0 >= canvas.center().y && action.y1 <= canvas.y1 + 1.,
+                    "{name} must float at bottom-center of canvas"
+                );
                 action
             })
         };
         let before = measure(root.get_subwindow_root(0));
+        assert!((before[0].y0 - sel_deselect.y0).abs() <= 2.);
         app.editor.canvas.pan((180., -90.).into());
         app.editor.canvas.zoom(Point::new(200., 100.), 4.);
         pump(&mut root, &mut app, true);
         assert_eq!(before, measure(root.get_subwindow_root(0)));
+
+        // Liquify populates the exact same bottom-center floating bar without shifting the canvas.
+        app.editor.session.cancel_transform();
+        app.editor.session.selection = None;
+        app.dispatch(Command::Liquify);
+        pump(&mut root, &mut app, true);
+        let liq_tree = root.get_subwindow_root(0);
+        assert_eq!(
+            bounds(find_named(liq_tree, "Drawing surface").unwrap()),
+            idle_canvas,
+            "liquify must never shift the canvas"
+        );
+        let liq_apply = action_bounds(liq_tree, "Apply");
+        assert!(window.contains_rect(liq_apply));
+        assert!((liq_apply.y0 - before[3].y0).abs() <= 2.);
     }
 }
 

@@ -1,7 +1,6 @@
-//! Lightweight floating top-center action strips inside the canvas stack for
-//! Liquify mode selection and active-mask reminders while painting.
-//! Transform and Select/Lasso controls live directly in the reserved top context
-//! strip so entering or leaving a mode never shifts canvas geometry.
+//! Unified bottom-center floating action bar inside the canvas stack.
+//! Unmounted while idle; active modes (Transform, Liquify, Selection) populate
+//! the same floating bar without ever shifting canvas geometry.
 
 use xilem::{
     AnyWidgetView, Color, WidgetView,
@@ -13,7 +12,7 @@ use xilem::{
     view::{button, flex_row, label, sized_box},
 };
 
-use crate::config::Command::{Clear, Deselect, Transform};
+use crate::config::Command::{Brush, Clear, Deselect, Transform};
 use crate::editor::{LiquifyMode, Tool};
 
 use super::super::{App, FG, accent, floating_bg, hairline, hinted, selected_bg};
@@ -25,8 +24,8 @@ const TRANSPARENT: Color = Color::from_rgba8(0, 0, 0, 0);
 
 fn strip_shadow() -> BoxShadow {
     BoxShadow {
-        blur_radius: 10.px(),
-        ..BoxShadow::new(Color::from_rgba8(0, 0, 0, 72), (0., 3.))
+        blur_radius: 12.px(),
+        ..BoxShadow::new(Color::from_rgba8(0, 0, 0, 88), (0., 4.))
     }
 }
 
@@ -71,11 +70,28 @@ fn action(
         .gap(5.px()),
         click,
     )
-    .height(22.px())
+    .height(24.px())
     .padding(Padding::from_vh(2.px(), 8.px()))
     .background_color(if accented { selected_bg() } else { TRANSPARENT })
     .border_width(0.px())
     .corner_radius(5.px())
+}
+
+fn mount_bar(strip: impl WidgetView<App>) -> (Box<AnyWidgetView<App>>, UnitPoint) {
+    (
+        sized_box(
+            sized_box(strip)
+                .padding(Padding::from_vh(3.px(), 5.px()))
+                .background_color(floating_bg())
+                .border(hairline(), 1.px())
+                .corner_radius(8.px())
+                .box_shadow(strip_shadow()),
+        )
+        .dims((Dim::MaxContent, Dim::MaxContent))
+        .padding(12.px())
+        .boxed(),
+        UnitPoint::BOTTOM,
+    )
 }
 
 pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
@@ -83,12 +99,68 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         return None;
     }
     let session = &app.editor.session;
-    if session.floating().is_some() {
+    if session.finish_draft().is_some() {
         return None;
     }
+    let compact = app.viewport.narrow;
+
+    if let Some(floating) = session.floating() {
+        let modified = !floating.unchanged();
+        let strip = flex_row((
+            hinted(
+                action(
+                    "Flip H",
+                    if compact { "" } else { "H" },
+                    floating.flip_x,
+                    |a| a.editor.session.flip_floating(true),
+                ),
+                "Flip horizontally",
+                "H · Mirror selected pixels left to right",
+            ),
+            hinted(
+                action(
+                    "Flip V",
+                    if compact { "" } else { "V" },
+                    floating.flip_y,
+                    |a| a.editor.session.flip_floating(false),
+                ),
+                "Flip vertically",
+                "V · Mirror selected pixels top to bottom",
+            ),
+            modified.then(sep),
+            modified.then(|| {
+                hinted(
+                    action("Reset", if compact { "" } else { "R" }, false, |a| {
+                        a.editor.session.reset_floating();
+                    }),
+                    "Reset transform",
+                    "R · Restore original position, scale and rotation",
+                )
+            }),
+            sep(),
+            hinted(
+                action("Cancel", if compact { "" } else { "Q" }, false, |a| {
+                    a.editor.session.cancel_transform();
+                }),
+                "Cancel transform",
+                "Q, X or Esc · Restore original pixels and selection",
+            ),
+            hinted(
+                action("Apply", if compact { "" } else { "A" }, true, |a| {
+                    if let Err(error) = a.editor.session.commit_transform() {
+                        a.notice = error.into();
+                    }
+                }),
+                "Apply transform",
+                "A, Enter, click outside or switch tool · Commit pixels",
+            ),
+        ))
+        .gap(2.px());
+        return Some(mount_bar(strip));
+    }
+
     if let Some(liquify) = session.liquify_draft() {
         let modified = liquify.is_modified();
-        let compact = app.viewport.narrow;
         let mode_btn = |mode: LiquifyMode, key: &'static str, tip: &'static str| {
             hinted(
                 action(
@@ -153,29 +225,12 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
                 "A or Enter · Commit multi-layer warp as one undo step",
             ),
         ))
-        .gap(2.px())
-        .padding(Padding::from_vh(3.px(), 4.px()))
-        .background_color(floating_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(7.px())
-        .box_shadow(strip_shadow());
-        return Some((
-            sized_box(strip)
-                .dims((Dim::MaxContent, Dim::MaxContent))
-                .padding(8.px())
-                .boxed(),
-            UnitPoint::TOP,
-        ));
+        .gap(2.px());
+        return Some(mount_bar(strip));
     }
 
-    // While Select/Lasso is active, selection controls live directly in the top
-    // context bar. Show a compact top reminder pill only when another tool
-    // (such as Brush or Fill) is painting inside an active selection mask.
     session.selection.as_ref()?;
-    if matches!(app.editor.tool(), Tool::Select | Tool::Lasso) {
-        return None;
-    }
-    let compact = app.viewport.narrow;
+    let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
     let key = |cmd| match app.shortcuts.map.binding(cmd).chord.as_str() {
         "Backspace" => "Bksp".to_owned(),
         "Delete" => "Del".to_owned(),
@@ -183,26 +238,36 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
     };
     let transform_key = if compact {
         String::new()
+    } else if selecting {
+        "T".into()
     } else {
         key(Transform)
     };
+    let paint_key = if compact { String::new() } else { key(Brush) };
     let clear_key = if compact { String::new() } else { key(Clear) };
     let deselect_key = if compact {
         String::new()
+    } else if selecting {
+        "D".into()
     } else {
         key(Deselect)
     };
     let strip = flex_row((
-        label("Mask")
-            .text_size(11.)
-            .color(accent())
-            .padding(Padding::from_vh(0.px(), 6.px())),
-        sep(),
         hinted(
-            action("Transform", transform_key, false, |a| a.dispatch(Transform)),
+            action("Transform", transform_key, selecting, |a| {
+                a.dispatch(Transform)
+            }),
             "Transform selection",
-            "Ctrl+T · Move, stretch, rotate or flip selected pixels",
+            "T, Ctrl+T, or drag inside · Move, stretch, rotate or flip",
         ),
+        selecting.then(sep),
+        selecting.then(|| {
+            hinted(
+                action("Paint", paint_key, false, |a| a.dispatch(Brush)),
+                "Paint inside selection",
+                "B · Switch to Brush clipped inside this mask",
+            )
+        }),
         sep(),
         hinted(
             action("Clear", clear_key, false, |a| a.dispatch(Clear)),
@@ -211,22 +276,13 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         ),
         sep(),
         hinted(
-            action("Deselect", deselect_key, true, |a| a.dispatch(Deselect)),
+            action("Deselect", deselect_key, !selecting, |a| {
+                a.dispatch(Deselect)
+            }),
             "Deselect",
-            "Ctrl+D or Esc · Remove active selection mask",
+            "D, Esc, Ctrl+D or click outside · Remove active selection mask",
         ),
     ))
-    .gap(2.px())
-    .padding(Padding::from_vh(3.px(), 4.px()))
-    .background_color(floating_bg())
-    .border(hairline(), 1.px())
-    .corner_radius(7.px())
-    .box_shadow(strip_shadow());
-    Some((
-        sized_box(strip)
-            .dims((Dim::MaxContent, Dim::MaxContent))
-            .padding(8.px())
-            .boxed(),
-        UnitPoint::TOP,
-    ))
+    .gap(2.px());
+    Some(mount_bar(strip))
 }
