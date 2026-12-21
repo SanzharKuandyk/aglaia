@@ -72,8 +72,19 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         "active days"
     };
     let summary = format!("{active_days} {days}   ·   {training_total} training marks");
+    let columns = cells.len().div_ceil(7);
+    let compact = app.viewport.compact || app.viewport.short;
+    let home_padding = if compact { 16. } else { 30. };
+    let content_width = app.viewport.width - 2. * home_padding;
+    let panel_width = if app.viewport.roomy {
+        (content_width - 26.) / 2.15
+    } else {
+        content_width
+    };
+    let panel_padding = if compact { 10. } else { 14. };
+    let calendar_height =
+        (((panel_width - 2. * panel_padding) / columns as f64) * 7.).clamp(42., 148.);
     let calendar = canvas(move |_: &mut App, _, scene, size| {
-        let columns = cells.len().div_ceil(7);
         let x_step = size.width / columns as f64;
         let step = x_step.min(size.height / 7.);
         let side = (step - 2.).max(0.);
@@ -123,11 +134,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .gap(6.px()),
         flex_row(months),
-        sized_box(calendar).height(if app.viewport.compact || app.viewport.short {
-            58.px()
-        } else {
-            102.px()
-        }),
+        sized_box(calendar).height(calendar_height.px()),
         flex_row((
             FlexSpacer::Flex(1.),
             label("Less").text_size(10.).color(MUTED),

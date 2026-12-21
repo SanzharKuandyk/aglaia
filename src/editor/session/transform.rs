@@ -11,6 +11,7 @@ use xilem::{
 use crate::{
     brush::over,
     document::{LayerId, MAX_TILES, PlacedImage, Placement, TileKey, image::rgba_len},
+    editor::Selection,
 };
 
 use super::{
@@ -26,10 +27,20 @@ pub struct FloatingSelection {
     pub flip_x: bool,
     pub flip_y: bool,
     original: Placement,
+    original_selection: Option<Selection>,
     cut_before: Patch,
 }
 
 impl FloatingSelection {
+    pub fn original_selection(&self) -> Option<&Selection> {
+        self.original_selection.as_ref()
+    }
+
+    pub fn mask_transform(&self, placement: Placement, scale_x: f64, scale_y: f64) -> Affine {
+        let origin = self.original.center - self.image.rect().center().to_vec2();
+        self.preview_transform(placement, scale_x, scale_y) * Affine::translate(-origin.to_vec2())
+    }
+
     /// Unflipped transform of the selection cage used for handle placement.
     pub fn box_transform(&self) -> Affine {
         self.box_transform_for(self.image.placement, self.scale_x, self.scale_y)
@@ -209,7 +220,7 @@ impl Session {
             },
             placement,
         };
-        self.selection = None;
+        let original_selection = self.selection.take();
         self.floating = Some(FloatingSelection {
             layer: layer_id,
             image,
@@ -218,6 +229,7 @@ impl Session {
             flip_x: false,
             flip_y: false,
             original: placement,
+            original_selection,
             cut_before,
         });
         Ok(())
@@ -255,6 +267,7 @@ impl Session {
         };
         Change::Pixels(floating.layer, floating.cut_before)
             .exchange(&mut self.document, &mut self.active);
+        self.selection = floating.original_selection;
     }
 
     pub fn commit_transform(&mut self) -> Result<(), &'static str> {
@@ -264,6 +277,7 @@ impl Session {
         if floating.unchanged() {
             Change::Pixels(floating.layer, floating.cut_before)
                 .exchange(&mut self.document, &mut self.active);
+            self.selection = floating.original_selection;
             return Ok(());
         }
         let transform = floating.transform();
@@ -329,6 +343,7 @@ impl Session {
 
         if full {
             Change::Pixels(floating.layer, before).exchange(&mut self.document, &mut self.active);
+            self.selection = floating.original_selection;
             return Err("Transform exceeds document memory limit");
         }
         let layer = self.document.layer_mut(floating.layer);
@@ -350,6 +365,53 @@ mod tests {
     use crate::document::{Document, Tile};
 
     use super::*;
+
+    #[test]
+    fn lasso_transform_keeps_pixels_outside_the_mask_and_restores_selection_on_cancel() {
+        let mut s = Session::new(Document::new("Lasso".into(), 64, 64).unwrap());
+        let red = [230, 40, 50, 255];
+        let mut tile = Tile::default();
+        for y in 10..22 {
+            for x in 10..22 {
+                let (_, offset) = TileKey::address(x, y);
+                tile.edit()[offset..offset + 4].copy_from_slice(&red);
+            }
+        }
+        let id = s.active();
+        s.document
+            .layer_mut(id)
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+        let mask = Selection::lasso(
+            &[
+                Point::new(10., 10.),
+                Point::new(22., 10.),
+                Point::new(10., 22.),
+            ],
+            s.document.paint_bounds(),
+        )
+        .unwrap();
+        assert!(mask.contains(12, 12));
+        assert!(!mask.contains(19, 19));
+        s.selection = Some(mask.clone());
+        s.begin_transform().unwrap();
+        assert_eq!(s.current_layer().pixel(19, 19), Some(red));
+        s.cancel_transform();
+        let restored = s.selection.as_ref().unwrap();
+        for y in 10..22 {
+            for x in 10..22 {
+                assert_eq!(restored.contains(x, y), mask.contains(x, y));
+                assert_eq!(s.current_layer().pixel(x, y), Some(red));
+            }
+        }
+        assert!(s.past().next().is_none());
+        s.begin_transform().unwrap();
+        s.floating_mut().unwrap().image.placement.center.x += 30.;
+        s.commit_transform().unwrap();
+        assert_eq!(s.current_layer().pixel(19, 19), Some(red));
+        assert_eq!(s.current_layer().pixel(42, 12), Some(red));
+        assert_eq!(s.current_layer().pixel(49, 19).unwrap_or_default(), [0; 4]);
+    }
 
     #[test]
     fn selection_transform_moves_flips_commits_and_cancels_cleanly() {

@@ -197,9 +197,8 @@ fn name(r: &mut impl Read) -> io::Result<String> {
     Ok(s)
 }
 
-pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
-    let version = bytes::<8>(&mut r)?;
-    let allowed_flags = match &version {
+fn allowed_layer_flags(version: &[u8; 8]) -> io::Result<u8> {
+    Ok(match version {
         WITH_RESOLUTION | WITH_FOLDERS | COMPRESSED | EXTENDED => {
             TILED_FLAGS | FILL_REFERENCE | CLIPPED
         }
@@ -207,7 +206,18 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         TILED => TILED_FLAGS,
         b"INSOMN02" | b"INSOMN01" => VISIBLE,
         _ => return Err(invalid()),
-    };
+    })
+}
+
+/// Read the dimensions without allocating document layers or pixel data.
+pub(super) fn dimensions(mut r: impl Read) -> io::Result<(u32, u32)> {
+    allowed_layer_flags(&bytes::<8>(&mut r)?)?;
+    Ok((number(&mut r)?, number(&mut r)?))
+}
+
+pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
+    let version = bytes::<8>(&mut r)?;
+    let allowed_flags = allowed_layer_flags(&version)?;
     let with_folders = matches!(&version, WITH_FOLDERS | WITH_RESOLUTION);
     let tiled = matches!(
         &version,

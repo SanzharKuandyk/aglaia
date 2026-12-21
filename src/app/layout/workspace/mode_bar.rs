@@ -1,8 +1,6 @@
-//! Slim floating contextual action strip for active Selection and Transform modes.
-//!
-//! Docked calmly at bottom-center of the canvas so small selections (like an eye
-//! or hand) stay completely unobstructed and bottom transform handles never
-//! collide with the strip.
+//! Contextual action strips for selection, liquify and transform modes.
+//! Transform has a separate workspace row so its actions stay reachable
+//! regardless of the position or size of the transformed artwork.
 
 use xilem::{
     AnyWidgetView, Color, WidgetView,
@@ -11,13 +9,13 @@ use xilem::{
         properties::{BoxShadow, LineBreaking, Padding},
     },
     style::Style,
-    view::{button, flex_row, label, sized_box},
+    view::{FlexSpacer, button, flex_row, label, sized_box},
 };
 
 use crate::config::Command::{Brush, Clear, Deselect, Transform};
 use crate::editor::{LiquifyMode, Tool};
 
-use super::super::{App, FG, accent, floating_bg, hairline, hinted, selected_bg};
+use super::super::{App, FG, accent, floating_bg, hairline, hinted, panel_bg, selected_bg};
 use super::locked;
 
 const DIVIDER: Color = Color::from_rgba8(255, 255, 255, 22);
@@ -84,6 +82,9 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         return None;
     }
     let session = &app.editor.session;
+    if session.floating().is_some() {
+        return None;
+    }
     if let Some(liquify) = session.liquify_draft() {
         let modified = liquify.is_modified();
         let compact = app.viewport.narrow;
@@ -149,77 +150,6 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
                 }),
                 "Apply liquify",
                 "A or Enter · Commit multi-layer warp as one undo step",
-            ),
-        ))
-        .gap(2.px())
-        .padding(Padding::from_vh(3.px(), 4.px()))
-        .background_color(floating_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(7.px())
-        .box_shadow(strip_shadow());
-        return Some((
-            sized_box(strip)
-                .dims((Dim::MaxContent, Dim::MaxContent))
-                .padding(10.px())
-                .boxed(),
-            UnitPoint::BOTTOM,
-        ));
-    }
-    if let Some(floating) = session.floating() {
-        let modified = !floating.unchanged();
-        let compact = app.viewport.narrow;
-        let strip = flex_row((
-            hinted(
-                action("Apply", if compact { "" } else { "A" }, true, |a| {
-                    if let Err(error) = a.editor.session.commit_transform() {
-                        a.notice = error.into();
-                    }
-                }),
-                "Apply transform",
-                "A or Enter · Commit transformed pixels to layer",
-            ),
-            sep(),
-            hinted(
-                action(
-                    "Flip H",
-                    if compact { "" } else { "H" },
-                    floating.flip_x,
-                    |a| {
-                        a.editor.session.flip_floating(true);
-                    },
-                ),
-                "Flip horizontally",
-                "H · Mirror selected pixels left to right",
-            ),
-            hinted(
-                action(
-                    "Flip V",
-                    if compact { "" } else { "V" },
-                    floating.flip_y,
-                    |a| {
-                        a.editor.session.flip_floating(false);
-                    },
-                ),
-                "Flip vertically",
-                "V · Mirror selected pixels top to bottom",
-            ),
-            modified.then(sep),
-            modified.then(|| {
-                hinted(
-                    action("Reset", if compact { "" } else { "R" }, false, |a| {
-                        a.editor.session.reset_floating();
-                    }),
-                    "Reset transform",
-                    "R · Restore original position, scale and rotation",
-                )
-            }),
-            sep(),
-            hinted(
-                action("Cancel", if compact { "" } else { "Esc" }, false, |a| {
-                    a.editor.session.cancel_transform();
-                }),
-                "Cancel transform",
-                "Esc · Restore original pixels",
             ),
         ))
         .gap(2.px())
@@ -305,4 +235,88 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             .boxed(),
         UnitPoint::BOTTOM,
     ))
+}
+
+/// The transform strip occupies its own workspace row, so panning, zooming
+/// and dragging the transform cage cannot obscure or reflow its actions.
+pub(super) fn transform_bar(app: &App) -> Option<impl WidgetView<App> + use<>> {
+    let floating = app.editor.session.floating()?;
+    let compact = app.viewport.narrow;
+    let state = match floating.original_selection() {
+        Some(selection) if selection.polygon().is_some() => "Lasso mask",
+        Some(_) => "Area selection",
+        None => "Layer transform",
+    };
+    let guarded = |a: &App| !locked(a);
+    let strip = flex_row((
+        label(state).text_size(12.).color(accent()),
+        FlexSpacer::Flex(1.),
+        hinted(
+            action(
+                "Flip H",
+                if compact { "" } else { "H" },
+                floating.flip_x,
+                move |a| {
+                    if guarded(a) {
+                        a.editor.session.flip_floating(true);
+                    }
+                },
+            ),
+            "Flip horizontally",
+            "H · Mirror selected pixels left to right",
+        ),
+        hinted(
+            action(
+                "Flip V",
+                if compact { "" } else { "V" },
+                floating.flip_y,
+                move |a| {
+                    if guarded(a) {
+                        a.editor.session.flip_floating(false);
+                    }
+                },
+            ),
+            "Flip vertically",
+            "V · Mirror selected pixels top to bottom",
+        ),
+        sep(),
+        hinted(
+            action("Reset", if compact { "" } else { "R" }, false, move |a| {
+                if guarded(a) {
+                    a.editor.session.reset_floating();
+                }
+            }),
+            "Reset transform",
+            "R · Restore original position, scale and rotation",
+        ),
+        hinted(
+            action(
+                "Cancel",
+                if compact { "" } else { "Esc" },
+                false,
+                move |a| {
+                    if guarded(a) {
+                        a.editor.session.cancel_transform();
+                    }
+                },
+            ),
+            "Cancel transform",
+            "Esc · Restore original pixels and selection",
+        ),
+        hinted(
+            action("Apply", if compact { "" } else { "A" }, true, move |a| {
+                if guarded(a)
+                    && let Err(error) = a.editor.session.commit_transform()
+                {
+                    a.notice = error.into();
+                }
+            }),
+            "Apply transform",
+            "A or Enter · Commit selected pixels",
+        ),
+    ))
+    .gap(5.px())
+    .padding(Padding::from_vh(5.px(), 10.px()))
+    .background_color(panel_bg());
+    Some(strip)
 }

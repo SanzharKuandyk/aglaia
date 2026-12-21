@@ -132,7 +132,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             UnitPoint::TOP_RIGHT
         })
     });
-    zstack((area, dock))
+    flex_col((zstack((area, dock)).flex(1.), mode_bar::transform_bar(app)))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(0.px())
 }
 
 fn divider() -> impl WidgetView<App> {

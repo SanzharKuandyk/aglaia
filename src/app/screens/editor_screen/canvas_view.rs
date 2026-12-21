@@ -247,6 +247,22 @@ impl CanvasView {
                                 &brush,
                                 transform * floating.preview_transform(placement, scale_x, scale_y),
                             );
+                            if let Some(outline) = floating
+                                .original_selection()
+                                .and_then(|selection| selection.polygon())
+                            {
+                                let path = floating.mask_transform(placement, scale_x, scale_y)
+                                    * outline.clone();
+                                let color = if prefs.light_selection {
+                                    Color::WHITE
+                                } else {
+                                    Color::BLACK
+                                };
+                                painter
+                                    .stroke(&path, &Stroke::new(1. / scale), color)
+                                    .transform(transform)
+                                    .draw();
+                            }
                             let handles = Handles::with_edges(
                                 floating.image.rect(),
                                 placement.center,

@@ -3,6 +3,7 @@ use xilem::masonry::imaging::Painter;
 use xilem::{
     AnyWidgetView, Color, WidgetView,
     core::lens,
+    kurbo::Point,
     masonry::{
         layout::{AsUnit, Dim, UnitPoint},
         properties::{BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment},
@@ -297,6 +298,26 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         home::content(app).boxed()
     };
     let epoch = app.chrome_epoch();
+    let in_footer =
+        drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer;
+    let notice = if modal || in_footer {
+        String::new()
+    } else {
+        feedback(app)
+    };
+    let page_status = (!drawing && !notice.is_empty()).then(|| {
+        flex_row((
+            label(notice.clone())
+                .text_size(12.)
+                .color(MUTED)
+                .line_break_mode(LineBreaking::Clip)
+                .flex(1.),
+            (!app.notice.is_empty()).then(|| control("Dismiss", false, |a| a.notice.clear())),
+        ))
+        .gap(8.px())
+        .padding(Padding::from_vh(3.px(), 12.px()))
+        .background_color(panel_bg())
+    });
     let shell = flex_col((
         (!editing).then(|| chrome_memo(epoch, header)),
         (!editing).then(|| {
@@ -314,26 +335,22 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         ),
         (drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer)
             .then(|| chrome_memo(epoch, workspace::footer)),
+        page_status,
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(0.px())
     .background_color(base_bg());
 
-    let in_footer =
-        drawing && !editing && !app.viewport.focus_mode && app.display.current.show_footer;
-    let notice = if modal || in_footer {
-        String::new()
-    } else {
-        feedback(app)
-    };
-    let toast = (!modal && !notice.is_empty()).then(|| {
-        label(notice)
-            .text_size(12.5)
-            .color(accent())
-            .padding(10.px())
-            .background_color(panel_bg())
-            .corner_radius(8.px())
-            .alignment(UnitPoint::new(0.5, 0.88))
+    let toast = (drawing && !notice.is_empty()).then(|| {
+        Passive(
+            label(notice)
+                .text_size(12.5)
+                .color(accent())
+                .padding(10.px())
+                .background_color(panel_bg())
+                .corner_radius(8.px()),
+        )
+        .alignment(UnitPoint::new(0.5, 0.88))
     });
     let dim = modal.then(|| {
         xilem::view::canvas(|_: &mut App, _, scene, size| {
@@ -478,49 +495,30 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 tab("Layout", false, Layouts).boxed()
             }
         }),
-        (drawing && !app.viewport.narrow).then(|| {
-            flex_row((
-                hinted(
-                    icon(
-                        Icon::Liquify,
-                        "Liquify warp",
-                        app.editor.session.liquify_draft().is_some(),
-                        |a| a.dispatch(Liquify),
-                    ),
-                    "Liquify warp",
-                    ", Q · Push, pinch, expand or twirl across one or all layers",
-                ),
-                hinted(
-                    icon(
-                        Icon::Finish,
-                        "Finish and color adjust",
-                        app.editor.session.finish_draft().is_some(),
-                        |a| a.dispatch(Finish),
-                    ),
-                    "Finish & color",
-                    ", E · Hue/Sat, Tone Curve, Blur & Gradient Map",
-                ),
-                hinted(
-                    icon(
-                        Icon::Value,
-                        "Grayscale value check",
-                        app.layer_ui.value_check,
-                        |a| a.dispatch(ValueCheck),
-                    ),
-                    "Value check",
-                    ", U · View canvas luminance in grayscale",
-                ),
-                hinted(
-                    icon(Icon::Reference, "Reference", app.reference.visible, |a| {
-                        a.dispatch(ToggleReference)
-                    }),
-                    "Reference",
-                    ", R · Toggle floating reference image",
-                ),
-            ))
-            .gap(4.px())
+        drawing.then(|| {
+            hinted(
+                button(label("Actions").text_size(12.).color(FG), |a: &mut App| {
+                    a.dispatch(QuickActions);
+                    let width = a.editor.canvas.viewport.view_rect().width();
+                    if a.layer_ui.quick_actions_open {
+                        let x = if a.layout_spec().left { width } else { 0. };
+                        a.layer_ui.quick_actions_at = Some(Point::new(x, 0.));
+                    }
+                })
+                .background_color(if app.layer_ui.quick_actions_open {
+                    selected_bg()
+                } else {
+                    panel_bg()
+                })
+                .corner_radius(6.px())
+                .height(27.px())
+                .padding(Padding::from_vh(4.px(), 8.px()))
+                .border_width(0.px()),
+                "Canvas actions",
+                "Liquify, Finish, Value check, Reference and drawing shortcuts",
+            )
         }),
-        (!app.viewport.narrow).then(|| {
+        (!drawing && !app.viewport.narrow).then(|| {
             let chord = &app.shortcuts.map.binding(Cookbook).chord;
             let detail = if chord.is_empty() {
                 "Visual guide to brushes, tools and workflows".to_owned()

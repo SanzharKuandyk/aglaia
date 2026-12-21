@@ -16,7 +16,7 @@ impl App {
             Request::PasteReference | Request::Reference(_) => Command::Reference,
             Request::Fill(_) => Command::Fill,
             Request::Relocate(..) | Request::DeleteProject(_) => Command::Save,
-            Request::WriteCatalog(_)
+            Request::WriteCatalog(..)
             | Request::WriteLayouts(_)
             | Request::WriteDisplay(_)
             | Request::WriteTools(_)
@@ -186,7 +186,7 @@ impl App {
                 });
                 self.brushes.previews.prepare(&self.brushes.shelf);
                 if self.brushes.saved_tools.is_none() {
-                    self.notice = "Tool adjustments available this session only".into();
+                    self.notice = "Saved tool adjustments could not be loaded".into();
                 }
             }
             Reply::ToolsWritten(result) => {
@@ -268,7 +268,7 @@ impl App {
                 }
             }
             Reply::Failed(msg) => self.notice = msg,
-            Reply::Opened(mut doc, location) => {
+            Reply::Opened(mut doc, location, preview) => {
                 if location.template() {
                     doc.name = "Untitled".into();
                     self.install(doc, None);
@@ -279,10 +279,10 @@ impl App {
                         doc.name = name.to_owned();
                     }
                     self.install(doc, Some(location.clone()));
-                    self.remember(&location, None);
+                    self.remember_preview(&location, preview);
                 }
             }
-            Reply::Saved(revision, _) if saving_sheet => {
+            Reply::Saved(revision, _, _) if saving_sheet => {
                 if let Some(p) = &mut self.practice {
                     p.saved = Some(revision);
                 }
@@ -291,17 +291,17 @@ impl App {
                 }
                 self.notice = "Practice copy saved in Private / Training".into();
             }
-            Reply::Saved(_, location) if location.template() => {
+            Reply::Saved(_, location, _) if location.template() => {
                 self.notice = "Template saved. The current project is unchanged.".into()
             }
-            Reply::Saved(revision, location) => {
+            Reply::Saved(revision, location, preview) => {
                 self.io.saved_revision = Some(revision);
                 if let Some(name) = location.title() {
                     self.editor.session.document.name = name.to_owned();
                     self.io.home_preview = false;
                 }
                 self.io.private_origin = false;
-                self.remember(&location, None);
+                self.remember_preview(&location, preview);
                 if matches!(self.overlay, Overlay::Project(_) | Overlay::Library) {
                     self.overlay = Overlay::None;
                 }
@@ -344,9 +344,13 @@ impl App {
     pub(super) fn proceed(&mut self, intent: Intent) {
         self.overlay = Overlay::None;
         match intent {
-            Intent::New => self.overlay = Overlay::New,
+            Intent::New => {
+                self.form.suggest(&self.collection.catalog.recent_sizes);
+                self.overlay = Overlay::New;
+            }
             Intent::Preset(width, height) => {
                 let doc = Document::new("Untitled".into(), width, height).expect("valid preset");
+                self.record_canvas_size((width, height));
                 self.install(doc, None);
             }
             Intent::Open => self.submit(Request::Open(Location::Quick)),
@@ -435,6 +439,7 @@ impl App {
         match doc {
             Ok(mut doc) => {
                 doc.resolution = resolution;
+                self.record_canvas_size((doc.width, doc.height));
                 self.install(doc, None);
             }
             Err(msg) => self.notice = msg.into(),

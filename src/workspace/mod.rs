@@ -22,6 +22,7 @@ mod codec;
 pub mod export;
 mod location;
 mod picker;
+mod preview;
 mod psd;
 mod reference;
 
@@ -29,11 +30,12 @@ pub use catalog::Catalog;
 pub use export::ExportFormat;
 pub use location::Location;
 pub use picker::{Picker, Purpose};
+pub use preview::ProjectPreview;
 
 pub enum Request {
     Browse(Picker),
     ListFolders(bool),
-    WriteCatalog(String),
+    WriteCatalog(String, String),
     Relocate(Location, Location),
     DeleteProject(Location),
     WriteDisplay(String),
@@ -95,8 +97,8 @@ pub enum Reply {
     KeysLoaded(io::Result<String>),
     KeysWritten(io::Result<()>),
     Reference(Result<ImageData, String>),
-    Opened(Document, Location),
-    Saved(u64, Location),
+    Opened(Document, Location, Option<ProjectPreview>),
+    Saved(u64, Location, Option<ProjectPreview>),
     Exported,
     SlotOccupied,
     Failed(String),
@@ -171,7 +173,9 @@ impl Request {
             | Self::Relocate(_, Location::Disk(_)) => {
                 Ok(Reply::Failed("Manage PC files in your file manager".into()))
             }
-            Self::WriteCatalog(text) => Ok(Reply::CatalogWritten(Catalog::write(&text))),
+            Self::WriteCatalog(text, sizes) => {
+                Ok(Reply::CatalogWritten(Catalog::write(&text, &sizes)))
+            }
             Self::DeleteProject(location) => {
                 fs::remove_file(location.path(&directory()?))?;
                 Ok(Reply::DeletedProject(location))
@@ -204,10 +208,9 @@ impl Request {
             Self::WriteKeys(text) => Ok(Reply::KeysWritten(store_text("shortcuts.txt", &text))),
             Self::Open(location) => {
                 let file = File::open(location.path(&directory()?))?;
-                Ok(Reply::Opened(
-                    codec::decode(BufReader::new(file))?,
-                    location,
-                ))
+                let doc = codec::decode(BufReader::new(file))?;
+                let preview = ProjectPreview::capture(&doc, &location);
+                Ok(Reply::Opened(doc, location, preview))
             }
             Self::Save {
                 location,
@@ -223,7 +226,8 @@ impl Request {
                     return Ok(Reply::Failed("Name in use. Choose another name.".into()));
                 }
                 replace(&path, mode, |writer| codec::encode(&doc, writer))?;
-                Ok(Reply::Saved(revision, location))
+                let preview = ProjectPreview::capture(&doc, &location);
+                Ok(Reply::Saved(revision, location, preview))
             }
         }
     }
@@ -354,7 +358,7 @@ mod tests {
             .run()
         };
         let read_title = || {
-            let Reply::Opened(doc, _) = Request::Open(location.clone()).run() else {
+            let Reply::Opened(doc, _, _) = Request::Open(location.clone()).run() else {
                 panic!("could not reopen temporary project");
             };
             doc.name

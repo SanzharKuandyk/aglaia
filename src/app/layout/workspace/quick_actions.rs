@@ -16,19 +16,20 @@ use xilem::{
 use crate::{
     app::widgets::slide::{Offset, Slide},
     config::Command::{
-        self, AlphaLock, Clear, ClipLayer, Finish, Fit, Liquify, Mirror, QuickActions, Swatch,
-        ValueCheck,
+        self, AlphaLock, Clear, ClipLayer, Cookbook, Finish, Fit, Layouts, Liquify, Mirror,
+        QuickActions, Settings, Swatch, ToggleReference, ValueCheck,
     },
 };
 
 use super::super::{
-    App, FG, MUTED, accent, floating_bg, floating_shadow, hairline, raised_bg, recessed_bg,
-    selected_bg,
+    App, FG, MUTED, accent, floating_bg, floating_shadow, hairline,
+    icons::{self, Icon},
+    raised_bg, recessed_bg, selected_bg,
 };
 use super::locked;
 
 const CARD_WIDTH: f64 = 248.;
-const CARD_ESTIMATED_HEIGHT: f64 = 214.;
+const CARD_ESTIMATED_HEIGHT: f64 = 278.;
 const EDGE_MARGIN: f64 = 12.;
 const CURSOR_OFFSET: f64 = 16.;
 
@@ -75,8 +76,15 @@ fn item(
 ) -> impl WidgetView<App> + use<> {
     let chord = short_key(&app.shortcuts.map.binding(command).chord);
     let has_key = !chord.is_empty();
+    let glyph = match command {
+        ValueCheck => Some(Icon::Value),
+        Finish => Some(Icon::Finish),
+        Liquify => Some(Icon::Liquify),
+        _ => None,
+    };
     button(
         flex_row((
+            glyph.map(|glyph| sized_box(icons::symbol(glyph, name, active)).dims(12.px())),
             label(name)
                 .text_size(11.)
                 .color(if active { accent() } else { FG })
@@ -84,7 +92,7 @@ fn item(
             FlexSpacer::Flex(1.),
             has_key.then(|| keycap(chord, active)),
         ))
-        .gap(4.px()),
+        .gap(3.px()),
         move |a: &mut App| {
             if !locked(a) {
                 a.layer_ui.close_quick_actions();
@@ -194,6 +202,16 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
             flex_row((
                 item(app, "Clear", Clear, false).flex(1.),
                 item(app, "Fit view", Fit, false).flex(1.),
+            ))
+            .gap(5.px()),
+            flex_row((
+                item(app, "Reference", ToggleReference, app.reference.visible).flex(1.),
+                item(app, "Cookbook", Cookbook, false).flex(1.),
+            ))
+            .gap(5.px()),
+            flex_row((
+                item(app, "Layout", Layouts, false).flex(1.),
+                item(app, "Settings", Settings, false).flex(1.),
             ))
             .gap(5.px()),
         ))

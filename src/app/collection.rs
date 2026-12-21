@@ -1,7 +1,7 @@
 //! Navigation state belongs to the window. Only the catalog survives a restart.
 use std::io;
 
-use crate::workspace::{Catalog, Location, Purpose, Request, SaveMode};
+use crate::workspace::{Catalog, Location, ProjectPreview, Purpose, Request, SaveMode};
 
 use super::{App, Intent, Library, Overlay, Page, preferences::Startup};
 
@@ -29,9 +29,16 @@ impl App {
         let starting = self.collection.starting;
         self.collection.starting = false;
         match result {
-            Ok(catalog) => {
+            Ok(mut catalog) => {
+                let early_sizes = std::mem::take(&mut self.collection.catalog.recent_sizes);
+                for size in early_sizes.iter().rev() {
+                    catalog.record_size(*size);
+                }
                 self.collection.catalog = catalog;
                 self.collection.ready = true;
+                if !early_sizes.is_empty() {
+                    self.store_catalog();
+                }
             }
             Err(_) => self.notice = "Home library unavailable. Use Files to open a project.".into(),
         }
@@ -60,8 +67,11 @@ impl App {
             return;
         }
         if self.io.jobs.as_ref().is_some_and(|tx| {
-            tx.send(Request::WriteCatalog(self.collection.catalog.encode()))
-                .is_ok()
+            tx.send(Request::WriteCatalog(
+                self.collection.catalog.encode(),
+                self.collection.catalog.encode_sizes(),
+            ))
+            .is_ok()
         }) {
             self.collection.writes += 1;
         } else {
@@ -77,6 +87,35 @@ impl App {
         self.store_catalog();
     }
 
+    pub(super) fn record_canvas_size(&mut self, size: (u32, u32)) {
+        self.collection.catalog.record_size(size);
+        self.store_catalog();
+    }
+
+    pub(super) fn remember_preview(
+        &mut self,
+        location: &Location,
+        preview: Option<ProjectPreview>,
+    ) {
+        if matches!(location, Location::Disk(_)) {
+            return;
+        }
+        self.collection.catalog.visit(location, None);
+        if let Some(preview) = preview
+            && let Some(entry) = self
+                .collection
+                .catalog
+                .entries
+                .iter_mut()
+                .find(|entry| entry.location.same_file(location) && !entry.hidden)
+        {
+            let size = preview.size;
+            entry.preview = Some(preview);
+            self.collection.catalog.record_size(size);
+        }
+        self.store_catalog();
+    }
+
     pub(super) fn confirm_removal(&mut self) {
         if self.io.pending.is_some() {
             return;
@@ -88,6 +127,7 @@ impl App {
             Overlay::RemoveProject(None) => {
                 for entry in &mut self.collection.catalog.entries {
                     entry.hidden = true;
+                    entry.preview = None;
                 }
                 self.collection.reset_view();
                 self.io.home_preview = false;
@@ -131,6 +171,9 @@ impl App {
             .find(|e| &e.location == location)
         {
             entry.hidden = !entry.hidden;
+            if entry.hidden {
+                entry.preview = None;
+            }
             self.io.home_preview = false;
             self.store_catalog();
         }

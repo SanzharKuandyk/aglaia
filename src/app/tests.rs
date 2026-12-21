@@ -242,7 +242,7 @@ fn saving_during_layer_adjustment_preserves_exact_undo_point() {
     let snapshot = s.snapshot();
     s.layer_opacity(40);
     let branch = s.revision();
-    app.receive(Reply::Saved(saved, Location::Quick));
+    app.receive(Reply::Saved(saved, Location::Quick, None));
     assert!(app.dirty());
     app.dispatch(Command::Undo);
     assert!(!app.dirty());
@@ -432,7 +432,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
         panic!("expected new project")
     };
     assert!(doc.tile_count() > 0 && location.private());
-    app.receive(Reply::Saved(revision, location));
+    app.receive(Reply::Saved(revision, location, None));
     assert!(app.io.target.is_none() && app.dirty());
     assert_eq!(app.editor.session.past().len(), 1);
     assert!(!app.practice.as_ref().unwrap().unsaved());
@@ -630,6 +630,25 @@ fn tool_restore_is_atomic_and_preserves_early_input() {
     assert!(b.brushes.saved_tools.is_none());
     assert_eq!(b.editor.session.brush, b.brushes.shelf.active().brush);
     assert_eq!(b.editor.session.eraser_override_px, None);
+}
+
+#[test]
+fn retired_brush_adjustments_do_not_disable_tool_persistence() {
+    let mut app = App::new();
+    app.receive(Reply::BrushesLoaded(Ok(app.brushes.shelf.encode())));
+    let retired = "Pencils\tDrafting HB\t18\t85\t12\n";
+    let saved = format!("{retired}eraser\t40\nPencils\tPencil\t31\t83\t11\n");
+    app.receive(Reply::ToolsLoaded(Ok(saved)));
+    assert!(app.brushes.saved_tools.is_some());
+    assert!(app.notice.is_empty());
+    assert_eq!(app.editor.session.tool_diameter(), 31);
+    app.editor.session.set_tool_diameter(42);
+    let text = app.brushes.shelf.encode_tools(
+        app.editor.session.brush,
+        app.editor.session.eraser_override_px,
+    );
+    assert!(text.contains(retired));
+    assert!(text.contains("Pencils\tPencil\t42\t83\t11\n"));
 }
 
 #[test]

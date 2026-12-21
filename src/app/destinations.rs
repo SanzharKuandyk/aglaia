@@ -142,7 +142,7 @@ mod tests {
         };
         assert_eq!(location, Location::Disk(path.clone()));
         assert_eq!(doc.name, "Painting");
-        app.receive(Reply::Saved(revision, location));
+        app.receive(Reply::Saved(revision, location, None));
         assert!(app.collection.catalog.entries.is_empty());
         assert_eq!(
             app.suggested_path(Purpose::ExportPng),

@@ -1,5 +1,5 @@
-//! Home lists standard projects by path. No thumbnails or private filenames
-//! are stored here. A missing index can be rebuilt from the project folders.
+//! Home lists standard projects by path. Thumbnails are session-only and
+//! private projects never enter this index.
 use std::{
     cmp::Reverse,
     collections::HashSet,
@@ -9,21 +9,27 @@ use std::{
     time::SystemTime,
 };
 
-use super::{Location, read_text};
+use super::preview::ProjectPreview;
+use super::{Location, codec, read_text};
+use crate::document::MAX_SIDE;
 
 const INDEX: &str = "home.v1";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const SIZES_INDEX: &str = "canvas-sizes.v1";
+pub const RECENT_SIZE_LIMIT: usize = 6;
 
 #[derive(Default, Debug)]
 pub struct Catalog {
     pub entries: Vec<Entry>,
     pub last_folder: Option<(String, bool)>,
+    pub recent_sizes: Vec<(u32, u32)>,
 }
 
 #[derive(Debug)]
 pub struct Entry {
     pub location: Location,
     pub hidden: bool,
+    pub preview: Option<ProjectPreview>,
 }
 
 impl Catalog {
@@ -33,7 +39,17 @@ impl Catalog {
             Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e),
         };
-        Self::scan(&super::directory()?, &text)
+        let mut catalog = Self::scan(&super::directory()?, &text)?;
+        if let Ok(sizes) = read_text(SIZES_INDEX, 1024) {
+            for line in sizes.lines().rev() {
+                if let Some((width, height)) = line.split_once('\t')
+                    && let (Ok(width), Ok(height)) = (width.parse(), height.parse())
+                {
+                    catalog.record_size((width, height));
+                }
+            }
+        }
+        Ok(catalog)
     }
 
     fn scan(root: &Path, text: &str) -> io::Result<Self> {
@@ -58,7 +74,11 @@ impl Catalog {
                 Location::named(folder, name, false, false).map_err(|_| invalid())?
             };
             if location.path(root).try_exists()? {
-                catalog.entries.push(Entry { location, hidden });
+                catalog.entries.push(Entry {
+                    location,
+                    hidden,
+                    preview: None,
+                });
             }
         }
 
@@ -109,7 +129,20 @@ impl Catalog {
             .extend(discovered.into_iter().map(|(_, location)| Entry {
                 location,
                 hidden: false,
+                preview: None,
             }));
+        // Read only the small headers of visible standard projects, never
+        // decode artwork just to suggest dimensions on startup.
+        let sizes: Vec<_> = catalog
+            .entries
+            .iter()
+            .filter(|entry| !entry.hidden)
+            .take(RECENT_SIZE_LIMIT * 2)
+            .filter_map(|entry| project_size(root, &entry.location))
+            .collect();
+        for size in sizes.into_iter().rev() {
+            catalog.record_size(size);
+        }
         Ok(catalog)
     }
 
@@ -140,11 +173,28 @@ impl Catalog {
         text
     }
 
-    pub(super) fn write(text: &str) -> io::Result<()> {
+    pub fn record_size(&mut self, size: (u32, u32)) {
+        if !(1..=MAX_SIDE).contains(&size.0) || !(1..=MAX_SIDE).contains(&size.1) {
+            return;
+        }
+        self.recent_sizes.retain(|previous| *previous != size);
+        self.recent_sizes.insert(0, size);
+        self.recent_sizes.truncate(RECENT_SIZE_LIMIT);
+    }
+
+    pub fn encode_sizes(&self) -> String {
+        self.recent_sizes
+            .iter()
+            .map(|(w, h)| format!("{w}\t{h}\n"))
+            .collect()
+    }
+
+    pub(super) fn write(text: &str, sizes: &str) -> io::Result<()> {
         if text.len() as u64 > MAX_BYTES {
             return Err(io::Error::other("Home index too large"));
         }
-        super::store_text(INDEX, text)
+        super::store_text(INDEX, text)?;
+        super::store_text(SIZES_INDEX, sizes)
     }
 
     pub fn visit(&mut self, location: &Location, previous: Option<&Location>) {
@@ -158,14 +208,23 @@ impl Catalog {
             self.last_folder = Some((folder.clone(), *private));
         }
         if location.private() {
+            // Moving a standard project to Private removes public index metadata.
+            if let Some(previous) = previous {
+                self.entries
+                    .retain(|entry| !entry.location.same_file(previous));
+            }
             return;
         }
         let mut hidden = false;
-        self.entries.retain(|entry| {
+        let mut preview = None;
+        self.entries.retain_mut(|entry| {
             if entry.location.same_file(location)
                 || previous.is_some_and(|p| entry.location.same_file(p))
             {
                 hidden |= entry.hidden;
+                if preview.is_none() {
+                    preview = entry.preview.take();
+                }
                 return false;
             }
             true
@@ -175,9 +234,21 @@ impl Catalog {
             Entry {
                 location: location.clone(),
                 hidden,
+                preview,
             },
         );
     }
+}
+
+fn project_size(root: &Path, location: &Location) -> Option<(u32, u32)> {
+    if location.private() || location.template() || matches!(location, Location::Disk(_)) {
+        return None;
+    }
+    let path = location.path(root);
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    codec::dimensions(fs::File::open(path).ok()?).ok()
 }
 
 impl Location {
@@ -209,6 +280,21 @@ impl Location {
 mod tests {
     use std::env::temp_dir;
     use uuid::Uuid;
+
+    #[test]
+    fn recent_sizes_are_bounded_deduplicated_and_ordered() {
+        let mut catalog = Catalog::default();
+        for side in 1..=10 {
+            catalog.record_size((side, 100));
+        }
+        catalog.record_size((8, 100));
+        catalog.record_size((0, 100));
+        assert_eq!(
+            catalog.recent_sizes,
+            vec![(8, 100), (10, 100), (9, 100), (7, 100), (6, 100), (5, 100)]
+        );
+        assert_eq!(catalog.encode_sizes().lines().count(), RECENT_SIZE_LIMIT);
+    }
 
     use super::*;
 

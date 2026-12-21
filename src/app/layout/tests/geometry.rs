@@ -20,7 +20,7 @@ use crate::{
     app::{layouts::Panel, preferences::Scheme, widgets::PointerArea},
     config::DOCK_WIDTH,
     document::Blend,
-    editor::Tool,
+    editor::{Selection, Tool},
     workspace::Location,
 };
 
@@ -541,14 +541,14 @@ fn home_stays_visible_and_inert_under_dialogs() {
     let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
     pump(&mut root, &mut app, true);
     let tree = root.get_subwindow_root(0);
-    let hidden = action_bounds(tree, "Hidden").center();
+    let hidden = action_bounds(tree, "Hidden work").center();
     let background = find_named(tree, "Recent work").unwrap().id();
     for overlay in [Overlay::RemoveProject(None), Overlay::Library, Overlay::New] {
         app.overlay = overlay;
         pump(&mut root, &mut app, true);
         assert!(root.has_widget(background));
         assert!(
-            find_named(root.get_subwindow_root(0), "Hidden")
+            find_named(root.get_subwindow_root(0), "Hidden work")
                 .unwrap()
                 .ctx()
                 .is_disabled()
@@ -556,6 +556,70 @@ fn home_stays_visible_and_inert_under_dialogs() {
         drag(&mut root, hidden, hidden);
         pump(&mut root, &mut app, true);
         assert!(!app.collection.hidden);
+    }
+}
+
+#[test]
+fn home_new_canvas_prefills_recent_dimensions_at_both_window_sizes() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    for (width, height) in [(520, 560), (1280, 800)] {
+        let mut app = App::new();
+        app.collection.catalog.record_size((1200, 800));
+        app.collection.catalog.record_size((2000, 3000));
+        app.dispatch(Command::Home);
+        let (mut root, mut pump) = mount(
+            &mut app,
+            PhysicalSize::new(width, height),
+            1.,
+            runtime.clone(),
+        );
+        pump(&mut root, &mut app, true);
+        let window = Rect::new(0., 0., f64::from(width), f64::from(height));
+        let new = action_bounds(root.get_subwindow_root(0), "Custom size");
+        assert!(window.contains_rect(new));
+        drag(&mut root, new.center(), new.center());
+        pump(&mut root, &mut app, true);
+        assert!(matches!(app.overlay, Overlay::New));
+        assert_eq!(
+            (app.form.width.as_str(), app.form.height.as_str()),
+            ("2000", "3000")
+        );
+        let size = action_bounds(root.get_subwindow_root(0), "1200 × 800");
+        assert!(window.contains_rect(size));
+        drag(&mut root, size.center(), size.center());
+        pump(&mut root, &mut app, true);
+        assert_eq!(
+            (app.form.width.as_str(), app.form.height.as_str()),
+            ("1200", "800")
+        );
+        assert!(window.contains_rect(action_bounds(root.get_subwindow_root(0), "Create")));
+    }
+}
+
+#[test]
+fn home_notice_is_dismissible_and_stays_below_project_actions() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    for (width, height) in [(520, 560), (1280, 800)] {
+        let mut app = App::new();
+        app.dispatch(Command::Home);
+        app.collection.catalog.visit(&Location::Quick, None);
+        app.notice = "Saved tool adjustments could not be loaded".into();
+        let (mut root, mut pump) = mount(
+            &mut app,
+            PhysicalSize::new(width, height),
+            1.,
+            runtime.clone(),
+        );
+        pump(&mut root, &mut app, true);
+        let tree = root.get_subwindow_root(0);
+        let status = bounds(find_named(tree, &app.notice).unwrap());
+        let dismiss = action_bounds(tree, "Dismiss");
+        assert!(Rect::new(0., 0., f64::from(width), f64::from(height)).contains_rect(dismiss));
+        let project = action_bounds(tree, "Quick draft");
+        assert!(status.y0 >= project.y1 || project.y0 >= f64::from(height) - 40.);
+        drag(&mut root, dismiss.center(), dismiss.center());
+        pump(&mut root, &mut app, true);
+        assert!(app.notice.is_empty());
     }
 }
 
@@ -708,6 +772,50 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     root.handle_pointer_event(replay::event(top, Some(false)));
     pump(&mut root, &mut app, true);
     assert_eq!(app.editor.session.document.layers[0].id.0, 1);
+}
+
+#[test]
+fn transform_actions_stay_outside_the_canvas_at_narrow_and_wide_sizes() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    for (width, height) in [(520, 560), (1280, 800)] {
+        let mut app = App::new();
+        app.editor.session.begin(Point::new(400., 400.)).unwrap();
+        app.editor.session.finish();
+        app.editor.session.selection = Some(
+            Selection::lasso(
+                &[
+                    Point::new(380., 380.),
+                    Point::new(440., 380.),
+                    Point::new(380., 440.),
+                ],
+                app.editor.session.document.paint_bounds(),
+            )
+            .unwrap(),
+        );
+        app.editor.session.begin_transform().unwrap();
+        let (mut root, mut pump) = mount(
+            &mut app,
+            PhysicalSize::new(width, height),
+            1.,
+            runtime.clone(),
+        );
+        pump(&mut root, &mut app, true);
+        let measure = |tree: WidgetRef<'_, dyn Widget>| {
+            let canvas = bounds(find_named(tree, "Drawing surface").unwrap());
+            let window = Rect::new(0., 0., f64::from(width), f64::from(height));
+            ["Flip H", "Flip V", "Reset", "Cancel", "Apply"].map(|name| {
+                let action = action_bounds(tree, name);
+                assert!(window.contains_rect(action), "{name}: {action:?}");
+                assert!(action.y0 >= canvas.y1 - 1., "{name} overlaps canvas");
+                action
+            })
+        };
+        let before = measure(root.get_subwindow_root(0));
+        app.editor.canvas.pan((180., -90.).into());
+        app.editor.canvas.zoom(Point::new(200., 100.), 4.);
+        pump(&mut root, &mut app, true);
+        assert_eq!(before, measure(root.get_subwindow_root(0)));
+    }
 }
 
 #[test]

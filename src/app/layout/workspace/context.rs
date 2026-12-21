@@ -242,7 +242,18 @@ fn transform_controls(app: &App) -> Box<AnyWidgetView<App>> {
         format!("{sx}% × {sy}%   {angle}°")
     };
     flex_row((
-        label("Transform").text_size(12.).color(accent()),
+        label(
+            if floating
+                .original_selection()
+                .is_some_and(|selection| selection.polygon().is_some())
+            {
+                "Lasso transform"
+            } else {
+                "Transform"
+            },
+        )
+        .text_size(12.)
+        .color(accent()),
         label(dims).text_size(12.).color(MUTED),
     ))
     .gap(8.px())

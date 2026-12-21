@@ -24,6 +24,8 @@ pub struct Shelf {
     entries: Vec<Recipe>,
     // Working adjustments never modify a stored recipe.
     working: BTreeMap<usize, WorkingSettings>,
+    // Keep adjustments for retired presets so library upgrades are reversible.
+    unavailable_adjustments: Vec<String>,
     quick_slots: QuickSlots,
     recent: Vec<usize>,
     pub active: usize,
@@ -44,6 +46,7 @@ impl Default for Shelf {
             category: Some(Category::Pencils),
             active: 0,
             working: Default::default(),
+            unavailable_adjustments: Vec::new(),
             page: 0,
             loaded: false,
         }

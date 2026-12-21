@@ -6,6 +6,12 @@ use crate::config::TOOL_DIAMETER;
 
 use super::{Brush, Shelf, WorkingSettings};
 
+struct SavedTools {
+    adjustments: BTreeMap<usize, WorkingSettings>,
+    eraser: Option<u32>,
+    unavailable: Vec<String>,
+}
+
 impl From<Brush> for WorkingSettings {
     fn from(brush: Brush) -> Self {
         Self {
@@ -43,6 +49,9 @@ impl Shelf {
                 .expect("write to String");
             }
         }
+        for line in &self.unavailable_adjustments {
+            writeln!(text, "{line}").expect("write to String");
+        }
         text
     }
 
@@ -52,27 +61,29 @@ impl Shelf {
         active: &mut Brush,
         eraser: &mut Option<u32>,
     ) -> Option<()> {
-        let (mut saved, saved_eraser) = self.parse_tools(text)?;
+        let mut saved = self.parse_tools(text)?;
         // Never replace settings changed while the worker was loading.
         let active_changed =
             WorkingSettings::from(*active) != WorkingSettings::from(self.active().brush);
         if !active_changed
             && !self.working.contains_key(&self.active)
-            && let Some(settings) = saved.get(&self.active)
+            && let Some(settings) = saved.adjustments.get(&self.active)
         {
             active.diameter = settings.diameter;
             active.opacity = settings.opacity;
             active.smoothing = settings.smoothing;
         }
-        saved.append(&mut self.working);
-        self.working = saved;
-        *eraser = eraser.or(saved_eraser);
+        saved.adjustments.append(&mut self.working);
+        self.working = saved.adjustments;
+        self.unavailable_adjustments = saved.unavailable;
+        *eraser = eraser.or(saved.eraser);
         Some(())
     }
 
-    fn parse_tools(&self, text: &str) -> Option<(BTreeMap<usize, WorkingSettings>, Option<u32>)> {
+    fn parse_tools(&self, text: &str) -> Option<SavedTools> {
         let mut eraser = None;
         let mut settings = BTreeMap::new();
+        let mut unavailable = Vec::new();
         for line in text.lines() {
             let mut fields = line.split('\t');
             let category = fields.next()?;
@@ -87,23 +98,37 @@ impl Shelf {
                 continue;
             }
             let name = fields.next()?;
-            let index = self.entries.iter().position(|recipe| {
-                recipe.name == name && format!("{:?}", recipe.category) == category
-            })?;
             let adjustment = WorkingSettings {
                 diameter: fields.next()?.parse().ok()?,
                 opacity: fields.next()?.parse().ok()?,
                 smoothing: fields.next()?.parse().ok()?,
             };
-            if fields.next().is_some()
+            if name.is_empty()
+                || category.is_empty()
+                || fields.next().is_some()
                 || !TOOL_DIAMETER.contains(&adjustment.diameter)
                 || !(1..=100).contains(&adjustment.opacity)
                 || adjustment.smoothing > 100
-                || settings.insert(index, adjustment).is_some()
             {
                 return None;
             }
+            // A preset can disappear during a catalog update. Retain its valid
+            // record without preventing the remaining tools from loading.
+            let index = self.entries.iter().position(|recipe| {
+                recipe.name == name && format!("{:?}", recipe.category) == category
+            });
+            if let Some(index) = index {
+                if settings.insert(index, adjustment).is_some() {
+                    return None;
+                }
+            } else {
+                unavailable.push(line.to_owned());
+            }
         }
-        Some((settings, eraser))
+        Some(SavedTools {
+            adjustments: settings,
+            eraser,
+            unavailable,
+        })
     }
 }
