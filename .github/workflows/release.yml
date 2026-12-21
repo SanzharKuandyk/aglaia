@@ -79,14 +79,12 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $files = Get-ChildItem target/dist -File | ForEach-Object { $_.FullName }
-          $exists = $true
-          try {
-            gh release view $tag *> $null
-          } catch {
-            $exists = $false
-          }
-          if ($exists) {
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber
           } else {
             gh release create $tag $files --title "Insomnia $tag" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
           }
