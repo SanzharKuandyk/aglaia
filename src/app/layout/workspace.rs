@@ -132,9 +132,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             UnitPoint::TOP_RIGHT
         })
     });
-    flex_col((zstack((area, dock)).flex(1.), mode_bar::transform_bar(app)))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(0.px())
+    zstack((area, dock))
 }
 
 fn divider() -> impl WidgetView<App> {
@@ -202,21 +200,52 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
             ),
         ],
         divider(),
-        tool(Line, Tool::Line, Icon::Line, "Straight lines and shapes"),
-        tool(Fill, Tool::Fill, Icon::Fill, "Fill enclosed region"),
-        tool(
-            Picker,
-            Tool::Picker,
-            Icon::Picker,
-            "Sample color from canvas",
-        ),
-        tool(Select, Tool::Select, Icon::Select, "Rectangular selection"),
-        tool(Lasso, Tool::Lasso, Icon::Lasso, "Freehand selection"),
-        tool(
-            Object,
-            Tool::Object,
-            Icon::Object,
-            "Move or transform layer, image & paths",
+        vec![
+            tool(Line, Tool::Line, Icon::Line, "Straight lines and shapes"),
+            tool(Fill, Tool::Fill, Icon::Fill, "Fill enclosed region"),
+            tool(
+                Picker,
+                Tool::Picker,
+                Icon::Picker,
+                "Sample color from canvas",
+            ),
+            tool(Select, Tool::Select, Icon::Select, "Rectangular selection"),
+            tool(Lasso, Tool::Lasso, Icon::Lasso, "Freehand selection"),
+            tool(
+                Object,
+                Tool::Object,
+                Icon::Object,
+                "Move or transform layer, image & paths",
+            ),
+        ],
+        hinted(
+            button(
+                sized_box(icons::symbol(
+                    Icon::Liquify,
+                    Liquify.tool_label(),
+                    app.editor.session.liquify_draft().is_some(),
+                ))
+                .dims(TOOL_ICON_PX.px()),
+                |a: &mut App| a.dispatch(Liquify),
+            )
+            .dims(TOOL_BUTTON_PX.px())
+            .padding(7.px())
+            .background_color(if app.editor.session.liquify_draft().is_some() {
+                selected_bg()
+            } else {
+                panel_bg()
+            })
+            .border_width(0.px())
+            .corner_radius(6.px()),
+            Liquify.tool_label(),
+            {
+                let chord = key(Liquify);
+                if chord.is_empty() {
+                    "Push, pinch, expand or twirl across one or all layers".to_owned()
+                } else {
+                    format!("{chord} · Push, pinch, expand or twirl across one or all layers")
+                }
+            },
         ),
         divider(),
         tool(Hand, Tool::Hand, Icon::Hand, "Pan across the canvas"),

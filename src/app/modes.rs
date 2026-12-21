@@ -59,6 +59,10 @@ impl App {
                 self.editor.session.commit_liquify();
                 true
             }
+            Code::KeyQ => {
+                self.editor.session.cancel_liquify();
+                true
+            }
             Code::KeyR => {
                 self.editor.session.reset_liquify();
                 true
@@ -128,6 +132,10 @@ impl App {
                 }
                 true
             }
+            Code::KeyQ | Code::KeyX => {
+                self.editor.session.cancel_transform();
+                true
+            }
             Code::KeyH => {
                 self.editor.session.flip_floating(true);
                 true
@@ -151,6 +159,10 @@ impl App {
         match event.code {
             Code::KeyA => {
                 self.editor.session.commit_finish();
+                true
+            }
+            Code::KeyQ => {
+                self.editor.session.cancel_finish();
                 true
             }
             Code::KeyR => {
@@ -200,5 +212,77 @@ impl App {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use xilem::{
+        kurbo::Point,
+        masonry::core::keyboard::{
+            Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey,
+        },
+    };
+
+    use crate::{app::App, config::Command, editor::Tool};
+
+    fn press(code: Code) -> KeyboardEvent {
+        KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Unidentified),
+            code,
+            location: Location::Standard,
+            modifiers: Modifiers::default(),
+            repeat: false,
+            is_composing: false,
+        }
+    }
+
+    #[test]
+    fn left_hand_cancel_and_tool_switch_exit_modes_without_reaching_for_esc() {
+        let mut app = App::new();
+        app.editor.session.begin(Point::new(100., 100.)).unwrap();
+        app.editor.session.finish();
+
+        // Transform cancels cleanly on Q or X.
+        app.editor.session.begin_transform().unwrap();
+        assert!(app.mode_key(&press(Code::KeyQ)));
+        assert!(app.editor.session.floating().is_none());
+
+        app.editor.session.begin_transform().unwrap();
+        assert!(app.mode_key(&press(Code::KeyX)));
+        assert!(app.editor.session.floating().is_none());
+
+        // Switching to Brush auto-commits Transform instead of trapping the artist.
+        app.editor.session.begin_transform().unwrap();
+        app.editor
+            .session
+            .floating_mut()
+            .unwrap()
+            .image
+            .placement
+            .center
+            .x += 40.;
+        app.dispatch(Command::Brush);
+        assert!(app.editor.session.floating().is_none());
+        assert_eq!(app.editor.session.tool, Tool::Brush);
+
+        // Liquify cancels cleanly on Q; untouched Liquify exits when switching to Eraser.
+        app.dispatch(Command::Liquify);
+        assert!(app.editor.session.liquify_draft().is_some());
+        assert!(app.mode_key(&press(Code::KeyQ)));
+        assert!(app.editor.session.liquify_draft().is_none());
+
+        app.dispatch(Command::Liquify);
+        assert!(app.editor.session.liquify_draft().is_some());
+        app.dispatch(Command::Eraser);
+        assert!(app.editor.session.liquify_draft().is_none());
+        assert_eq!(app.editor.session.tool, Tool::Eraser);
+
+        // Finish cancels cleanly on Q.
+        app.dispatch(Command::Finish);
+        assert!(app.editor.session.finish_draft().is_some());
+        assert!(app.mode_key(&press(Code::KeyQ)));
+        assert!(app.editor.session.finish_draft().is_none());
     }
 }

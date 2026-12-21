@@ -10,9 +10,9 @@ use xilem::{
 };
 
 use crate::config::Command::{
-    Brushes, Clear, Ellipse, Eraser, FillSource, History, Larger, Lasso, Line, Object, PickLayer,
-    Rasterize, Rectangle, Redo, ResetSize, Select, SelectOpaque, Smaller, Straighten, StylePath,
-    Transform, Undo,
+    Brush, Brushes, Clear, Deselect, Ellipse, Eraser, FillSource, History, Larger, Lasso, Line,
+    Object, PickLayer, Rasterize, Rectangle, Redo, ResetSize, Select, SelectOpaque, Smaller,
+    Straighten, StylePath, Transform, Undo,
 };
 use crate::config::TOOL_DIAMETER;
 use crate::editor::{
@@ -231,32 +231,130 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
     .boxed()
 }
 
-fn transform_controls(app: &App) -> Box<AnyWidgetView<App>> {
+fn transform_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
     let floating = app.editor.session.floating().expect("floating active");
     let angle = floating.image.placement.angle.to_degrees().round() as i32;
     let sx = (floating.scale_x * 100.).round() as i32;
     let sy = (floating.scale_y * 100.).round() as i32;
     let dims = if sx == sy {
-        format!("{sx}%   {angle}°")
+        format!("{sx}%  {angle}°")
     } else {
-        format!("{sx}% × {sy}%   {angle}°")
+        format!("{sx}%×{sy}%  {angle}°")
+    };
+    let show_label = available >= 620.;
+    let show_dims = available >= 520.;
+    let show_keys = available >= 760.;
+    let guarded = |a: &App| !locked(a);
+    let action_btn = |text: &'static str,
+                      key: &'static str,
+                      accented: bool,
+                      tip_title: &'static str,
+                      tip_detail: &'static str,
+                      click: fn(&mut App)| {
+        let key_fg = if accented { accent() } else { MUTED };
+        let key_bg = if accented {
+            accent().with_alpha(0.16)
+        } else {
+            xilem::Color::from_rgba8(255, 255, 255, 15)
+        };
+        hinted(
+            button(
+                flex_row((
+                    label(text)
+                        .text_size(11.5)
+                        .color(if accented { accent() } else { FG }),
+                    (show_keys && !key.is_empty()).then(|| {
+                        sized_box(label(key).text_size(9.5).color(key_fg))
+                            .padding(Padding::from_vh(0.px(), 4.px()))
+                            .background_color(key_bg)
+                            .corner_radius(3.px())
+                    }),
+                ))
+                .gap(5.px()),
+                move |a: &mut App| {
+                    if guarded(a) {
+                        click(a);
+                    }
+                },
+            )
+            .background_color(if accented { selected_bg() } else { panel_bg() })
+            .border(
+                if accented {
+                    accent().with_alpha(0.55)
+                } else {
+                    hairline()
+                },
+                1.px(),
+            )
+            .corner_radius(6.px())
+            .height(PILL_HEIGHT.px())
+            .padding(Padding::from_vh(3.px(), 8.px())),
+            tip_title,
+            tip_detail,
+        )
     };
     flex_row((
-        label(
-            if floating
-                .original_selection()
-                .is_some_and(|selection| selection.polygon().is_some())
-            {
-                "Lasso transform"
-            } else {
-                "Transform"
+        show_label.then(|| {
+            label(
+                if floating
+                    .original_selection()
+                    .is_some_and(|selection| selection.polygon().is_some())
+                {
+                    "Lasso"
+                } else {
+                    "Transform"
+                },
+            )
+            .text_size(12.)
+            .color(accent())
+        }),
+        show_dims.then(|| label(dims).text_size(11.5).color(MUTED)),
+        action_btn(
+            "Flip H",
+            "H",
+            floating.flip_x,
+            "Flip horizontally",
+            "H · Mirror selected pixels left to right",
+            |a| a.editor.session.flip_floating(true),
+        ),
+        action_btn(
+            "Flip V",
+            "V",
+            floating.flip_y,
+            "Flip vertically",
+            "V · Mirror selected pixels top to bottom",
+            |a| a.editor.session.flip_floating(false),
+        ),
+        action_btn(
+            "Reset",
+            "R",
+            false,
+            "Reset transform",
+            "R · Restore original position, scale and rotation",
+            |a| a.editor.session.reset_floating(),
+        ),
+        action_btn(
+            "Cancel",
+            "Q",
+            false,
+            "Cancel transform",
+            "Q, X or Esc · Restore original pixels and selection",
+            |a| a.editor.session.cancel_transform(),
+        ),
+        action_btn(
+            "Apply",
+            "A",
+            true,
+            "Apply transform",
+            "A, Enter, click outside or switch tool · Commit pixels",
+            |a| {
+                if let Err(error) = a.editor.session.commit_transform() {
+                    a.notice = error.into();
+                }
             },
-        )
-        .text_size(12.)
-        .color(accent()),
-        label(dims).text_size(12.).color(MUTED),
+        ),
     ))
-    .gap(8.px())
+    .gap(5.px())
     .boxed()
 }
 
@@ -546,7 +644,7 @@ pub(super) fn bar(app: &App) -> impl WidgetView<App> + use<> {
     } else if s.liquify_draft().is_some() {
         liquify_controls(app, available)
     } else if s.floating().is_some() {
-        transform_controls(app)
+        transform_controls(app, available)
     } else if s.current_layer().image().is_some()
         && !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate | Tool::Picker)
     {
@@ -574,17 +672,44 @@ pub(super) fn bar(app: &App) -> impl WidgetView<App> + use<> {
     } else if has_size || tool == Tool::Fill {
         brush_and_fill_controls(app, available)
     } else if matches!(tool, Tool::Select | Tool::Lasso) {
+        let has_selection = s.selection.is_some();
         flex_row((
             flex_row((
                 tab("Box", tool == Tool::Select, Select),
                 tab("Lasso", tool == Tool::Lasso, Lasso),
             ))
             .gap(2.px()),
-            s.selection
-                .is_none()
-                .then(|| tab("Select ink in frame", false, SelectOpaque)),
+            (!has_selection).then(|| tab("Select ink in frame", false, SelectOpaque)),
+            has_selection.then(|| {
+                hinted(
+                    tab("Transform", true, Transform),
+                    "Transform selection",
+                    "T, Ctrl+T, or drag inside · Move, stretch, rotate or flip",
+                )
+            }),
+            (has_selection && available >= 520.).then(|| {
+                hinted(
+                    tab("Paint", false, Brush),
+                    "Paint inside selection",
+                    "B · Switch to Brush clipped inside this mask",
+                )
+            }),
+            has_selection.then(|| {
+                hinted(
+                    tab("Clear", false, Clear),
+                    "Clear selected pixels",
+                    "Backspace · Erase pixels inside selection",
+                )
+            }),
+            has_selection.then(|| {
+                hinted(
+                    tab("Deselect", false, Deselect),
+                    "Deselect",
+                    "D, Esc, Ctrl+D or click outside · Remove selection mask",
+                )
+            }),
         ))
-        .gap(8.px())
+        .gap(6.px())
         .boxed()
     } else {
         let title = match tool {

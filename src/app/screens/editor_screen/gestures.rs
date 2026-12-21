@@ -346,7 +346,11 @@ impl EditorScreen {
             Lasso(trace) => {
                 trace.extend(at, zoom)?;
                 if end {
-                    self.session.selection = Some(Selection::lasso(&trace.points, bounds)?);
+                    if trace.points.len() < 3 && self.session.selection.is_some() {
+                        self.session.selection = None;
+                    } else {
+                        self.session.selection = Some(Selection::lasso(&trace.points, bounds)?);
+                    }
                 }
             }
             Enclose(trace) => {

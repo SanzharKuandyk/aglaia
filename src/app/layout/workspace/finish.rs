@@ -456,11 +456,11 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
         ),
         FlexSpacer::Flex(1.),
         hinted(
-            footer_btn("Cancel", "Esc", FG, raised_bg(), hairline(), |a| {
+            footer_btn("Cancel", "Q", FG, raised_bg(), hairline(), |a| {
                 a.editor.session.cancel_finish();
             }),
             "Cancel finish",
-            "Esc · Discard Finish preview",
+            "Q or Esc · Discard Finish preview",
         ),
         hinted(
             footer_btn("Apply", "A", accent(), selected_bg(), accent(), |a| {

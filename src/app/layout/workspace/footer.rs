@@ -141,7 +141,7 @@ fn context_hints(app: &App) -> Vec<HintItem> {
         push_fixed(&mut items, &["1–5"], "Mode", false);
         push_fixed(&mut items, &["L"], "Scope", false);
         push_pair(&mut items, app, Smaller, Larger, "Size");
-        push_fixed(&mut items, &["R"], "Reset", false);
+        push_fixed(&mut items, &["Q"], "Cancel", false);
         push_fixed(&mut items, &["A"], "Apply", false);
         items.truncate(max_items);
         return items;
@@ -150,9 +150,8 @@ fn context_hints(app: &App) -> Vec<HintItem> {
     if s.floating().is_some() {
         push_fixed(&mut items, &["←↑↓→"], "Nudge", false);
         push_fixed(&mut items, &["Shift"], "10 px", app.shortcuts.shift);
-        push_fixed(&mut items, &["H", "V"], "Flip", false);
-        push_fixed(&mut items, &["R"], "Reset", false);
-        push_fixed(&mut items, &["Enter"], "Apply", false);
+        push_fixed(&mut items, &["Q"], "Cancel", false);
+        push_fixed(&mut items, &["A"], "Apply", false);
         items.truncate(max_items);
         return items;
     }
@@ -160,8 +159,8 @@ fn context_hints(app: &App) -> Vec<HintItem> {
     if s.finish_draft().is_some() {
         push_fixed(&mut items, &["1–4"], "Mode", false);
         push_fixed(&mut items, &["R"], "Reset", false);
+        push_fixed(&mut items, &["Q"], "Cancel", false);
         push_fixed(&mut items, &["A"], "Apply", false);
-        push_fixed(&mut items, &["Esc"], "Cancel", false);
         items.truncate(max_items);
         return items;
     }

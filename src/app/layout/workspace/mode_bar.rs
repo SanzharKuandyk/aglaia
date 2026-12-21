@@ -1,6 +1,7 @@
-//! Contextual action strips for selection, liquify and transform modes.
-//! Transform has a separate workspace row so its actions stay reachable
-//! regardless of the position or size of the transformed artwork.
+//! Lightweight floating top-center action strips inside the canvas stack for
+//! Liquify mode selection and active-mask reminders while painting.
+//! Transform and Select/Lasso controls live directly in the reserved top context
+//! strip so entering or leaving a mode never shifts canvas geometry.
 
 use xilem::{
     AnyWidgetView, Color, WidgetView,
@@ -9,13 +10,13 @@ use xilem::{
         properties::{BoxShadow, LineBreaking, Padding},
     },
     style::Style,
-    view::{FlexSpacer, button, flex_row, label, sized_box},
+    view::{button, flex_row, label, sized_box},
 };
 
-use crate::config::Command::{Brush, Clear, Deselect, Transform};
+use crate::config::Command::{Clear, Deselect, Transform};
 use crate::editor::{LiquifyMode, Tool};
 
-use super::super::{App, FG, accent, floating_bg, hairline, hinted, panel_bg, selected_bg};
+use super::super::{App, FG, accent, floating_bg, hairline, hinted, selected_bg};
 use super::locked;
 
 const DIVIDER: Color = Color::from_rgba8(255, 255, 255, 22);
@@ -138,11 +139,11 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             }),
             sep(),
             hinted(
-                action("Cancel", if compact { "" } else { "Esc" }, false, |a| {
+                action("Cancel", if compact { "" } else { "Q" }, false, |a| {
                     a.editor.session.cancel_liquify();
                 }),
                 "Cancel liquify",
-                "Esc · Discard warp and restore original pixels",
+                "Q or Esc · Discard warp and restore original pixels",
             ),
             hinted(
                 action("Apply", if compact { "" } else { "A" }, true, |a| {
@@ -161,14 +162,19 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         return Some((
             sized_box(strip)
                 .dims((Dim::MaxContent, Dim::MaxContent))
-                .padding(10.px())
+                .padding(8.px())
                 .boxed(),
-            UnitPoint::BOTTOM,
+            UnitPoint::TOP,
         ));
     }
 
+    // While Select/Lasso is active, selection controls live directly in the top
+    // context bar. Show a compact top reminder pill only when another tool
+    // (such as Brush or Fill) is painting inside an active selection mask.
     session.selection.as_ref()?;
-    let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
+    if matches!(app.editor.tool(), Tool::Select | Tool::Lasso) {
+        return None;
+    }
     let compact = app.viewport.narrow;
     let key = |cmd| match app.shortcuts.map.binding(cmd).chord.as_str() {
         "Backspace" => "Bksp".to_owned(),
@@ -177,36 +183,26 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
     };
     let transform_key = if compact {
         String::new()
-    } else if selecting {
-        "T".into()
     } else {
         key(Transform)
     };
-    let paint_key = if compact { String::new() } else { key(Brush) };
     let clear_key = if compact { String::new() } else { key(Clear) };
     let deselect_key = if compact {
         String::new()
-    } else if selecting {
-        "D".into()
     } else {
         key(Deselect)
     };
     let strip = flex_row((
+        label("Mask")
+            .text_size(11.)
+            .color(accent())
+            .padding(Padding::from_vh(0.px(), 6.px())),
+        sep(),
         hinted(
-            action("Transform", transform_key, selecting, |a| {
-                a.dispatch(Transform)
-            }),
+            action("Transform", transform_key, false, |a| a.dispatch(Transform)),
             "Transform selection",
-            "T, Ctrl+T, or drag inside · Move, stretch, rotate or flip",
+            "Ctrl+T · Move, stretch, rotate or flip selected pixels",
         ),
-        selecting.then(sep),
-        selecting.then(|| {
-            hinted(
-                action("Paint", paint_key, false, |a| a.dispatch(Brush)),
-                "Paint inside selection",
-                "B · Switch to Brush and paint clipped inside this mask",
-            )
-        }),
         sep(),
         hinted(
             action("Clear", clear_key, false, |a| a.dispatch(Clear)),
@@ -215,11 +211,9 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
         ),
         sep(),
         hinted(
-            action("Deselect", deselect_key, !selecting, |a| {
-                a.dispatch(Deselect)
-            }),
+            action("Deselect", deselect_key, true, |a| a.dispatch(Deselect)),
             "Deselect",
-            "D, Esc or Ctrl+D · Remove active selection mask",
+            "Ctrl+D or Esc · Remove active selection mask",
         ),
     ))
     .gap(2.px())
@@ -231,92 +225,8 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
     Some((
         sized_box(strip)
             .dims((Dim::MaxContent, Dim::MaxContent))
-            .padding(10.px())
+            .padding(8.px())
             .boxed(),
-        UnitPoint::BOTTOM,
+        UnitPoint::TOP,
     ))
-}
-
-/// The transform strip occupies its own workspace row, so panning, zooming
-/// and dragging the transform cage cannot obscure or reflow its actions.
-pub(super) fn transform_bar(app: &App) -> Option<impl WidgetView<App> + use<>> {
-    let floating = app.editor.session.floating()?;
-    let compact = app.viewport.narrow;
-    let state = match floating.original_selection() {
-        Some(selection) if selection.polygon().is_some() => "Lasso mask",
-        Some(_) => "Area selection",
-        None => "Layer transform",
-    };
-    let guarded = |a: &App| !locked(a);
-    let strip = flex_row((
-        label(state).text_size(12.).color(accent()),
-        FlexSpacer::Flex(1.),
-        hinted(
-            action(
-                "Flip H",
-                if compact { "" } else { "H" },
-                floating.flip_x,
-                move |a| {
-                    if guarded(a) {
-                        a.editor.session.flip_floating(true);
-                    }
-                },
-            ),
-            "Flip horizontally",
-            "H · Mirror selected pixels left to right",
-        ),
-        hinted(
-            action(
-                "Flip V",
-                if compact { "" } else { "V" },
-                floating.flip_y,
-                move |a| {
-                    if guarded(a) {
-                        a.editor.session.flip_floating(false);
-                    }
-                },
-            ),
-            "Flip vertically",
-            "V · Mirror selected pixels top to bottom",
-        ),
-        sep(),
-        hinted(
-            action("Reset", if compact { "" } else { "R" }, false, move |a| {
-                if guarded(a) {
-                    a.editor.session.reset_floating();
-                }
-            }),
-            "Reset transform",
-            "R · Restore original position, scale and rotation",
-        ),
-        hinted(
-            action(
-                "Cancel",
-                if compact { "" } else { "Esc" },
-                false,
-                move |a| {
-                    if guarded(a) {
-                        a.editor.session.cancel_transform();
-                    }
-                },
-            ),
-            "Cancel transform",
-            "Esc · Restore original pixels and selection",
-        ),
-        hinted(
-            action("Apply", if compact { "" } else { "A" }, true, move |a| {
-                if guarded(a)
-                    && let Err(error) = a.editor.session.commit_transform()
-                {
-                    a.notice = error.into();
-                }
-            }),
-            "Apply transform",
-            "A or Enter · Commit selected pixels",
-        ),
-    ))
-    .gap(5.px())
-    .padding(Padding::from_vh(5.px(), 10.px()))
-    .background_color(panel_bg());
-    Some(strip)
 }

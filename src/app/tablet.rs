@@ -138,7 +138,9 @@ impl App {
         self.mark_chrome_dirty();
         self.hint = None;
         self.brushes.size_preview = false;
-        if self.layer_ui.blend_open
+        if (self.layer_ui.blend_open
+            || self.layer_ui.quick_actions_open
+            || self.layer_ui.brushes_open)
             && matches!(
                 action,
                 PointerAreaAction::Pressed { .. }
@@ -147,6 +149,8 @@ impl App {
             )
         {
             self.layer_ui.close_blend();
+            self.layer_ui.close_quick_actions();
+            self.layer_ui.brushes_open = false;
             return;
         }
         let practice = self.page == Page::Training && self.practice.is_some();

@@ -406,6 +406,37 @@ impl App {
 
     fn dispatch_tool_and_brush(&mut self, command: Command) {
         use Command::*;
+        // Switching directly to a drawing/selection tool naturally finishes an active
+        // transform (or exits an untouched liquify session) instead of trapping the artist.
+        if matches!(
+            command,
+            Brush
+                | Eraser
+                | Line
+                | Rectangle
+                | Ellipse
+                | Fill
+                | Select
+                | Lasso
+                | Picker
+                | Object
+                | Preset(_)
+        ) {
+            if self.editor.session.floating().is_some()
+                && let Err(error) = self.editor.session.commit_transform()
+            {
+                self.notice = error.into();
+                return;
+            }
+            if self
+                .editor
+                .session
+                .liquify_draft()
+                .is_some_and(|d| !d.is_modified())
+            {
+                self.editor.session.cancel_liquify();
+            }
+        }
         match command {
             Preset(index) => self.select_brush(index),
             Swatch(index) => {

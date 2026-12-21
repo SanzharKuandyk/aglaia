@@ -792,7 +792,6 @@ fn transform_actions_stay_outside_the_canvas_at_narrow_and_wide_sizes() {
             )
             .unwrap(),
         );
-        app.editor.session.begin_transform().unwrap();
         let (mut root, mut pump) = mount(
             &mut app,
             PhysicalSize::new(width, height),
@@ -800,13 +799,19 @@ fn transform_actions_stay_outside_the_canvas_at_narrow_and_wide_sizes() {
             runtime.clone(),
         );
         pump(&mut root, &mut app, true);
+        let idle_canvas =
+            bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+
+        app.editor.session.begin_transform().unwrap();
+        pump(&mut root, &mut app, true);
         let measure = |tree: WidgetRef<'_, dyn Widget>| {
             let canvas = bounds(find_named(tree, "Drawing surface").unwrap());
+            assert_eq!(canvas, idle_canvas, "transform must never shift the canvas");
             let window = Rect::new(0., 0., f64::from(width), f64::from(height));
             ["Flip H", "Flip V", "Reset", "Cancel", "Apply"].map(|name| {
                 let action = action_bounds(tree, name);
                 assert!(window.contains_rect(action), "{name}: {action:?}");
-                assert!(action.y0 >= canvas.y1 - 1., "{name} overlaps canvas");
+                assert!(action.y1 <= canvas.y0 + 1., "{name} overlaps canvas");
                 action
             })
         };
