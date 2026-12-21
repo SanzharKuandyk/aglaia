@@ -208,6 +208,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_catalog_values() {
+        let input = INPUT.replace("\r\n", "\n");
         for (key, new) in [
             ("diameter", "diameter = 513"),
             ("roundness", "roundness = 14"),
@@ -216,12 +217,12 @@ mod tests {
             ("grain", "grain = 58\ngrain = 12"),
             ("quality", ""),
         ] {
-            let original = INPUT
+            let original = input
                 .lines()
                 .find(|line| line.starts_with(&format!("{key} = ")))
                 .unwrap();
-            let invalid = INPUT.replacen(original, new, 1);
-            assert_ne!(invalid, INPUT);
+            let invalid = input.replacen(original, new, 1);
+            assert_ne!(invalid, input);
             assert!(compile(&invalid).is_err(), "accepted {new}");
         }
         for (old, new) in [
@@ -229,8 +230,8 @@ mod tests {
             ("category = Pencils\n", "category = Custom\n"),
             ("[Soft lead]", "[Pencil]"),
         ] {
-            let invalid = INPUT.replacen(old, new, 1);
-            assert_ne!(invalid, INPUT);
+            let invalid = input.replacen(old, new, 1);
+            assert_ne!(invalid, input);
             assert!(compile(&invalid).is_err(), "accepted {new}");
         }
     }
