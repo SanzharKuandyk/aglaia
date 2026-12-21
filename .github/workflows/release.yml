@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    name: Windows x64 Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify tag matches Cargo.toml version
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          if ($toml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not parse version from Cargo.toml"
+          }
+          $version = $Matches[1]
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $($env:GITHUB_REF_NAME) does not match Cargo.toml version v$version"
+          }
+
+      - name: Format, lint, and test
+        shell: pwsh
+        run: |
+          cargo fmt --check
+          cargo clippy --frozen --all-targets --all-features -- -D warnings
+          cargo test --frozen
+
+      - name: Build Windows installer, portable archive, and SHA-256 manifest
+        shell: pwsh
+        run: |
+          .\packaging\windows\build-release.ps1 -RequireInstaller
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: insomnia-windows-x64-${{ env.APP_VERSION }}
+          path: target/dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $files = Get-ChildItem target/dist -File | ForEach-Object { $_.FullName }
+          $exists = $true
+          try {
+            gh release view $tag *> $null
+          } catch {
+            $exists = $false
+          }
+          if ($exists) {
+            gh release upload $tag $files --clobber
+          } else {
+            gh release create $tag $files --title "Insomnia $tag" --generate-notes
+          }
