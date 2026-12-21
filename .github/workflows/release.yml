@@ -39,6 +39,20 @@ jobs:
             throw "Tag $($env:GITHUB_REF_NAME) does not match Cargo.toml version v$version"
           }
 
+      - name: Fetch locked dependencies
+        shell: pwsh
+        run: cargo fetch --locked
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $found = (Get-Command iscc -ErrorAction SilentlyContinue) -or
+            (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or
+            (Test-Path "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
+
       - name: Format, lint, and test
         shell: pwsh
         run: |
