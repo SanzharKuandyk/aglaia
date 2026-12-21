@@ -440,6 +440,11 @@ pub(super) fn confirm(app: &App, intent: Intent) -> impl WidgetView<App> + use<>
             close_detail(app),
             "Discard and close",
         ),
+        Intent::InstallUpdate => (
+            "Install update without saving?",
+            close_detail(app),
+            "Discard and update",
+        ),
         Intent::Preset(..) => (
             "Replace this canvas?",
             "A blank canvas will replace your unsaved drawing.",

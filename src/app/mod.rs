@@ -46,6 +46,7 @@ mod tablet;
 mod tests;
 mod timelapse;
 mod training;
+mod updates;
 mod widgets;
 
 pub(crate) use widgets::PointerArea;
@@ -68,6 +69,7 @@ use state::{
 };
 use tablet::{PenInput, TouchMode};
 use training::Practice;
+use updates::UpdateState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Intent {
@@ -77,6 +79,7 @@ enum Intent {
     LoadNamed,
     LoadDisk,
     Close,
+    InstallUpdate,
     Overwrite,
 }
 
@@ -150,6 +153,7 @@ pub struct App {
     layer_ui: LayerUi,
     focus_regained: Option<Instant>,
     pub(super) hint: Option<widgets::hint::ActiveHint>,
+    updates: UpdateState,
     frame_scope: AtomicU8,
     chrome_epoch: AtomicU64,
 }
@@ -206,6 +210,7 @@ impl App {
             layer_ui: LayerUi::default(),
             focus_regained: None,
             hint: None,
+            updates: UpdateState::Idle,
             frame_scope: AtomicU8::new(FrameScope::Full as u8),
             chrome_epoch: AtomicU64::new(0),
         }
@@ -282,6 +287,20 @@ impl App {
                         .unwrap_or_else(|_| Err(Error::other("Cannot load Home library")));
                     let _ = proxy.message(Reply::CatalogLoaded(catalog));
                     let proxy = Arc::new(proxy);
+                    #[cfg(not(test))]
+                    {
+                        let update_proxy = Arc::clone(&proxy);
+                        spawn(async move {
+                            let _ = spawn_blocking(workspace::updates::cleanup_staged).await;
+                            let result = spawn_blocking(workspace::updates::check_latest)
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()));
+                            let _ = update_proxy.message(Reply::UpdateChecked {
+                                silent: true,
+                                result,
+                            });
+                        });
+                    }
                     while let Some(request) = rx.recv().await {
                         if Request::runs_concurrently(&request) {
                             let proxy = Arc::clone(&proxy);

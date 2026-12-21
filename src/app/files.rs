@@ -29,6 +29,9 @@ impl App {
             Request::Export { .. } => Command::Export,
             Request::Open(_) => Command::Open,
             Request::Save { .. } => Command::Save,
+            Request::CheckUpdate { .. } | Request::DownloadUpdate(_) => {
+                unreachable!("updates have an independent completion")
+            }
         };
         if self.io.pending.is_some() {
             self.notice = "Wait for the pending operation".into();
@@ -102,6 +105,8 @@ impl App {
                 | Reply::BrushesWritten(_)
                 | Reply::KeysLoaded(_)
                 | Reply::KeysWritten(_)
+                | Reply::UpdateChecked { .. }
+                | Reply::UpdateDownloaded(_)
         ) {
             self.io.pending = None
         }
@@ -314,18 +319,21 @@ impl App {
                     self.overlay = Overlay::Confirm(Intent::Overwrite)
                 }
             }
+            Reply::UpdateChecked { silent, result } => self.update_checked(silent, result),
+            Reply::UpdateDownloaded(result) => self.update_downloaded(result),
         }
     }
 
     pub(super) fn request(&mut self, intent: Intent) {
         self.collection.starting = false;
+        let exiting = matches!(intent, Intent::Close | Intent::InstallUpdate);
         if self.io.pending.is_some()
             || ((self.brushes.writing
                 || self.shortcuts.writes > 0
                 || self.collection.writes > 0
                 || self.display.writing
                 || self.layouts.pending > 0)
-                && intent == Intent::Close)
+                && exiting)
         {
             self.notice = "Wait for draft I/O to finish".into();
             return;
@@ -333,7 +341,7 @@ impl App {
         self.notice.clear();
         if self.dirty()
             || intent == Intent::Overwrite
-            || (intent == Intent::Close && self.practice.as_ref().is_some_and(|p| p.unsaved()))
+            || (exiting && self.practice.as_ref().is_some_and(|p| p.unsaved()))
         {
             self.overlay = Overlay::Confirm(intent);
         } else {
@@ -361,12 +369,13 @@ impl App {
                 }
             }
             Intent::Close => self.close_with_tools(),
+            Intent::InstallUpdate => self.launch_staged_update(),
             Intent::Overwrite => self.save(SaveMode::Replace),
         }
     }
 
     // Persist only on confirmed close. A slider drag never queues disk work.
-    fn close_with_tools(&mut self) {
+    pub(super) fn close_with_tools(&mut self) {
         if let (Some(previous), Some(jobs)) = (&self.brushes.saved_tools, &self.io.jobs) {
             let session = &self.editor.session;
             let text = self

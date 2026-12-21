@@ -2,7 +2,13 @@
 //! for clear visual hierarchy and returns to whichever page opened Settings.
 use xilem::masonry::properties::AutoHideScrollBar;
 
-use crate::app::preferences::{CursorStyle, Preferences, Scheme, Startup, Surround};
+use crate::{
+    app::{
+        preferences::{CursorStyle, Preferences, Scheme, Startup, Surround},
+        updates::UpdateState,
+    },
+    workspace::updates,
+};
 
 use super::*;
 
@@ -376,6 +382,83 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         flex_row(themes).gap(10.px()),
     );
 
+    let (update_status, update_detail, update_controls): (String, String, Box<AnyWidgetView<App>>) =
+        match &app.updates {
+            UpdateState::Idle => (
+                format!("Insomnia v{}", updates::current_version()),
+                format!(
+                    "Checks GitHub Releases ({}) and verifies SHA-256 before installing per-user.",
+                    updates::REPO
+                ),
+                control("Check for updates", false, |a| a.check_updates(false)).boxed(),
+            ),
+            UpdateState::Checking { .. } => (
+                format!("Insomnia v{}", updates::current_version()),
+                "Checking GitHub Releases…".into(),
+                action("Checking…", raised_bg(), false, true, |_| {}).boxed(),
+            ),
+            UpdateState::UpToDate => (
+                format!("Up to date · v{}", updates::current_version()),
+                "You are running the latest published release.".into(),
+                control("Check again", false, |a| a.check_updates(false)).boxed(),
+            ),
+            UpdateState::Available(info) => {
+                let size_mb = info.asset_size as f64 / (1024. * 1024.);
+                let detail = if info.asset_size > 0 {
+                    format!(
+                        "Verified installer ({size_mb:.1} MiB) will update your app folder and keep all artwork untouched."
+                    )
+                } else {
+                    "Verified installer will update your app folder and keep all artwork untouched."
+                        .into()
+                };
+                (
+                    format!("Update available · v{}", info.version),
+                    detail,
+                    flex_row((
+                        control("Check again", false, |a| a.check_updates(false)),
+                        control("Download update", true, App::download_update),
+                    ))
+                    .gap(8.px())
+                    .boxed(),
+                )
+            }
+            UpdateState::Downloading(info) => (
+                format!("Downloading v{}…", info.version),
+                "Streaming installer and verifying SHA-256 checksum in the background.".into(),
+                action("Downloading…", raised_bg(), false, true, |_| {}).boxed(),
+            ),
+            UpdateState::Ready(staged) => (
+                format!("Ready to install · v{}", staged.version),
+                "SHA-256 verified. Insomnia will close cleanly, update, and relaunch.".into(),
+                control("Install & restart", true, App::request_install_update).boxed(),
+            ),
+            UpdateState::Failed(error) => (
+                format!("Update check failed · v{}", updates::current_version()),
+                error.clone(),
+                control("Retry", false, |a| a.check_updates(false)).boxed(),
+            ),
+        };
+
+    let updates_section = section_card(
+        "Updates",
+        "Per-user Windows installer under %LOCALAPPDATA%\\Programs\\Insomnia. Your drafts and presets stay untouched.",
+        flex_row((
+            flex_col((
+                label(update_status).text_size(13.5).color(FG),
+                label(update_detail)
+                    .text_size(11.5)
+                    .color(MUTED)
+                    .line_break_mode(LineBreaking::WordWrap),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .gap(3.px())
+            .flex(1.),
+            update_controls,
+        ))
+        .gap(12.px()),
+    );
+
     let columns = if app.viewport.width >= 900. {
         flex_row((tools_card.flex(1.), canvas_card.flex(1.)))
             .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -427,7 +510,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let content_width =
         (app.viewport.width - if app.viewport.compact { 32. } else { 64. }).clamp(460., 960.);
     let inner = sized_box(
-        flex_col((header_bar, theme_section, columns))
+        flex_col((header_bar, theme_section, columns, updates_section))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(if app.viewport.short { 12.px() } else { 16.px() }),
     )

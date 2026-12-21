@@ -25,12 +25,14 @@ mod picker;
 mod preview;
 mod psd;
 mod reference;
+pub mod updates;
 
 pub use catalog::Catalog;
 pub use export::ExportFormat;
 pub use location::Location;
 pub use picker::{Picker, Purpose};
 pub use preview::ProjectPreview;
+pub use updates::{ReleaseInfo, StagedUpdate, UpdateCheck};
 
 pub enum Request {
     Browse(Picker),
@@ -62,6 +64,10 @@ pub enum Request {
         revision: u64,
         mode: SaveMode,
     },
+    CheckUpdate {
+        silent: bool,
+    },
+    DownloadUpdate(ReleaseInfo),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +107,11 @@ pub enum Reply {
     Saved(u64, Location, Option<ProjectPreview>),
     Exported,
     SlotOccupied,
+    UpdateChecked {
+        silent: bool,
+        result: Result<UpdateCheck, String>,
+    },
+    UpdateDownloaded(Result<StagedUpdate, String>),
     Failed(String),
 }
 
@@ -154,6 +165,8 @@ impl Request {
                 | Self::Reference(_)
                 | Self::Browse(_)
                 | Self::ListFolders(_)
+                | Self::CheckUpdate { .. }
+                | Self::DownloadUpdate(_)
         )
     }
 
@@ -229,6 +242,13 @@ impl Request {
                 let preview = ProjectPreview::capture(&doc, &location);
                 Ok(Reply::Saved(revision, location, preview))
             }
+            Self::CheckUpdate { silent } => Ok(Reply::UpdateChecked {
+                silent,
+                result: updates::check_latest(),
+            }),
+            Self::DownloadUpdate(release) => Ok(Reply::UpdateDownloaded(
+                updates::download_and_verify(&release),
+            )),
         }
     }
 }

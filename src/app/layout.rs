@@ -487,6 +487,26 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             })
         }),
         FlexSpacer::Flex(1.),
+        app.updates.header_badge().map(|(text, ready)| {
+            button(
+                label(text)
+                    .text_size(11.5)
+                    .color(if ready { BASE } else { accent() })
+                    .line_break_mode(LineBreaking::Clip),
+                move |a: &mut App| {
+                    if ready {
+                        a.request_install_update();
+                    } else {
+                        a.dispatch(Settings);
+                    }
+                },
+            )
+            .background_color(if ready { accent() } else { selected_bg() })
+            .border(accent().with_alpha(0.55), 1.px())
+            .corner_radius(6.px())
+            .height(25.px())
+            .padding(Padding::from_vh(3.px(), 8.px()))
+        }),
         drawing.then(|| tablet::status(app)),
         drawing.then(|| {
             if app.viewport.compact {
