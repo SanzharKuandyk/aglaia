@@ -20,7 +20,7 @@ use xilem::{
 use crate::{
     brush::{Brush, Recipe, Shelf},
     config::{Command, EditorConfig, Keymap},
-    document::Document,
+    document::{Document, MAX_USED_COLORS},
     editor::Tool,
     workspace::{self, Catalog, Location, Reply, Request, SaveMode},
 };
@@ -64,8 +64,8 @@ use root::AppRootView;
 use screens::EditorScreen;
 use state::{
     BrushUi, ColorDrag, ColorState, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, DocumentIo,
-    LayerUi, LibraryForm as Library, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, ShortcutState,
-    ViewportMetrics,
+    HexEditTarget, LayerUi, LibraryForm as Library, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
+    ShortcutState, ViewportMetrics,
 };
 use tablet::{PenInput, TouchMode};
 use training::Practice;
@@ -341,6 +341,9 @@ impl App {
     }
 
     fn canvas_keys(&self) -> bool {
+        if self.color.hex_edit.is_some() {
+            return false;
+        }
         matches!(self.overlay, Overlay::Keys(_))
             || (matches!(self.page, Page::Canvas | Page::Training)
                 && matches!(self.overlay, Overlay::None))
@@ -352,6 +355,29 @@ impl App {
 
     fn dirty(&self) -> bool {
         Some(self.editor.session.revision()) != self.io.saved_revision
+    }
+
+    /// Record a color recently painted or sampled in the active project.
+    pub(super) fn record_used_color(&mut self, [r, g, b]: [u8; 3]) {
+        self.color.used_colors.retain(|c| *c != [r, g, b]);
+        self.color.used_colors.insert(0, [r, g, b]);
+        self.color.used_colors.truncate(MAX_USED_COLORS);
+    }
+
+    /// Resolve which project Color Set should be focused in the Color Mixer or Color Sheet:
+    /// 1) the manually selected set (if still present), 2) the active layer/folder's bound set,
+    /// 3) the first set in the document.
+    pub(super) fn focused_color_set(&self) -> Option<crate::document::ColorSetId> {
+        let doc = &self.editor.session.document;
+        if let Some(id) = self.color.active_set
+            && doc.color_set(id).is_some()
+        {
+            return Some(id);
+        }
+        if let Some((set, _)) = doc.effective_color_set(self.editor.session.active()) {
+            return Some(set.id);
+        }
+        doc.color_sets.first().map(|set| set.id)
     }
 
     fn select_brush(&mut self, index: usize) {

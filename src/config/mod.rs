@@ -106,6 +106,7 @@ pub enum Command {
     QuickKeys,
     QuickActions,
     Cookbook,
+    Palette,
 }
 
 use Command::*;
@@ -143,6 +144,7 @@ const DEFAULTS: &[(Command, &str, &str)] = &[
     (Rename, "Rename layer", ", N"),
     (History, "History", ", H"),
     (Colors, "Color mixer", "C"),
+    (Palette, "Color sheet", "Shift+C"),
     (Swap, "Swap colors", "X"),
     (ZoomIn, "Zoom in", "="),
     (ZoomOut, "Zoom out", "-"),

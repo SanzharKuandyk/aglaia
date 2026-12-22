@@ -1,6 +1,10 @@
 use std::{io::ErrorKind, path::PathBuf};
 
-use crate::{config::EditorConfig, document::Resolution, workspace::export};
+use crate::{
+    config::EditorConfig,
+    document::{MAX_USED_COLORS, Resolution},
+    workspace::export,
+};
 
 use super::{
     App, Command, Document, EditorScreen, Intent, Keymap, Library, Location, Overlay, Page, Reply,
@@ -69,12 +73,29 @@ impl App {
         let size = self.editor.canvas.viewport.view_rect().size();
         self.reference = Default::default();
         self.layer_ui.close_blend();
+        self.layer_ui.last_click = None;
+        self.color.hex_edit = None;
+        self.color.hex_error = false;
         self.io.generation += 1;
         self.editor = EditorScreen::new(doc);
         self.editor.session.configure(self.config);
         self.editor.canvas.resize(size);
         self.editor.session.brush = brush;
         self.editor.session.eraser_override_px = eraser;
+        self.color.used_colors = self
+            .editor
+            .session
+            .document
+            .extract_project_colors(MAX_USED_COLORS);
+        self.color.active_set = self
+            .editor
+            .session
+            .document
+            .color_sets
+            .first()
+            .map(|set| set.id);
+        self.color.prune_swatch = false;
+        self.color.new_set_name.clear();
         self.io.saved_revision = Some(0);
         self.io.private_origin = false;
         self.io.target = target;

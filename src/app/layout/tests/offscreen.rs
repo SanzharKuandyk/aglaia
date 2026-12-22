@@ -43,6 +43,7 @@ fn render_workspace_offscreen() {
             "blend",
             "brushes",
             "finish",
+            "color-sheet",
             "quick-actions",
             "cookbook",
             "cookbook-tools",
@@ -80,6 +81,7 @@ fn render_workspace_offscreen() {
             app.layer_ui.blend_open = name == "blend";
             app.layer_ui.blend_preview = None;
             app.layer_ui.brushes_open = name == "brushes";
+            app.color.sheet_open = name == "color-sheet";
             app.layer_ui.quick_actions_open = name == "quick-actions";
             app.layer_ui.quick_actions_at = (name == "quick-actions").then_some(Point::new(
                 app.editor.canvas.viewport.view_rect().center().x - 36.,
@@ -108,6 +110,37 @@ fn render_workspace_offscreen() {
                 app.brushes.previews.prepare(&app.brushes.shelf);
             }
             match name {
+                "color-sheet" => {
+                    if app.editor.session.document.color_sets.is_empty() {
+                        let skin = app
+                            .editor
+                            .session
+                            .add_color_set(
+                                "Skin",
+                                vec![
+                                    [246, 212, 192],
+                                    [224, 172, 148],
+                                    [184, 118, 102],
+                                    [134, 82, 86],
+                                ],
+                            )
+                            .unwrap();
+                        let _hair = app
+                            .editor
+                            .session
+                            .add_color_set(
+                                "Hair",
+                                vec![[44, 58, 92], [86, 116, 178], [164, 198, 240]],
+                            )
+                            .unwrap();
+                        let active = app.editor.session.active();
+                        app.editor.session.bind_layer_color_set(active, Some(skin));
+                        app.record_used_color([246, 212, 192]);
+                        app.record_used_color([44, 58, 92]);
+                        app.record_used_color([244, 102, 70]);
+                    }
+                    app.color.sheet_all = false;
+                }
                 "cookbook" => {
                     app.dispatch(super::Command::Cookbook);
                 }

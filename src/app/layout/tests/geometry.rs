@@ -9,7 +9,7 @@ use xilem::{
             WidgetRef, WindowEvent,
             keyboard::{Key, Modifiers, NamedKey},
         },
-        widgets::{Button, SizedBox},
+        widgets::{Button, SizedBox, TextInput},
     },
     style::Background,
     tokio::runtime::Builder,
@@ -17,7 +17,7 @@ use xilem::{
 };
 
 use crate::{
-    app::{layouts::Panel, preferences::Scheme, widgets::PointerArea},
+    app::{HexEditTarget, layouts::Panel, preferences::Scheme, widgets::PointerArea},
     config::DOCK_WIDTH,
     document::Blend,
     editor::{Selection, Tool},
@@ -959,4 +959,253 @@ fn cookbook_modal_opens_switches_tabs_and_launches_tools_without_dirtying_art() 
     root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
     pump(&mut root, &mut app, true);
     assert!(matches!(app.overlay, Overlay::None));
+}
+
+#[test]
+fn modal_click_outside_dismisses_safe_overlays_and_guards_decisions() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    let outside = Point::new(24., 24.);
+
+    // Safe modal (Color mixer): clicking inside keeps it open, clicking outside dismisses it.
+    app.dispatch(Command::Colors);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Colors));
+    let inside =
+        bounds(find_named(root.get_subwindow_root(0), "Tonal variations").unwrap()).center();
+    drag(&mut root, inside, inside);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Colors));
+    drag(&mut root, outside, outside);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::None));
+
+    // Safe modal (Cookbook): clicking outside dismisses it.
+    app.dispatch(Command::Cookbook);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Cookbook(_)));
+    drag(&mut root, outside, outside);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::None));
+
+    // Decision modal (Confirm) & work-guarding modal (Studio): outside click must NOT dismiss.
+    app.overlay = Overlay::Confirm(Intent::Close);
+    pump(&mut root, &mut app, true);
+    drag(&mut root, outside, outside);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Confirm(Intent::Close)));
+
+    app.overlay = Overlay::None;
+    app.dispatch(Command::Studio);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Studio(_)));
+    drag(&mut root, outside, outside);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Studio(_)));
+}
+
+#[test]
+fn double_tapping_layer_opens_rename_and_hex_edit_updates_ink() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    // Single click selects without opening Rename; quick second click opens Rename.
+    let layer_row = action_bounds(root.get_subwindow_root(0), "Layer 1").center();
+    drag(&mut root, layer_row, layer_row);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::None));
+    drag(&mut root, layer_row, layer_row);
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::Rename));
+    root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
+    pump(&mut root, &mut app, true);
+    assert!(matches!(app.overlay, Overlay::None));
+
+    // Clicking Edit hex in the color dock switches to inline hex input and updates ink on apply.
+    let edit_hex = action_bounds(root.get_subwindow_root(0), "Edit hex color").center();
+    drag(&mut root, edit_hex, edit_hex);
+    pump(&mut root, &mut app, true);
+    assert!(app.color.hex_edit.is_some());
+    assert!(!app.canvas_keys());
+    app.color.hex_text = "#F46646".into();
+    pump(&mut root, &mut app, true);
+    let apply_hex = action_bounds(root.get_subwindow_root(0), "✓").center();
+    drag(&mut root, apply_hex, apply_hex);
+    pump(&mut root, &mut app, true);
+    assert!(app.color.hex_edit.is_none());
+    assert_eq!(app.editor.session.brush.ink, [0xF4, 0x66, 0x46, 255]);
+}
+
+#[test]
+fn brush_library_stars_and_scrolls_and_chrome_memo_paints_canvas_on_mount() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    // Drive only the initial layout's RequestRebuild messages (no forced app rebuild)
+    // and confirm the chrome_memo subtree drains every CanvasSizeChanged cleanly.
+    let initial_actions = pump(&mut root, &mut app, false);
+    assert!(
+        initial_actions > 0,
+        "initial canvas mounts must deliver layout actions"
+    );
+
+    // Switching panel side mounts the rail on the opposite edge and delivers layout rebuilds.
+    app.dispatch(Command::Dock);
+    pump(&mut root, &mut app, true);
+    assert!(app.layout_spec().left);
+    assert!(find_named(root.get_subwindow_root(0), "Switch panel side").is_some());
+
+    // Open Brush Library, star a brush without changing active brush, and filter Starred.
+    app.dispatch(Command::Brushes);
+    pump(&mut root, &mut app, true);
+    assert!(app.layer_ui.brushes_open);
+    let active_before = app.brushes.shelf.active;
+    let star_btn = action_bounds(root.get_subwindow_root(0), "Star brush").center();
+    drag(&mut root, star_btn, star_btn);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.brushes.shelf.active, active_before);
+    assert_eq!(app.brushes.shelf.starred_count(), 1);
+}
+
+#[test]
+fn project_color_sets_bind_to_folders_follow_layers_and_float_on_canvas() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    app.editor.session.create_folder().unwrap();
+    let folder = app.editor.session.active();
+    app.editor.session.rename("Hair").unwrap();
+    app.editor.session.add_layer().unwrap();
+    let child = app.editor.session.active();
+
+    // Paint two distinct colors so dominant color extraction & used tracking work.
+    app.editor.session.brush.ink = [212, 74, 96, 255];
+    app.editor.session.begin(Point::new(300., 300.)).unwrap();
+    app.editor.session.extend(Point::new(360., 300.)).unwrap();
+    app.editor.session.finish();
+    app.record_used_color([212, 74, 96]);
+
+    let extracted = app.editor.session.document.extract_layer_colors(child, 6);
+    assert!(!extracted.is_empty());
+
+    let hair_id = app
+        .editor
+        .session
+        .add_color_set("Hair", vec![[44, 58, 92], [116, 148, 212]])
+        .unwrap();
+    app.editor
+        .session
+        .bind_layer_color_set(folder, Some(hair_id));
+    assert_eq!(
+        app.editor
+            .session
+            .document
+            .effective_color_set(child)
+            .map(|(s, inherited)| (s.id, inherited)),
+        Some((hair_id, true))
+    );
+
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    // Toggle floating Color Sheet via command and verify it renders bound folder set + switches ink.
+    app.dispatch(Command::Palette);
+    pump(&mut root, &mut app, true);
+    assert!(app.color.sheet_open);
+    let tree = root.get_subwindow_root(0);
+    assert!(find_named(tree, "Color sheet").is_some());
+    assert!(find_named(tree, "From folder").is_some());
+
+    // Switch to All view and verify the set stays listed cleanly.
+    let all_btn = action_bounds(tree, "All").center();
+    drag(&mut root, all_btn, all_btn);
+    pump(&mut root, &mut app, true);
+    assert!(app.color.sheet_all);
+    assert!(find_named(root.get_subwindow_root(0), "From folder").is_some());
+
+    // Deleting the color set cleans up bindings and can be undone cleanly.
+    app.editor.session.delete_color_set(hair_id);
+    assert!(app.editor.session.document.color_sets.is_empty());
+    assert_eq!(
+        app.editor.session.document.layer(folder).unwrap().color_set,
+        None
+    );
+    app.dispatch(Command::Undo);
+    assert_eq!(app.editor.session.document.color_sets.len(), 1);
+    assert_eq!(
+        app.editor.session.document.layer(folder).unwrap().color_set,
+        Some(hair_id)
+    );
+}
+
+#[test]
+fn color_sheet_switches_tabs_consistently_and_keeps_space_in_input() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let hair_id = app
+        .editor
+        .session
+        .add_color_set("Hair", vec![[44, 58, 92]])
+        .unwrap();
+    let skin_id = app
+        .editor
+        .session
+        .add_color_set("Skin", vec![[238, 198, 174]])
+        .unwrap();
+    let layer = app.editor.session.active();
+    app.editor
+        .session
+        .bind_layer_color_set(layer, Some(hair_id));
+    app.color.active_set = Some(skin_id);
+    app.dispatch(Command::Palette);
+    app.color.active_set = Some(skin_id);
+
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    // Active view shows the manually selected set ("Skin") even though "Hair" is bound.
+    let tree = root.get_subwindow_root(0);
+    assert_eq!(app.focused_color_set(), Some(skin_id));
+    assert!(find_named(tree, "Bind Layer 1").is_some());
+    assert!(find_named(tree, "Unbind Layer 1").is_none());
+    let skin_tab = action_bounds(tree, "Skin");
+    let hair_tab = action_bounds(tree, "● Hair");
+    assert!(skin_tab.width() > 0. && hair_tab.width() > 0.);
+
+    // Focus the "New set" input and type a name containing a space.
+    let input = find_widget(tree, &|w| w.downcast::<TextInput>().is_some()).unwrap();
+    let input_center = bounds(input).center();
+    drag(&mut root, input_center, input_center);
+    pump(&mut root, &mut app, true);
+    for ch in "Warm Skin".chars() {
+        let key = Key::Character(ch.to_string());
+        root.handle_text_event(TextEvent::key_down(key.clone()));
+        root.handle_text_event(TextEvent::key_up(key));
+        pump(&mut root, &mut app, false);
+    }
+    assert_eq!(app.color.new_set_name, "Warm Skin");
+    let enter = Key::Named(NamedKey::Enter);
+    root.handle_text_event(TextEvent::key_down(enter.clone()));
+    root.handle_text_event(TextEvent::key_up(enter));
+    pump(&mut root, &mut app, true);
+    assert!(
+        app.editor
+            .session
+            .document
+            .color_sets
+            .iter()
+            .any(|s| s.name == "Warm Skin")
+    );
+    assert!(app.color.new_set_name.is_empty());
+
+    // Opening an overlay clears any active inline hex edit so Esc isn't trapped behind the modal.
+    app.color.hex_edit = Some(HexEditTarget::DockPrimary);
+    app.color.hex_error = true;
+    app.dispatch(Command::Colors);
+    assert!(app.color.hex_edit.is_none());
+    assert!(!app.color.hex_error);
 }

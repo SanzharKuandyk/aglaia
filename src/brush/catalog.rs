@@ -3,7 +3,7 @@ use crate::config::{Desktop, Profile};
 
 use super::{Brush, Quality, Recipe, Tip};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Category {
     Ink,
     Pencils,

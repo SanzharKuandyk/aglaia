@@ -1,22 +1,138 @@
 //! The picker's working hue survives black and gray, where RGB has no hue.
 use std::f32::consts::TAU as TAU_F32;
 use std::f64::consts::{SQRT_2, TAU};
+use std::time::Instant;
 
 use xilem::{
     kurbo::{Circle, Point, Rect, Stroke, Vec2},
     masonry::imaging::Painter,
     peniko::Gradient,
-    view::canvas,
+    view::{canvas, text_input},
 };
 
-use crate::app::widgets::{PointerAreaAction, PointerAreaView};
+use crate::app::{
+    HexEditTarget,
+    widgets::{PointerAreaAction, PointerAreaView},
+};
 
 use super::*;
 
 const PICKER_HEADER: f64 = 27.;
 const PICKER_GAP: f64 = 5.;
 const SWATCH: f64 = 20.;
+const HEX_NIBBLE_EXPAND: u8 = 0x11;
+const MAX_DOCK_SWATCHES: usize = 7;
+const SWATCH_GAP_MIN: f64 = 4.;
+const SWATCH_GAP_MAX: f64 = 10.;
+const SHOW_EDIT_HEX_MIN_WIDTH: f64 = 186.;
 pub(super) const PICKER_CHROME: f64 = PICKER_HEADER + SWATCH + 2. * PICKER_GAP;
+
+/// Choose black or white foreground ink with stronger contrast against `rgb`.
+pub(super) fn contrast_ink([r, g, b]: [u8; 3]) -> Color {
+    let [r, g, b] = [r, g, b].map(|channel| {
+        let value = f64::from(channel) / 255.;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+
+pub(super) fn format_hex_rgb([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// Parse `#RRGGBB`, `RRGGBB`, `#RGB` or `RGB` hex strings into sRGB bytes.
+pub(super) fn parse_hex_rgb(raw: &str) -> Option<[u8; 3]> {
+    let hex = raw.trim();
+    let hex = hex.strip_prefix('#').unwrap_or(hex);
+    if !hex.is_ascii() {
+        return None;
+    }
+    match hex.len() {
+        6 => Some([
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+        ]),
+        3 => {
+            let expand = |slice: &str| {
+                let nibble = u8::from_str_radix(slice, 16).ok()?;
+                Some(nibble * HEX_NIBBLE_EXPAND)
+            };
+            Some([
+                expand(&hex[0..1])?,
+                expand(&hex[1..2])?,
+                expand(&hex[2..3])?,
+            ])
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn begin_hex_edit(app: &mut App, target: HexEditTarget) {
+    let [r, g, b, _] = match target {
+        HexEditTarget::DockPrimary | HexEditTarget::MixerPrimary => app.editor.session.brush.ink,
+        HexEditTarget::MixerSecondary => app.color.secondary,
+    };
+    app.color.hex_edit = Some(target);
+    app.color.hex_text = format_hex_rgb([r, g, b]);
+    app.color.hex_error = false;
+    app.color.hex_last_click = None;
+}
+
+pub(super) fn tap_hex_edit(app: &mut App, target: HexEditTarget) {
+    let now = Instant::now();
+    if let Some((prev, at)) = app.color.hex_last_click
+        && prev == target
+        && now.duration_since(at) <= DOUBLE_TAP_WINDOW
+    {
+        begin_hex_edit(app, target);
+        return;
+    }
+    app.color.hex_last_click = Some((target, now));
+}
+
+pub(super) fn commit_hex_edit(app: &mut App) -> bool {
+    let Some(target) = app.color.hex_edit else {
+        return false;
+    };
+    let Some([r, g, b]) = parse_hex_rgb(&app.color.hex_text) else {
+        app.color.hex_error = true;
+        return false;
+    };
+    match target {
+        HexEditTarget::DockPrimary | HexEditTarget::MixerPrimary => {
+            let alpha = app.editor.session.brush.ink[3];
+            app.editor.session.brush.ink = [r, g, b, alpha];
+            let hsv = Hsv::from_ink(
+                [r, g, b, alpha],
+                app.color.last_hue,
+                app.color.last_saturation,
+            );
+            app.color.last_hue = hsv.h;
+            app.color.last_saturation = hsv.s;
+        }
+        HexEditTarget::MixerSecondary => {
+            let alpha = app.color.secondary[3];
+            app.color.secondary = [r, g, b, alpha];
+        }
+    }
+    app.color.hex_edit = None;
+    app.color.hex_error = false;
+    true
+}
+
+pub(super) fn cancel_hex_edit(app: &mut App) {
+    app.color.hex_edit = None;
+    app.color.hex_error = false;
+}
 
 #[derive(Clone, Copy, PartialEq)]
 struct Hsv {
@@ -190,18 +306,33 @@ pub(super) fn picker(
     let [r, g, b, _] = ink;
     let value = Hsv::from_ink(ink, app.color.last_hue, app.color.last_saturation);
     let wheel = Wheel::new(width, height);
-    let count = app.color.palette.len() as f64;
-    let swatch_gap = (width - count * SWATCH) / (count - 1.);
+    let bound_colors = app
+        .editor
+        .session
+        .document
+        .effective_color_set(app.editor.session.active())
+        .map(|(set, _)| set.colors.as_slice())
+        .filter(|colors| !colors.is_empty());
+    let strip_colors: Vec<[u8; 3]> = if let Some(colors) = bound_colors {
+        colors.iter().copied().take(MAX_DOCK_SWATCHES).collect()
+    } else {
+        app.color.palette.to_vec()
+    };
+    let count = strip_colors.len().max(1) as f64;
+    let swatch_gap = if count > 1. {
+        ((width - count * SWATCH) / (count - 1.)).clamp(SWATCH_GAP_MIN, SWATCH_GAP_MAX)
+    } else {
+        0.
+    };
     let input = PointerAreaView::new(move |a: &mut App, action| wheel.update(a, action));
-    let swatches = app
-        .color
-        .palette
+    let swatches = strip_colors
         .into_iter()
         .map(|[r, g, b]| {
-            let selected = ink == [r, g, b, 255];
+            let selected = ink[..3] == [r, g, b];
             button(label(" "), move |a: &mut App| {
                 if !locked(a) {
-                    a.editor.session.brush.ink = [r, g, b, 255]
+                    let alpha = a.editor.session.brush.ink[3];
+                    a.editor.session.brush.ink = [r, g, b, alpha];
                 }
             })
             .disabled(is_locked)
@@ -212,16 +343,118 @@ pub(super) fn picker(
             .corner_radius((SWATCH / 2.).px())
         })
         .collect::<Vec<_>>();
-    flex_col((
+    let editing_hex = app.color.hex_edit == Some(HexEditTarget::DockPrimary);
+    let hex_header = if editing_hex {
+        let preview_rgb = parse_hex_rgb(&app.color.hex_text).unwrap_or([r, g, b]);
+        flex_row((
+            sized_box(label(" "))
+                .dims(17.px())
+                .background_color(Color::from_rgb8(
+                    preview_rgb[0],
+                    preview_rgb[1],
+                    preview_rgb[2],
+                ))
+                .border(
+                    if app.color.hex_error {
+                        ERROR_RED
+                    } else {
+                        hairline()
+                    },
+                    1.px(),
+                )
+                .corner_radius(5.px()),
+            text_input(app.color.hex_text.clone(), |a: &mut App, text| {
+                a.color.hex_text = text;
+                a.color.hex_error = false;
+            })
+            .on_enter(|a: &mut App, text| {
+                a.color.hex_text = text;
+                commit_hex_edit(a);
+            })
+            .on_cancel(|a: &mut App, _| cancel_hex_edit(a))
+            .placeholder("#RRGGBB")
+            .text_size(11.5)
+            .flex(1.),
+            button(label("✓").text_size(11.5).color(BASE), |a: &mut App| {
+                commit_hex_edit(a);
+            })
+            .dims(22.px())
+            .padding(0.px())
+            .background_color(accent())
+            .border_width(0.px())
+            .corner_radius(5.px()),
+        ))
+        .gap(4.px())
+        .height(PICKER_HEADER.px())
+        .boxed()
+    } else {
         flex_row((
             sized_box(label(" "))
                 .dims(17.px())
                 .background_color(Color::from_rgb8(r, g, b))
                 .corner_radius(5.px()),
-            label(format!("#{r:02X}{g:02X}{b:02X}"))
-                .text_size(12.)
-                .color(FG),
+            hinted(
+                button(
+                    label(format_hex_rgb([r, g, b]))
+                        .text_size(12.)
+                        .color(FG)
+                        .line_break_mode(LineBreaking::Clip),
+                    |a: &mut App| {
+                        if !locked(a) {
+                            tap_hex_edit(a, HexEditTarget::DockPrimary);
+                        }
+                    },
+                )
+                .height(22.px())
+                .padding(Padding::from_vh(2.px(), 4.px()))
+                .background_color(Color::TRANSPARENT)
+                .border_width(0.px())
+                .corner_radius(5.px()),
+                "Hex color",
+                "Double-click to type a hex code",
+            ),
+            (width >= SHOW_EDIT_HEX_MIN_WIDTH).then(|| {
+                hinted(
+                    button(
+                        sized_box(icons::tinted(Icon::Edit, "Edit hex color", MUTED)).dims(12.px()),
+                        |a: &mut App| {
+                            if !locked(a) {
+                                begin_hex_edit(a, HexEditTarget::DockPrimary);
+                            }
+                        },
+                    )
+                    .dims(20.px())
+                    .padding(4.px())
+                    .background_color(Color::TRANSPARENT)
+                    .border_width(0.px())
+                    .corner_radius(5.px()),
+                    "Edit hex color",
+                    "Enter a #RRGGBB color value",
+                )
+            }),
             FlexSpacer::Flex(1.),
+            hinted(
+                button(
+                    sized_box(icons::symbol(
+                        Icon::Palette,
+                        "Color sheet",
+                        app.color.sheet_open,
+                    ))
+                    .dims(14.px()),
+                    |a: &mut App| a.dispatch(Palette),
+                )
+                .dims(24.px())
+                .padding(5.px())
+                .background_color(if app.color.sheet_open {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                })
+                .border_width(0.px())
+                .corner_radius(6.px()),
+                "Color sheet",
+                "Shift+C · Pin floating color sets over the canvas",
+            ),
             button(
                 flex_row((
                     sized_box(icons::symbol(Icon::Settings, "Color mixer", false)).dims(14.px()),
@@ -235,8 +468,12 @@ pub(super) fn picker(
             .border_width(0.px())
             .corner_radius(6.px()),
         ))
-        .gap(6.px())
-        .height(PICKER_HEADER.px()),
+        .gap(4.px())
+        .height(PICKER_HEADER.px())
+        .boxed()
+    };
+    flex_col((
+        hex_header,
         sized_box(zstack((wheel.draw(value), input))).dims((width.px(), height.px())),
         flex_row(swatches).gap(swatch_gap.px()),
     ))
@@ -253,4 +490,17 @@ fn swatches_round_trip_and_black_retains_hue() {
     let mut c = Hsv::from_ink([0, 0, 0, 255], 1. / 3., 1.);
     c.v = 1.;
     assert_eq!(c.ink(), [0, 255, 0, 255]);
+}
+
+#[test]
+fn parse_hex_rgb_accepts_short_full_and_hashless_inputs() {
+    assert_eq!(parse_hex_rgb("#18283C"), Some([0x18, 0x28, 0x3C]));
+    assert_eq!(parse_hex_rgb("18283c"), Some([0x18, 0x28, 0x3C]));
+    assert_eq!(parse_hex_rgb(" #f64 "), Some([0xFF, 0x66, 0x44]));
+    assert_eq!(parse_hex_rgb("0aF"), Some([0x00, 0xAA, 0xFF]));
+    assert_eq!(parse_hex_rgb("#12345"), None);
+    assert_eq!(parse_hex_rgb("#GGGGGG"), None);
+    assert_eq!(parse_hex_rgb("#éé"), None);
+    assert_eq!(parse_hex_rgb("日本語"), None);
+    assert_eq!(parse_hex_rgb("🔥"), None);
 }

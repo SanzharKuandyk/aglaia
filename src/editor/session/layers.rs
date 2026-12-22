@@ -1,5 +1,6 @@
 use crate::document::{
-    Blend, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME, MAX_POINTS, MAX_TILES,
+    Blend, ColorSet, ColorSetId, Layer, LayerContent, LayerId, MAX_COLOR_SETS, MAX_LAYERS,
+    MAX_NAME, MAX_POINTS, MAX_SET_SWATCHES, MAX_TILES,
 };
 
 use super::{Change, Session};
@@ -348,6 +349,85 @@ impl Session {
             self.apply("Rename layer", Change::Rename(self.active, name.to_owned()))
         }
         Ok(())
+    }
+
+    pub fn add_color_set(
+        &mut self,
+        name: &str,
+        colors: Vec<[u8; 3]>,
+    ) -> Result<ColorSetId, &'static str> {
+        if self.document.color_sets.len() >= MAX_COLOR_SETS {
+            return Err("Project color set limit reached (32).");
+        }
+        let name = name.trim();
+        let id = self.document.next_color_set_id();
+        let set = ColorSet::new(id, name.to_owned(), colors)?;
+        let mut next = self.document.color_sets.clone();
+        next.push(set);
+        self.apply("Add color set", Change::ColorSets(next, Vec::new()));
+        Ok(id)
+    }
+
+    pub fn delete_color_set(&mut self, id: ColorSetId) {
+        if self.document.color_set(id).is_none() {
+            return;
+        }
+        let next: Vec<ColorSet> = self
+            .document
+            .color_sets
+            .iter()
+            .filter(|set| set.id != id)
+            .cloned()
+            .collect();
+        let unlinked: Vec<(LayerId, Option<ColorSetId>)> = self
+            .document
+            .layers
+            .iter()
+            .filter(|layer| layer.color_set == Some(id))
+            .map(|layer| (layer.id, None))
+            .collect();
+        self.apply("Delete color set", Change::ColorSets(next, unlinked));
+    }
+
+    pub fn add_color_to_set(&mut self, id: ColorSetId, rgb: [u8; 3]) -> Result<(), &'static str> {
+        let Some(pos) = self.document.color_sets.iter().position(|set| set.id == id) else {
+            return Err("Color set not found.");
+        };
+        if self.document.color_sets[pos].colors.contains(&rgb) {
+            return Ok(());
+        }
+        if self.document.color_sets[pos].colors.len() >= MAX_SET_SWATCHES {
+            return Err("Color set can hold at most 16 colors.");
+        }
+        let mut next = self.document.color_sets.clone();
+        next[pos].colors.push(rgb);
+        self.apply("Add swatch", Change::ColorSets(next, Vec::new()));
+        Ok(())
+    }
+
+    pub fn remove_color_from_set(&mut self, id: ColorSetId, index: usize) {
+        let Some(pos) = self.document.color_sets.iter().position(|set| set.id == id) else {
+            return;
+        };
+        if index >= self.document.color_sets[pos].colors.len() {
+            return;
+        }
+        let mut next = self.document.color_sets.clone();
+        next[pos].colors.remove(index);
+        self.apply("Remove swatch", Change::ColorSets(next, Vec::new()));
+    }
+
+    pub fn bind_layer_color_set(&mut self, layer_id: LayerId, set: Option<ColorSetId>) {
+        if set.is_some_and(|id| self.document.color_set(id).is_none()) {
+            return;
+        }
+        let Some(layer) = self.document.layer(layer_id) else {
+            return;
+        };
+        if layer.color_set == set {
+            return;
+        }
+        self.apply("Bind color set", Change::LayerColorSet(layer_id, set));
     }
 }
 

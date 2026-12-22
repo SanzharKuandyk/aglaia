@@ -171,13 +171,10 @@ pub(super) fn measure(
         println!("key {key}, {count} rebuilds, {:?}", start.elapsed());
     }
     app.dispatch(Brushes);
-    for page in 0..app.brushes.shelf.pages() {
-        app.brushes.shelf.page = page;
-        let start = Instant::now();
-        pump(root, app, true);
-        println!("brush library page {}, {:?}", page + 1, start.elapsed());
-    }
-    app.overlay = Overlay::None;
+    let start = Instant::now();
+    pump(root, app, true);
+    println!("brush library open, {:?}", start.elapsed());
+    app.layer_ui.brushes_open = false;
     pump(root, app, true);
     for scroll in [false, true] {
         use xilem::masonry::core::{PointerScrollEvent, ScrollDelta};

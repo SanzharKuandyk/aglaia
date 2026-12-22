@@ -6,6 +6,7 @@ use crate::app::reference;
 use super::*;
 
 mod blend;
+mod color_sheet;
 mod context;
 pub(super) mod dock;
 mod finish;
@@ -72,6 +73,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 })
         });
     let mode_bar = mode_bar::bar(app).map(|(card, align)| card.alignment(align));
+    let color_sheet = color_sheet::drawer(app).map(|(panel, align)| panel.alignment(align));
     let quick_actions = quick_actions::menu(app).map(|(card, offset)| {
         transformed(card)
             .translate(offset)
@@ -98,6 +100,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             brushes,
             rendering,
             finishing,
+            color_sheet,
             quick_actions,
             mode_bar,
         ))

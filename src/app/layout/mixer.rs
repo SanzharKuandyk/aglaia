@@ -1,4 +1,14 @@
-use super::*;
+use xilem::view::text_input;
+
+use crate::app::HexEditTarget;
+
+use super::{
+    color::{
+        begin_hex_edit, cancel_hex_edit, commit_hex_edit, contrast_ink, format_hex_rgb,
+        parse_hex_rgb, tap_hex_edit,
+    },
+    *,
+};
 
 const VARIANT_NAMES: [&str; 7] = ["Deep", "Shade", "Cool", "Ink", "Warm", "Light", "Pale"];
 
@@ -56,8 +66,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         flex_col((
             label("Color mixer").text_size(21.).color(FG),
             flex_row((
-                preview("Current ink", ink).flex(1.),
-                preview("Secondary", secondary).flex(1.),
+                preview(app, "Current ink", ink, HexEditTarget::MixerPrimary).flex(1.),
+                preview(app, "Secondary", secondary, HexEditTarget::MixerSecondary).flex(1.),
             ))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(8.px()),
@@ -97,10 +107,10 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             FlexSpacer::Flex(1.),
             flex_row((
                 control("Swap colors", false, |app| {
+                    cancel_hex_edit(app);
                     std::mem::swap(&mut app.color.secondary, &mut app.editor.session.brush.ink);
                 }),
                 FlexSpacer::Flex(1.),
-                label("Esc").text_size(12.).color(MUTED),
                 control("Done", true, cancel),
             ))
             .gap(8.px()),
@@ -110,22 +120,103 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     )
 }
 
-fn preview(name: &'static str, rgb: [u8; 3]) -> impl WidgetView<App> {
+fn preview(
+    app: &App,
+    name: &'static str,
+    rgb: [u8; 3],
+    target: HexEditTarget,
+) -> impl WidgetView<App> + use<> {
     let [r, g, b] = rgb;
-    flex_col((
-        label(name).text_size(12.).color(MUTED),
-        sized_box(
-            label(format!("#{r:02X}{g:02X}{b:02X}"))
-                .text_size(15.)
-                .color(swatch_text(rgb)),
+    let editing = app.color.hex_edit == Some(target);
+    let body = if editing {
+        let preview_rgb = parse_hex_rgb(&app.color.hex_text).unwrap_or(rgb);
+        flex_row((
+            sized_box(label(" "))
+                .dims(24.px())
+                .background_color(Color::from_rgb8(
+                    preview_rgb[0],
+                    preview_rgb[1],
+                    preview_rgb[2],
+                ))
+                .border(hairline(), 1.px())
+                .corner_radius(5.px()),
+            text_input(app.color.hex_text.clone(), |a: &mut App, text| {
+                a.color.hex_text = text;
+                a.color.hex_error = false;
+            })
+            .on_enter(|a: &mut App, text| {
+                a.color.hex_text = text;
+                commit_hex_edit(a);
+            })
+            .on_cancel(|a: &mut App, _| cancel_hex_edit(a))
+            .placeholder("#RRGGBB")
+            .text_size(13.)
+            .flex(1.),
+            button(label("✓").text_size(12.).color(BASE), |a: &mut App| {
+                commit_hex_edit(a);
+            })
+            .dims(26.px())
+            .padding(0.px())
+            .background_color(accent())
+            .border_width(0.px())
+            .corner_radius(6.px()),
+        ))
+        .gap(6.px())
+        .height(46.px())
+        .padding(Padding::from_vh(6.px(), 8.px()))
+        .background_color(recessed_bg())
+        .border(
+            if app.color.hex_error {
+                ERROR_RED
+            } else {
+                accent()
+            },
+            1.px(),
         )
-        .height(45.px())
-        .background_color(Color::from_rgb8(r, g, b))
-        .border(RAISED, 1.px())
-        .corner_radius(7.px()),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(5.px())
+        .corner_radius(8.px())
+        .boxed()
+    } else {
+        let ink = contrast_ink(rgb);
+        let fill = Color::from_rgb8(r, g, b);
+        let pill_bg = ink.with_alpha(0.12);
+        zstack((
+            button(
+                flex_row((
+                    label(format_hex_rgb(rgb)).text_size(14.5).color(ink),
+                    FlexSpacer::Flex(1.),
+                ))
+                .padding(Padding::from_vh(0.px(), 12.px())),
+                move |a: &mut App| tap_hex_edit(a, target),
+            )
+            .height(46.px())
+            .padding(0.px())
+            .background_color(fill)
+            .border(hairline(), 1.px())
+            .corner_radius(8.px()),
+            sized_box(
+                button(
+                    sized_box(icons::tinted(
+                        Icon::Edit,
+                        "Edit hex color",
+                        ink.with_alpha(0.85),
+                    ))
+                    .dims(13.px()),
+                    move |a: &mut App| begin_hex_edit(a, target),
+                )
+                .dims(26.px())
+                .padding(6.px())
+                .background_color(pill_bg)
+                .border_width(0.px())
+                .corner_radius(6.px()),
+            )
+            .padding(Padding::from_vh(0.px(), 10.px()))
+            .alignment(UnitPoint::RIGHT),
+        ))
+        .boxed()
+    };
+    flex_col((label(name).text_size(12.).color(MUTED), body))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(5.px())
 }
 
 fn swatch(
@@ -136,7 +227,9 @@ fn swatch(
 ) -> impl WidgetView<App> {
     let [r, g, b] = rgb;
     button(
-        label(caption.into()).text_size(11.).color(swatch_text(rgb)),
+        label(caption.into())
+            .text_size(11.)
+            .color(contrast_ink(rgb)),
         click,
     )
     .height(35.px())
@@ -144,22 +237,6 @@ fn swatch(
     .background_color(Color::from_rgb8(r, g, b))
     .border(if selected { accent() } else { RAISED }, 1.px())
     .corner_radius(6.px())
-}
-
-fn swatch_text(rgb: [u8; 3]) -> Color {
-    let [r, g, b] = rgb.map(|channel| {
-        let value = f64::from(channel) / 255.;
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    });
-    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 {
-        Color::BLACK
-    } else {
-        Color::WHITE
-    }
 }
 
 fn set_ink(app: &mut App, [r, g, b]: [u8; 3]) {

@@ -28,6 +28,7 @@ pub(super) enum Icon {
     Grid,
     Fit,
     Panel,
+    PanelLeft,
     Focus,
     Visible,
     Hidden,
@@ -52,6 +53,9 @@ pub(super) enum Icon {
     Swap,
     Edit,
     Side,
+    SideRight,
+    Star,
+    StarFilled,
     Alpha,
     Clear,
     Undo,
@@ -61,6 +65,7 @@ pub(super) enum Icon {
     Reference,
     Keyboard,
     Book,
+    Palette,
 }
 
 impl Icon {
@@ -68,6 +73,9 @@ impl Icon {
         match self {
             Self::Book => {
                 "M3 5.5 Q7.5 4 12 6.5 Q16.5 4 21 5.5 V18.5 Q16.5 17 12 19.5 Q7.5 17 3 18.5 Z M12 6.5 V19.5"
+            }
+            Self::Palette => {
+                "M4 6 H20 Q21 6 21 7 V17 Q21 18 20 18 H4 Q3 18 3 17 V7 Q3 6 4 6 Z M8 10 h0.1 M12 10 h0.1 M16 10 h0.1 M8 14 h0.1 M12 14 h0.1 M16 14 h0.1"
             }
             Self::Flag => "M5 21 V4 Q8 2 12 4 T20 4 V15 Q16 17 12 15 T5 15",
             Self::Finish => "M12 3 L14.2 9.8 L21 12 L14.2 14.2 L12 21 L9.8 14.2 L3 12 L9.8 9.8 Z",
@@ -119,6 +127,9 @@ impl Icon {
             Self::Panel => {
                 "M5 4 H19 Q21 4 21 6 V18 Q21 20 19 20 H5 Q3 20 3 18 V6 Q3 4 5 4 Z M15 4 V20"
             }
+            Self::PanelLeft => {
+                "M5 4 H19 Q21 4 21 6 V18 Q21 20 19 20 H5 Q3 20 3 18 V6 Q3 4 5 4 Z M9 4 V20"
+            }
             Self::Focus => "M4 9 V4 H9 M15 4 H20 V9 M4 15 V20 H9 M15 20 H20 V15",
             Self::Visible => {
                 "M2 12 Q12 -2 22 12 Q12 26 2 12 Z M9 12 C9 8 15 8 15 12 C15 16 9 16 9 12"
@@ -143,6 +154,10 @@ impl Icon {
             Self::Swap => "M4 8 H20 L16 4 M20 16 H4 L8 20",
             Self::Edit => "M4 16 L17 3 L21 7 L8 20 L3 21 Z M14 6 L18 10",
             Self::Side => "M3 4 H21 V20 H3 Z M9 4 V20 M17 9 L14 12 L17 15",
+            Self::SideRight => "M3 4 H21 V20 H3 Z M15 4 V20 M7 9 L10 12 L7 15",
+            Self::Star | Self::StarFilled => {
+                "M12 3.2 L14.6 8.5 L20.4 9.3 L16.2 13.4 L17.2 19.2 L12 16.5 L6.8 19.2 L7.8 13.4 L3.6 9.3 L9.4 8.5 Z"
+            }
             Self::Alpha => {
                 "M4 4 H20 V20 H4 Z M4 12 H20 M12 4 V20 M5 8 L8 5 M5 11 L11 5 M13 16 L16 13 M13 19 L19 13 M16 19 L19 16"
             }
@@ -202,9 +217,14 @@ pub(super) fn tinted(glyph: Icon, name: &'static str, color: Color) -> impl Widg
             let stroke = Stroke::new(1.8)
                 .with_caps(Cap::Round)
                 .with_join(Join::Round);
-            Painter::new(scene)
+            let scale = Affine::scale(size.width.min(size.height) / 24.);
+            let mut painter = Painter::new(scene);
+            if glyph == Icon::StarFilled {
+                painter.fill(&path, color).transform(scale).draw();
+            }
+            painter
                 .stroke(&path, &stroke, color)
-                .transform(Affine::scale(size.width.min(size.height) / 24.))
+                .transform(scale)
                 .draw();
         })
         .alt_text(name)
@@ -234,6 +254,7 @@ mod tests {
             Grid,
             Fit,
             Panel,
+            PanelLeft,
             Focus,
             Visible,
             Hidden,
@@ -247,6 +268,9 @@ mod tests {
             Swap,
             Edit,
             Side,
+            SideRight,
+            Star,
+            StarFilled,
             Clear,
             Alpha,
             Undo,
@@ -256,6 +280,7 @@ mod tests {
             Reference,
             Keyboard,
             Book,
+            Palette,
             ChevronLeft,
             ChevronRight,
             ChevronDown,

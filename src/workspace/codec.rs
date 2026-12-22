@@ -11,9 +11,10 @@ use xilem::{
 };
 
 use crate::document::{
-    Blend, Document, EDGE, Frame, InkPath, Layer, LayerContent, LayerId, MAX_LAYERS, MAX_NAME,
-    MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SIDE, MAX_TILES, PlacedImage, Placement,
-    Resolution, TILE_BYTES, Tile, TileKey, WORLD_LIMIT, image::rgba_len,
+    Blend, ColorSet, ColorSetId, Document, EDGE, Frame, InkPath, Layer, LayerContent, LayerId,
+    MAX_COLOR_SETS, MAX_LAYERS, MAX_NAME, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, MAX_SET_SWATCHES,
+    MAX_SIDE, MAX_TILES, PlacedImage, Placement, Resolution, TILE_BYTES, Tile, TileKey,
+    WORLD_LIMIT, image::rgba_len,
 };
 
 const TILED: &[u8; 8] = b"INSOMN03";
@@ -22,6 +23,7 @@ const EXTENDED: &[u8; 8] = b"INSOMN05";
 const COMPRESSED: &[u8; 8] = b"INSOMN06";
 const WITH_FOLDERS: &[u8; 8] = b"INSOMN07";
 const WITH_RESOLUTION: &[u8; 8] = b"INSOMN08";
+const WITH_PALETTES: &[u8; 8] = b"INSOMN09";
 const VISIBLE: u8 = 1;
 const LOCKED: u8 = 1 << 1;
 const ALPHA_LOCKED: u8 = 1 << 2;
@@ -55,7 +57,9 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
             }
         }
     }
-    let has_resolution = doc.resolution != Resolution::DEFAULT;
+    let has_palettes =
+        !doc.color_sets.is_empty() || doc.layers.iter().any(|layer| layer.color_set.is_some());
+    let has_resolution = has_palettes || doc.resolution != Resolution::DEFAULT;
     let has_folders = has_resolution
         || doc.layers.len() > usize::from(u8::MAX)
         || doc
@@ -67,7 +71,9 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
         .iter()
         .any(|layer| layer.clipped || !layer.blend.is_legacy());
     let has_references = doc.layers.iter().any(|layer| layer.fill_reference);
-    w.write_all(if has_resolution {
+    w.write_all(if has_palettes {
+        WITH_PALETTES
+    } else if has_resolution {
         WITH_RESOLUTION
     } else if has_folders {
         WITH_FOLDERS
@@ -90,6 +96,23 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
         w.write_all(&doc.resolution.ppi().to_le_bytes())?;
     }
     name(&mut w, &doc.name)?;
+    if has_palettes {
+        if doc.color_sets.len() > MAX_COLOR_SETS {
+            return Err(invalid());
+        }
+        w.write_all(&[doc.color_sets.len() as u8])?;
+        for set in &doc.color_sets {
+            if set.id.0 == 0 || set.colors.len() > MAX_SET_SWATCHES {
+                return Err(invalid());
+            }
+            w.write_all(&set.id.0.to_le_bytes())?;
+            name(&mut w, &set.name)?;
+            w.write_all(&[set.colors.len() as u8])?;
+            for rgb in &set.colors {
+                w.write_all(rgb)?;
+            }
+        }
+    }
     if has_folders {
         w.write_all(&(doc.layers.len() as u16).to_le_bytes())?;
     } else {
@@ -102,6 +125,14 @@ pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
         if has_folders {
             w.write_all(&layer.id.0.to_le_bytes())?;
             w.write_all(&layer.parent.map_or(0u32, |p| p.0).to_le_bytes())?;
+        }
+        if has_palettes {
+            if let Some(id) = layer.color_set
+                && doc.color_set(id).is_none()
+            {
+                return Err(invalid());
+            }
+            w.write_all(&layer.color_set.map_or(0u32, |id| id.0).to_le_bytes())?;
         }
         name(&mut w, &layer.name)?;
         let mut flags = 0;
@@ -199,7 +230,7 @@ fn name(r: &mut impl Read) -> io::Result<String> {
 
 fn allowed_layer_flags(version: &[u8; 8]) -> io::Result<u8> {
     Ok(match version {
-        WITH_RESOLUTION | WITH_FOLDERS | COMPRESSED | EXTENDED => {
+        WITH_PALETTES | WITH_RESOLUTION | WITH_FOLDERS | COMPRESSED | EXTENDED => {
             TILED_FLAGS | FILL_REFERENCE | CLIPPED
         }
         WITH_REFERENCES => TILED_FLAGS | FILL_REFERENCE,
@@ -218,16 +249,27 @@ pub(super) fn dimensions(mut r: impl Read) -> io::Result<(u32, u32)> {
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let version = bytes::<8>(&mut r)?;
     let allowed_flags = allowed_layer_flags(&version)?;
-    let with_folders = matches!(&version, WITH_FOLDERS | WITH_RESOLUTION);
+    let with_palettes = &version == WITH_PALETTES;
+    let with_resolution = matches!(&version, WITH_RESOLUTION | WITH_PALETTES);
+    let with_folders = matches!(&version, WITH_FOLDERS | WITH_RESOLUTION | WITH_PALETTES);
     let tiled = matches!(
         &version,
-        TILED | WITH_REFERENCES | EXTENDED | COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION
+        TILED
+            | WITH_REFERENCES
+            | EXTENDED
+            | COMPRESSED
+            | WITH_FOLDERS
+            | WITH_RESOLUTION
+            | WITH_PALETTES
     );
     let extended = matches!(
         &version,
-        EXTENDED | COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION
+        EXTENDED | COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION | WITH_PALETTES
     );
-    let compressed = matches!(&version, COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION);
+    let compressed = matches!(
+        &version,
+        COMPRESSED | WITH_FOLDERS | WITH_RESOLUTION | WITH_PALETTES
+    );
     let width = number(&mut r)?;
     let height = number(&mut r)?;
     let frame = if tiled {
@@ -248,7 +290,7 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     } else {
         Frame::default()
     };
-    let resolution = if &version == WITH_RESOLUTION {
+    let resolution = if with_resolution {
         Resolution::new(number(&mut r)?).map_err(|_| invalid())?
     } else {
         Resolution::default()
@@ -256,6 +298,30 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let mut doc = Document::new(name(&mut r)?, width, height).map_err(|_| invalid())?;
     doc.resolution = resolution;
     doc.frame = frame;
+    if with_palettes {
+        let set_count = byte(&mut r)? as usize;
+        if set_count > MAX_COLOR_SETS {
+            return Err(invalid());
+        }
+        let mut set_ids = std::collections::BTreeSet::new();
+        for _ in 0..set_count {
+            let raw_id = number(&mut r)?;
+            if raw_id == 0 || !set_ids.insert(raw_id) {
+                return Err(invalid());
+            }
+            let set_name = name(&mut r)?;
+            let color_count = byte(&mut r)? as usize;
+            if color_count > MAX_SET_SWATCHES {
+                return Err(invalid());
+            }
+            let mut colors = Vec::with_capacity(color_count);
+            for _ in 0..color_count {
+                colors.push(bytes::<3>(&mut r)?);
+            }
+            doc.color_sets
+                .push(ColorSet::new(ColorSetId(raw_id), set_name, colors).map_err(|_| invalid())?);
+        }
+    }
     let count = if with_folders {
         usize::from(u16::from_le_bytes(bytes::<2>(&mut r)?))
     } else {
@@ -283,6 +349,16 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         };
         let mut layer = Layer::new(id);
         layer.parent = parent;
+        if with_palettes {
+            let raw_set = number(&mut r)?;
+            if raw_set != 0 {
+                let set_id = ColorSetId(raw_set);
+                if doc.color_set(set_id).is_none() {
+                    return Err(invalid());
+                }
+                layer.color_set = Some(set_id);
+            }
+        }
         layer.name = name(&mut r)?;
         let flags = byte(&mut r)?;
         if flags & !allowed_flags != 0 {
@@ -892,5 +968,46 @@ mod tests {
         assert_eq!(&many_bytes[..8], WITH_FOLDERS);
         let decoded_many = decode(many_bytes.as_slice()).unwrap();
         assert_eq!(decoded_many.layers.len(), 261);
+    }
+
+    #[test]
+    fn project_color_sets_and_layer_bindings_round_trip_with_insomn09() {
+        let mut s = Session::new(Document::new("Character".into(), 64, 64).unwrap());
+        s.create_folder().unwrap();
+        let folder = s.active();
+        s.rename("Hair").unwrap();
+        s.add_layer().unwrap();
+        let child = s.active();
+
+        let hair_set = s
+            .add_color_set("Hair", vec![[44, 58, 92], [116, 148, 212], [230, 240, 255]])
+            .unwrap();
+        let skin_set = s
+            .add_color_set("Skin", vec![[245, 206, 186], [202, 134, 114]])
+            .unwrap();
+        s.bind_layer_color_set(folder, Some(hair_set));
+        assert_eq!(
+            s.document.effective_color_set(child),
+            Some((s.document.color_set(hair_set).unwrap(), true))
+        );
+
+        let mut encoded = Vec::new();
+        encode(&s.document, &mut encoded).unwrap();
+        assert_eq!(&encoded[..8], WITH_PALETTES);
+
+        let decoded = decode(encoded.as_slice()).unwrap();
+        assert_eq!(decoded.color_sets.len(), 2);
+        assert_eq!(decoded.color_set(hair_set).unwrap().name, "Hair");
+        assert_eq!(decoded.color_set(skin_set).unwrap().colors.len(), 2);
+        assert_eq!(decoded.layer(folder).unwrap().color_set, Some(hair_set));
+        assert_eq!(
+            decoded.effective_color_set(child),
+            Some((decoded.color_set(hair_set).unwrap(), true))
+        );
+
+        let mut broken = decoded;
+        broken.layers[0].color_set = Some(crate::document::ColorSetId(999));
+        let mut out = Vec::new();
+        assert!(encode(&broken, &mut out).is_err());
     }
 }

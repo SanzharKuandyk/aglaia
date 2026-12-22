@@ -2,6 +2,8 @@
 //! Grouping related fields keeps window layout, color picking, brush editing,
 //! shortcut handling and document I/O decoupled and easy to reason about.
 
+use std::time::Instant;
+
 use xilem::{
     kurbo::{Point, Size},
     masonry::core::keyboard::Code,
@@ -11,7 +13,7 @@ use xilem::{
 use crate::{
     brush::Shelf,
     config::{Command, Keymap},
-    document::Blend,
+    document::{Blend, ColorSetId, LayerId},
     workspace::{ExportFormat, Location, Request},
 };
 
@@ -82,25 +84,52 @@ pub(super) enum ColorDrag {
     Tone,
 }
 
-/// Active quick swatches, secondary ink and color wheel interaction state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HexEditTarget {
+    DockPrimary,
+    MixerPrimary,
+    MixerSecondary,
+}
+
+/// Active quick swatches, secondary ink, project color sets UI and Color Sheet drawer state.
 pub(super) struct ColorState {
     pub palette: [[u8; 3]; 7],
+    pub used_colors: Vec<[u8; 3]>,
     pub store_swatch: bool,
+    pub prune_swatch: bool,
     pub secondary: [u8; 4],
     pub drag: Option<ColorDrag>,
     pub last_hue: f64,
     pub last_saturation: f64,
+    pub hex_edit: Option<HexEditTarget>,
+    pub hex_text: String,
+    pub hex_error: bool,
+    pub hex_last_click: Option<(HexEditTarget, Instant)>,
+    pub active_set: Option<ColorSetId>,
+    pub new_set_name: String,
+    pub sheet_open: bool,
+    pub sheet_all: bool,
 }
 
 impl Default for ColorState {
     fn default() -> Self {
         Self {
             palette: layout::PALETTE,
+            used_colors: Vec::new(),
             store_swatch: false,
+            prune_swatch: false,
             secondary: [255; 4],
             drag: None,
             last_hue: 0.,
             last_saturation: 0.,
+            hex_edit: None,
+            hex_text: String::new(),
+            hex_error: false,
+            hex_last_click: None,
+            active_set: None,
+            new_set_name: String::new(),
+            sheet_open: false,
+            sheet_all: false,
         }
     }
 }
@@ -207,6 +236,7 @@ pub(super) struct LayerUi {
     pub value_check: bool,
     pub picking_layer: bool,
     pub drag: Option<LayerDrag>,
+    pub last_click: Option<(LayerId, Instant)>,
     pub rename_text: String,
 }
 

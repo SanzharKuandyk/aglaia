@@ -1,5 +1,8 @@
 //! Brushes are named recipes. Ink belongs to the artist's current palette.
-use std::{array, collections::BTreeMap};
+use std::{
+    array,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::config::{Desktop, Profile};
 
@@ -20,17 +23,19 @@ type QuickSlots = [usize; Desktop::QUICK_BRUSH_SLOTS];
 
 pub struct Shelf {
     dock_category: Option<Category>,
-    dock_anchor: usize,
+    dock_starred: bool,
     entries: Vec<Recipe>,
     // Working adjustments never modify a stored recipe.
     working: BTreeMap<usize, WorkingSettings>,
     // Keep adjustments for retired presets so library upgrades are reversible.
     unavailable_adjustments: Vec<String>,
+    starred: BTreeMap<Category, BTreeSet<String>>,
+    unavailable_stars: Vec<String>,
     quick_slots: QuickSlots,
     recent: Vec<usize>,
     pub active: usize,
-    pub page: usize,
     pub category: Option<Category>,
+    pub starred_only: bool,
     pub loaded: bool,
 }
 
@@ -40,14 +45,16 @@ impl Default for Shelf {
         Self {
             quick_slots: array::from_fn(|index| index),
             dock_category: Some(entries[0].category),
-            dock_anchor: 0,
+            dock_starred: false,
             entries,
             recent: Vec::new(),
             category: Some(Category::Pencils),
+            starred_only: false,
             active: 0,
             working: Default::default(),
             unavailable_adjustments: Vec::new(),
-            page: 0,
+            starred: BTreeMap::new(),
+            unavailable_stars: Vec::new(),
             loaded: false,
         }
     }
@@ -55,16 +62,67 @@ impl Default for Shelf {
 
 impl Shelf {
     const MAX_CUSTOM_BRUSHES: usize = 256;
-    pub const COLUMNS: usize = 3;
-    pub const PAGE_SIZE: usize = Self::COLUMNS * 3;
 
     pub fn dock_category(&self) -> Option<Category> {
         self.dock_category
     }
 
+    pub fn dock_starred(&self) -> bool {
+        self.dock_starred
+    }
+
     pub fn browse(&mut self, category: Option<Category>) {
+        self.dock_starred = false;
         self.dock_category = category;
-        self.dock_anchor = self.active;
+    }
+
+    pub fn toggle_dock_starred(&mut self) {
+        self.dock_starred = !self.dock_starred;
+    }
+
+    pub fn is_starred(&self, index: usize) -> bool {
+        self.entries.get(index).is_some_and(|r| {
+            self.starred
+                .get(&r.category)
+                .is_some_and(|names| names.contains(r.name.as_str()))
+        })
+    }
+
+    pub fn toggle_star(&mut self, index: usize) -> bool {
+        let Some(recipe) = self.entries.get(index) else {
+            return false;
+        };
+        let names = self.starred.entry(recipe.category).or_default();
+        if names.remove(recipe.name.as_str()) {
+            if names.is_empty() {
+                self.starred.remove(&recipe.category);
+            }
+            false
+        } else {
+            names.insert(recipe.name.clone());
+            true
+        }
+    }
+
+    pub fn starred_count(&self) -> usize {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.is_starred(*i))
+            .count()
+    }
+
+    pub fn dock_entries(&self) -> Vec<usize> {
+        if self.dock_starred {
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| self.is_starred(*index))
+                .map(|(index, _)| index)
+                .collect()
+        } else {
+            self.dock_indices()
+        }
     }
 
     fn dock_indices(&self) -> Vec<usize> {
@@ -80,33 +138,6 @@ impl Shelf {
         }
     }
 
-    // Keep the same brush in view when the window changes height.
-    pub fn dock_page(&self, rows: usize) -> (usize, usize, Vec<usize>) {
-        let rows = rows.max(1);
-        let indices = self.dock_indices();
-        let page = indices
-            .iter()
-            .position(|&i| i == self.dock_anchor)
-            .unwrap_or(0)
-            / rows;
-        let pages = indices.len().div_ceil(rows).max(1);
-        (
-            page,
-            pages,
-            indices.into_iter().skip(page * rows).take(rows).collect(),
-        )
-    }
-
-    pub fn next_dock_page(&mut self, rows: usize) {
-        let (page, pages, _) = self.dock_page(rows);
-        let first = ((page + 1) % pages) * rows;
-        self.dock_anchor = self
-            .dock_indices()
-            .get(first)
-            .copied()
-            .unwrap_or(self.active);
-    }
-
     pub fn entries(&self) -> &[Recipe] {
         &self.entries
     }
@@ -116,30 +147,33 @@ impl Shelf {
     }
 
     pub fn filtered(&self) -> impl Iterator<Item = (usize, &Recipe)> {
-        self.entries
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| self.category.is_none_or(|c| c == r.category))
+        self.entries.iter().enumerate().filter(|(index, r)| {
+            if self.starred_only {
+                self.is_starred(*index)
+            } else {
+                self.category.is_none_or(|c| c == r.category)
+            }
+        })
     }
 
     pub fn filter(&mut self, category: Option<Category>) {
+        self.starred_only = false;
         self.category = category;
-        self.page = 0;
+    }
+
+    pub fn filter_starred(&mut self) {
+        self.starred_only = true;
     }
 
     pub fn open(&mut self) {
-        if self.category.is_some_and(|c| c != self.active().category) {
-            self.category = Some(self.active().category)
+        if self.starred_only {
+            if !self.is_starred(self.active) {
+                self.starred_only = false;
+                self.category = Some(self.active().category);
+            }
+        } else if self.category.is_some_and(|c| c != self.active().category) {
+            self.category = Some(self.active().category);
         }
-        let index = self
-            .filtered()
-            .position(|(i, _)| i == self.active)
-            .unwrap_or(0);
-        self.page = index / Self::PAGE_SIZE;
-    }
-
-    pub fn pages(&self) -> usize {
-        self.filtered().count().div_ceil(Self::PAGE_SIZE).max(1)
     }
 
     pub fn saved_brush(&self, index: usize) -> Brush {

@@ -1,15 +1,20 @@
 //! Persist adjustments separately from recipes. Category and name survive
 //! catalog reordering, including custom brushes named after a starter.
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 use crate::config::TOOL_DIAMETER;
 
-use super::{Brush, Shelf, WorkingSettings};
+use super::{Brush, Category, Shelf, WorkingSettings};
 
 struct SavedTools {
     adjustments: BTreeMap<usize, WorkingSettings>,
     eraser: Option<u32>,
     unavailable: Vec<String>,
+    starred: BTreeMap<Category, BTreeSet<String>>,
+    unavailable_stars: Vec<String>,
 }
 
 impl From<Brush> for WorkingSettings {
@@ -52,6 +57,14 @@ impl Shelf {
         for line in &self.unavailable_adjustments {
             writeln!(text, "{line}").expect("write to String");
         }
+        for (category, names) in &self.starred {
+            for name in names {
+                writeln!(text, "star\t{category:?}\t{name}").expect("write to String");
+            }
+        }
+        for line in &self.unavailable_stars {
+            writeln!(text, "{line}").expect("write to String");
+        }
         text
     }
 
@@ -76,6 +89,10 @@ impl Shelf {
         saved.adjustments.append(&mut self.working);
         self.working = saved.adjustments;
         self.unavailable_adjustments = saved.unavailable;
+        for (category, names) in saved.starred {
+            self.starred.entry(category).or_default().extend(names);
+        }
+        self.unavailable_stars = saved.unavailable_stars;
         *eraser = eraser.or(saved.eraser);
         Some(())
     }
@@ -84,6 +101,8 @@ impl Shelf {
         let mut eraser = None;
         let mut settings = BTreeMap::new();
         let mut unavailable = Vec::new();
+        let mut starred: BTreeMap<Category, BTreeSet<String>> = BTreeMap::new();
+        let mut unavailable_stars = Vec::new();
         for line in text.lines() {
             let mut fields = line.split('\t');
             let category = fields.next()?;
@@ -94,6 +113,24 @@ impl Shelf {
                     || fields.next().is_some()
                 {
                     return None;
+                }
+                continue;
+            }
+            if category == "star" {
+                let brush_cat = fields.next()?;
+                let name = fields.next()?;
+                if brush_cat.is_empty() || name.is_empty() || fields.next().is_some() {
+                    return None;
+                }
+                if let Some(recipe) = self.entries.iter().find(|recipe| {
+                    recipe.name == name && format!("{:?}", recipe.category) == brush_cat
+                }) {
+                    starred
+                        .entry(recipe.category)
+                        .or_default()
+                        .insert(recipe.name.clone());
+                } else {
+                    unavailable_stars.push(line.to_owned());
                 }
                 continue;
             }
@@ -129,6 +166,8 @@ impl Shelf {
             adjustments: settings,
             eraser,
             unavailable,
+            starred,
+            unavailable_stars,
         })
     }
 }

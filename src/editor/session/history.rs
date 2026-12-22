@@ -9,8 +9,8 @@ use xilem::kurbo::Point;
 use crate::{
     config::HistoryPolicy,
     document::{
-        Blend, Document, Frame, Layer, LayerContent, LayerId, Placement, Resolution, TILE_BYTES,
-        Tile, TileKey,
+        Blend, ColorSet, ColorSetId, Document, Frame, Layer, LayerContent, LayerId, Placement,
+        Resolution, TILE_BYTES, Tile, TileKey,
     },
 };
 
@@ -57,6 +57,8 @@ pub(super) enum Change {
         to: usize,
     },
     Reparent(LayerId, Option<LayerId>),
+    ColorSets(Vec<ColorSet>, Vec<(LayerId, Option<ColorSetId>)>),
+    LayerColorSet(LayerId, Option<ColorSetId>),
 }
 
 impl Change {
@@ -191,6 +193,15 @@ impl Change {
                 swap(from, to);
             }
             Self::Reparent(id, parent) => swap(parent, &mut doc.layer_mut(*id).parent),
+            Self::ColorSets(sets, bindings) => {
+                swap(sets, &mut doc.color_sets);
+                for (layer_id, binding) in bindings.iter_mut() {
+                    if let Some(layer) = doc.layers.iter_mut().find(|l| l.id == *layer_id) {
+                        swap(binding, &mut layer.color_set);
+                    }
+                }
+            }
+            Self::LayerColorSet(id, binding) => swap(binding, &mut doc.layer_mut(*id).color_set),
         }
     }
 

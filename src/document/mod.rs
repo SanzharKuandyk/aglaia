@@ -10,6 +10,7 @@ mod blend;
 mod composite;
 pub mod image;
 mod layer;
+mod palette;
 mod resolution;
 mod vector;
 
@@ -17,6 +18,10 @@ pub use blend::{Blend, BlendGroup};
 pub(crate) use composite::Scanline;
 pub use image::{PlacedImage, Placement};
 pub use layer::{EDGE, Layer, LayerContent, LayerId, TILE_BYTES, Tile, TileKey};
+pub use palette::{
+    ColorSet, ColorSetId, DEFAULT_LAYER_EXTRACT_COUNT, MAX_COLOR_SETS, MAX_SET_SWATCHES,
+    MAX_USED_COLORS, validate_name as validate_color_set_name,
+};
 pub use resolution::Resolution;
 pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
 
@@ -55,6 +60,7 @@ pub struct Document {
     pub resolution: Resolution,
     pub frame: Frame,
     pub(crate) layers: Vec<Layer>,
+    pub color_sets: Vec<ColorSet>,
 }
 
 impl Document {
@@ -72,7 +78,45 @@ impl Document {
             resolution: Resolution::default(),
             frame: Frame::default(),
             layers: vec![Layer::new(LayerId(1))],
+            color_sets: Vec::new(),
         })
+    }
+
+    pub fn color_set(&self, id: ColorSetId) -> Option<&ColorSet> {
+        self.color_sets.iter().find(|set| set.id == id)
+    }
+
+    pub fn next_color_set_id(&self) -> ColorSetId {
+        let next = self
+            .color_sets
+            .iter()
+            .map(|set| set.id.0)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        ColorSetId(next)
+    }
+
+    /// Return the effective color set for `layer_id` and whether it was inherited
+    /// from the layer's owning folder.
+    pub fn effective_color_set(&self, layer_id: LayerId) -> Option<(&ColorSet, bool)> {
+        let layer = self.layer(layer_id)?;
+        if let Some(set_id) = layer.color_set
+            && let Some(set) = self.color_set(set_id)
+        {
+            return Some((set, false));
+        }
+        let folder_id = layer.parent?;
+        let set_id = self.layer(folder_id)?.color_set?;
+        self.color_set(set_id).map(|set| (set, true))
+    }
+
+    pub fn extract_layer_colors(&self, layer_id: LayerId, max: usize) -> Vec<[u8; 3]> {
+        palette::extract_layer_colors(self, layer_id, max)
+    }
+
+    pub fn extract_project_colors(&self, max: usize) -> Vec<[u8; 3]> {
+        palette::extract_project_colors(self, max)
     }
 
     pub fn frame_rect(&self) -> Rect {

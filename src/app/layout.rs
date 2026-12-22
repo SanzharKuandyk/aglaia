@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use xilem::masonry::core::DefaultProperties;
 use xilem::masonry::imaging::Painter;
 use xilem::{
@@ -17,6 +19,7 @@ use xilem::{
 
 use crate::{
     app::widgets::{
+        PointerAreaAction, PointerAreaView,
         backdrop::Backdrop,
         hint::{ActiveHint, Hint, Passive},
     },
@@ -68,6 +71,17 @@ pub(super) use studio::PreviewCache;
 pub(super) use try_brush::TestPad;
 
 pub(super) const BASE: Color = Color::from_rgb8(20, 22, 25);
+pub(super) const DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(420);
+pub(super) const SCROLLBAR_GUTTER: f64 = 10.;
+pub(super) const STAR_GOLD: Color = Color::from_rgb8(245, 198, 92);
+pub(super) const ERROR_RED: Color = Color::from_rgb8(235, 102, 92);
+pub(super) const SWATCH_BORDER: Color = Color::from_rgba8(255, 255, 255, 44);
+
+pub(super) fn rule() -> impl WidgetView<App> {
+    sized_box(label(""))
+        .height(1.px())
+        .background_color(hairline().with_alpha(0.75))
+}
 
 fn floating_shadow() -> BoxShadow {
     BoxShadow::new(Color::from_rgba8(0, 0, 0, 92), (0., 4.)).blur(9.px())
@@ -244,6 +258,39 @@ fn feedback(app: &App) -> String {
     notice.chars().take(60).collect()
 }
 
+/// Non-destructive pickers, browsers and simple forms can dismiss on an outside click.
+/// Modals that ask for an explicit decision or guard unsaved work (confirmations,
+/// destructive deletes, Brush Studio, Tablet calibration, or active shortcut capture) stay open.
+fn overlay_click_outside_dismissible(app: &App) -> bool {
+    if app.io.pending.is_some() || app.io.destinations.folders.is_some() {
+        return false;
+    }
+    match &app.overlay {
+        Overlay::Colors
+        | Overlay::Timeline
+        | Overlay::LayerMenu
+        | Overlay::Cookbook(_)
+        | Overlay::Timelapse(_)
+        | Overlay::Reference
+        | Overlay::Library
+        | Overlay::New
+        | Overlay::Resize
+        | Overlay::Rename
+        | Overlay::Export
+        | Overlay::Project(_) => true,
+        Overlay::Keys(keys) => keys.capture.is_none() && keys.draft.is_none(),
+        Overlay::None
+        | Overlay::Layouts(_)
+        | Overlay::Confirm(_)
+        | Overlay::RemoveProject(_)
+        | Overlay::ClearRecording
+        | Overlay::ReviewPractice
+        | Overlay::SavePractice
+        | Overlay::Studio(_)
+        | Overlay::Tablet => false,
+    }
+}
+
 fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     let overlay = match &app.overlay {
         Overlay::Project(_) | Overlay::Library if app.io.pending == Some(Library) => {
@@ -352,11 +399,24 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         )
         .alignment(UnitPoint::new(0.5, 0.88))
     });
+    let dismiss_outside = overlay_click_outside_dismissible(app);
     let dim = modal.then(|| {
-        xilem::view::canvas(|_: &mut App, _, scene, size| {
+        let shade = xilem::view::canvas(|_: &mut App, _, scene, size| {
             Painter::new(scene).fill_rect(size.to_rect(), Color::from_rgba8(9, 11, 15, 138));
         })
-        .alt_text("Dialog backdrop")
+        .alt_text("Dialog backdrop");
+        zstack((
+            shade,
+            dismiss_outside.then(|| {
+                PointerAreaView::new(|a: &mut App, action| {
+                    if matches!(action, PointerAreaAction::Pressed { .. })
+                        && overlay_click_outside_dismissible(a)
+                    {
+                        cancel(a);
+                    }
+                })
+            }),
+        ))
     });
     resize_observer(
         |app: &mut App, size| {
@@ -582,8 +642,13 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             )
         }),
         (drawing && !app.viewport.focus_mode).then(|| {
+            let panel_glyph = if app.layout_spec().left {
+                Icon::PanelLeft
+            } else {
+                Icon::Panel
+            };
             hinted(
-                icon(Icon::Panel, "Dock", app.viewport.show_inspector, |a| {
+                icon(panel_glyph, "Dock", app.viewport.show_inspector, |a| {
                     a.dispatch(Panel)
                 }),
                 "Dock",
@@ -598,6 +663,8 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
 
 pub(super) fn cancel(s: &mut App) {
     s.io.destinations.folders = None;
+    s.color.hex_edit = None;
+    s.color.hex_error = false;
     s.overlay = Overlay::None;
     s.notice.clear()
 }

@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use xilem::kurbo::{Point, Rect, Size};
 
-use crate::editor::Tool;
+use crate::{brush::Category, editor::Tool};
 
 use super::*;
 
@@ -352,7 +352,7 @@ fn store_new_brush_and_reopen_library_with_current_color() {
     assert_eq!(b.brushes.shelf.active().name, "Linen");
     assert_eq!(b.editor.session.brush.diameter, 23);
     assert_eq!(b.editor.session.brush.ink, [36, 90, 150, 255]);
-    assert_eq!(b.brushes.shelf.page, b.brushes.shelf.pages() - 1);
+    assert_eq!(b.brushes.shelf.category, Some(Category::Custom));
 }
 
 #[test]

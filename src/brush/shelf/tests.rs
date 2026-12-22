@@ -3,16 +3,15 @@ use crate::brush::Quality;
 use super::*;
 
 #[test]
-fn browsing_does_not_select_a_brush_or_lose_it_on_resize() {
+fn browsing_does_not_select_a_brush() {
     let mut shelf = Shelf::default();
     shelf.browse(Some(Category::Hair));
-    shelf.next_dock_page(3);
-    let (page, _, brushes) = shelf.dock_page(3);
-    assert_eq!(page, 1);
+    let brushes = shelf.dock_entries();
+    assert!(!brushes.is_empty());
     assert_eq!(shelf.active, 0);
     let mut brush = Brush::default();
     shelf.choose(*brushes.last().unwrap(), &mut brush);
-    assert!(shelf.dock_page(2).2.contains(&shelf.active));
+    assert!(shelf.dock_entries().contains(&shelf.active));
     assert_eq!(shelf.active().category, Category::Hair);
 }
 
@@ -52,21 +51,21 @@ fn quick_slots_stay_put_and_replace_the_least_recent_brush() {
     shelf.browse(None);
     let count = Desktop::QUICK_BRUSH_SLOTS;
     let mut expected: Vec<_> = (0..count).collect();
-    assert_eq!(shelf.dock_page(count).2, expected);
+    assert_eq!(shelf.dock_entries(), expected);
 
     for index in 0..count {
         shelf.choose(index, &mut brush);
     }
     shelf.choose(0, &mut brush);
-    assert_eq!(shelf.dock_page(count).2, expected);
+    assert_eq!(shelf.dock_entries(), expected);
 
     // Brush 1 is now the least recent. Only its slot should change.
     let outside = count;
     shelf.choose(outside, &mut brush);
     expected[1] = outside;
-    assert_eq!(shelf.dock_page(count).2, expected);
+    assert_eq!(shelf.dock_entries(), expected);
     shelf.choose(2, &mut brush);
-    assert_eq!(shelf.dock_page(count).2, expected);
+    assert_eq!(shelf.dock_entries(), expected);
 }
 
 #[test]
@@ -105,13 +104,38 @@ fn custom_brush_round_trip_preserves_live_ink() {
             ..brush
         }
     );
-    assert_eq!(
-        copy.pages(),
-        copy.entries()
-            .iter()
-            .filter(|r| r.category == Category::Custom)
-            .count()
-            .div_ceil(Shelf::PAGE_SIZE)
-    );
     assert!(Shelf::decode(&encoded.replace("Petal\tRound\t37", "Petal\tRound\t999")).is_none());
+}
+
+#[test]
+fn starred_brushes_toggle_filter_and_round_trip_through_tools() {
+    let mut shelf = Shelf::default();
+    assert_eq!(shelf.starred_count(), 0);
+    assert!(shelf.toggle_star(0));
+    assert!(shelf.toggle_star(2));
+    assert!(shelf.is_starred(0));
+    assert!(shelf.is_starred(2));
+    assert_eq!(shelf.starred_count(), 2);
+
+    shelf.filter_starred();
+    let visible: Vec<usize> = shelf.filtered().map(|(i, _)| i).collect();
+    assert_eq!(visible, vec![0, 2]);
+
+    shelf.toggle_dock_starred();
+    assert!(shelf.dock_starred());
+    assert_eq!(shelf.dock_entries(), vec![0, 2]);
+
+    let mut active = shelf.active().brush;
+    let mut eraser = None;
+    let encoded = shelf.encode_tools(active, eraser);
+    let mut restored = Shelf::default();
+    restored
+        .restore_tools(&encoded, &mut active, &mut eraser)
+        .unwrap();
+    assert!(restored.is_starred(0));
+    assert!(restored.is_starred(2));
+    assert!(!restored.is_starred(1));
+
+    assert!(!restored.toggle_star(0));
+    assert_eq!(restored.starred_count(), 1);
 }

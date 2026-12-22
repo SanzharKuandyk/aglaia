@@ -2,13 +2,16 @@
 //! Selecting a brush updates the live tool without dimming or blocking the canvas.
 
 use xilem::{
-    WidgetView,
+    Color, WidgetView,
     masonry::{
-        layout::AsUnit,
-        properties::{LineBreaking, Padding, types::CrossAxisAlignment},
+        layout::{AsUnit, UnitPoint},
+        properties::{AutoHideScrollBar, LineBreaking, Padding, types::CrossAxisAlignment},
     },
     style::Style,
-    view::{FlexExt, FlexSpacer, button, flex_col, flex_row, label, sized_box},
+    view::{
+        FlexExt, FlexSpacer, ZStackExt, button, flex_col, flex_row, label, portal, sized_box,
+        zstack,
+    },
 };
 
 use crate::{
@@ -16,18 +19,26 @@ use crate::{
         App,
         widgets::slide::{Offset, Slide},
     },
-    brush::Shelf,
+    brush::Category,
     config::Command,
 };
 
 use super::super::{
-    FG, MUTED, accent, control, floating_bg, floating_shadow, hairline, hinted, raised_bg,
-    recessed_bg, selected_bg,
+    FG, Icon, MUTED, SCROLLBAR_GUTTER, STAR_GOLD, accent, control, floating_bg, floating_shadow,
+    hairline, hinted, icons, raised_bg, recessed_bg, rule, selected_bg,
 };
-use super::{CATEGORIES, preview};
+use super::preview;
+
+const CARD_GAP: f64 = 6.;
+const PANEL_PAD: f64 = 11.;
+const PANEL_BORDER: f64 = 1.;
+const LIST_CHROME_HEIGHT: f64 = 320.;
+const MIN_LIST_HEIGHT: f64 = 160.;
+const MAX_LIST_HEIGHT: f64 = 420.;
+const EMPTY_LIST_HEIGHT: f64 = 64.;
+const LIST_PAD_Y: f64 = 4.;
 
 struct Layout {
-    width: f64,
     columns: usize,
     card_width: f64,
     card_height: f64,
@@ -35,8 +46,16 @@ struct Layout {
     name_limit: usize,
 }
 
+impl Layout {
+    const fn width(&self) -> f64 {
+        self.columns as f64 * self.card_width
+            + (self.columns - 1) as f64 * CARD_GAP
+            + 2. * (PANEL_PAD + PANEL_BORDER)
+            + SCROLLBAR_GUTTER
+    }
+}
+
 const DESKTOP: Layout = Layout {
-    width: 404.,
     columns: 2,
     card_width: 186.,
     card_height: 104.,
@@ -45,7 +64,6 @@ const DESKTOP: Layout = Layout {
 };
 
 const COMPACT: Layout = Layout {
-    width: 430.,
     columns: 3,
     card_width: 132.,
     card_height: 86.,
@@ -54,33 +72,88 @@ const COMPACT: Layout = Layout {
 };
 
 fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
-    let make_row = |slice: &[(&'static str, Option<crate::brush::Category>)]| {
-        let buttons = slice
-            .iter()
-            .map(|&(name, category)| {
-                let selected = app.brushes.shelf.category == category;
-                button(
-                    label(name)
-                        .text_size(11.5)
-                        .color(if selected { accent() } else { FG })
-                        .line_break_mode(LineBreaking::Clip),
-                    move |a: &mut App| a.brushes.shelf.filter(category),
-                )
-                .height(25.px())
-                .padding(Padding::from_vh(2.px(), 6.px()))
-                .background_color(if selected {
-                    selected_bg()
-                } else {
-                    recessed_bg()
-                })
-                .border(if selected { accent() } else { hairline() }, 1.px())
-                .corner_radius(6.px())
-                .flex(1.)
-            })
-            .collect::<Vec<_>>();
-        flex_row(buttons).gap(4.px())
+    let starred_only = app.brushes.shelf.starred_only;
+    let star_count = app.brushes.shelf.starred_count();
+    let star_label = if star_count > 0 {
+        format!("Starred ({star_count})")
+    } else {
+        "Starred".to_owned()
     };
-    flex_col((make_row(&CATEGORIES[..4]), make_row(&CATEGORIES[4..])))
+    let star_chip = button(
+        flex_row((
+            FlexSpacer::Flex(1.),
+            sized_box(icons::tinted(
+                if starred_only || star_count > 0 {
+                    Icon::StarFilled
+                } else {
+                    Icon::Star
+                },
+                "Starred brushes",
+                if starred_only { accent() } else { STAR_GOLD },
+            ))
+            .dims(12.px()),
+            label(star_label)
+                .text_size(11.5)
+                .color(if starred_only { accent() } else { FG })
+                .line_break_mode(LineBreaking::Clip),
+            FlexSpacer::Flex(1.),
+        ))
+        .gap(4.px()),
+        |a: &mut App| a.brushes.shelf.filter_starred(),
+    )
+    .height(25.px())
+    .padding(Padding::from_vh(2.px(), 6.px()))
+    .background_color(if starred_only {
+        selected_bg()
+    } else {
+        recessed_bg()
+    })
+    .border(if starred_only { accent() } else { hairline() }, 1.px())
+    .corner_radius(6.px())
+    .flex(1.);
+
+    let chip = |name: &'static str, category: Option<crate::brush::Category>| {
+        let selected = !starred_only && app.brushes.shelf.category == category;
+        button(
+            label(name)
+                .text_size(11.5)
+                .color(if selected { accent() } else { FG })
+                .line_break_mode(LineBreaking::Clip),
+            move |a: &mut App| a.brushes.shelf.filter(category),
+        )
+        .height(25.px())
+        .padding(Padding::from_vh(2.px(), 6.px()))
+        .background_color(if selected {
+            selected_bg()
+        } else {
+            recessed_bg()
+        })
+        .border(if selected { accent() } else { hairline() }, 1.px())
+        .corner_radius(6.px())
+        .flex(1.)
+    };
+
+    let row_one = flex_row((
+        star_chip,
+        chip("All", None),
+        chip("Pencil", Some(Category::Pencils)),
+        chip("Ink", Some(Category::Ink)),
+    ))
+    .gap(4.px());
+    let row_two = flex_row(
+        [
+            ("Paint", Some(Category::Paint)),
+            ("Shade", Some(Category::Tone)),
+            ("Hair", Some(Category::Hair)),
+            ("Dry", Some(Category::Dry)),
+            ("Mine", Some(Category::Custom)),
+        ]
+        .into_iter()
+        .map(|(name, category)| chip(name, category))
+        .collect::<Vec<_>>(),
+    )
+    .gap(4.px());
+    flex_col((row_one, row_two))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(4.px())
 }
@@ -89,6 +162,7 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
     let shelf = &app.brushes.shelf;
     let recipe = &shelf.entries()[index];
     let selected = shelf.active == index;
+    let starred = shelf.is_starred(index);
     let settings = if selected {
         app.editor.session.brush
     } else {
@@ -104,56 +178,83 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
     let name: String = recipe.name.chars().take(layout.name_limit).collect();
     let tip_title = recipe.name.clone();
     let tip_detail = recipe.description();
-    hinted(
-        button(
-            flex_col((
-                sized_box(preview(settings)).height(layout.sample_height.px()),
-                flex_row((
-                    label(name)
-                        .text_size(12.)
-                        .color(if selected { accent() } else { FG })
-                        .line_break_mode(LineBreaking::Clip)
-                        .flex(1.),
-                    selected.then(|| label("✓").text_size(12.5).color(accent())),
-                )),
-                label(caption).text_size(10.5).color(MUTED),
-            ))
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .gap(2.px()),
-            move |a: &mut App| a.select_brush(index),
-        )
-        .background_color(if selected {
-            selected_bg()
-        } else {
-            recessed_bg()
-        })
-        .border(if selected { accent() } else { hairline() }, 1.px())
-        .corner_radius(8.px())
-        .padding(7.px())
-        .dims((layout.card_width.px(), layout.card_height.px())),
-        tip_title,
-        tip_detail,
+    let select_btn = button(
+        flex_col((
+            sized_box(preview(settings)).height(layout.sample_height.px()),
+            flex_row((
+                label(name)
+                    .text_size(12.)
+                    .color(if selected { accent() } else { FG })
+                    .line_break_mode(LineBreaking::Clip)
+                    .flex(1.),
+                selected.then(|| label("✓").text_size(12.5).color(accent())),
+            )),
+            label(caption).text_size(10.5).color(MUTED),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(2.px()),
+        move |a: &mut App| a.select_brush(index),
     )
+    .background_color(if selected {
+        selected_bg()
+    } else {
+        recessed_bg()
+    })
+    .border(if selected { accent() } else { hairline() }, 1.px())
+    .corner_radius(8.px())
+    .padding(7.px())
+    .dims((layout.card_width.px(), layout.card_height.px()));
+
+    let star_btn = sized_box(
+        button(
+            sized_box(icons::tinted(
+                if starred {
+                    Icon::StarFilled
+                } else {
+                    Icon::Star
+                },
+                if starred {
+                    "Unstar brush"
+                } else {
+                    "Star brush"
+                },
+                if starred {
+                    STAR_GOLD
+                } else {
+                    MUTED.with_alpha(0.55)
+                },
+            ))
+            .dims(13.px()),
+            move |a: &mut App| {
+                a.brushes.shelf.toggle_star(index);
+            },
+        )
+        .dims(22.px())
+        .padding(4.5.px())
+        .background_color(Color::TRANSPARENT)
+        .border_width(0.px())
+        .corner_radius(5.px()),
+    )
+    .padding(4.px())
+    .alignment(UnitPoint::TOP_RIGHT);
+
+    hinted(zstack((select_btn, star_btn)), tip_title, tip_detail)
 }
 
 pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
     let shelf = &app.brushes.shelf;
     let wide = !app.viewport.compact && !app.viewport.short;
     let layout = if wide { &DESKTOP } else { &COMPACT };
-    let page = shelf
-        .filtered()
-        .skip(shelf.page * Shelf::PAGE_SIZE)
-        .take(Shelf::PAGE_SIZE)
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let rows = page
+    let indices = shelf.filtered().map(|(index, _)| index).collect::<Vec<_>>();
+    let count = indices.len();
+    let rows = indices
         .chunks(layout.columns)
         .map(|row| {
             let cards = row
                 .iter()
                 .map(|&i| card(app, i, layout))
                 .collect::<Vec<_>>();
-            flex_row(cards).gap(6.px())
+            flex_row(cards).gap(CARD_GAP.px())
         })
         .collect::<Vec<_>>();
     let title = format!(
@@ -161,11 +262,23 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
         shelf.active().name,
         app.editor.session.brush.diameter
     );
-    let total = shelf.pages();
-    let rule = || {
-        sized_box(label(""))
-            .height(1.px())
-            .background_color(hairline())
+    let max_list_height =
+        (app.viewport.height - LIST_CHROME_HEIGHT).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
+    let content_height = if rows.is_empty() {
+        EMPTY_LIST_HEIGHT
+    } else {
+        rows.len() as f64 * (layout.card_height + CARD_GAP) + LIST_PAD_Y
+    };
+    let list_height = content_height.min(max_list_height);
+    let empty_note = if shelf.starred_only {
+        "Click the star on any brush to pin your favorites here."
+    } else {
+        "Create a brush to save it here."
+    };
+    let count_caption = match count {
+        0 => "Empty".to_owned(),
+        1 => "1 brush".to_owned(),
+        n => format!("{n} brushes"),
     };
     let body = flex_col((
         flex_row((
@@ -187,30 +300,33 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
         .gap(8.px()),
         category_chips(app),
         rule(),
-        flex_col((
-            page.is_empty().then(|| {
-                label("Create a brush to save it here.")
-                    .text_size(12.)
-                    .color(MUTED)
-            }),
-            rows,
-        ))
-        .gap(6.px()),
+        sized_box(
+            portal(
+                flex_col((
+                    indices.is_empty().then(|| {
+                        label(empty_note)
+                            .text_size(12.)
+                            .color(MUTED)
+                            .line_break_mode(LineBreaking::WordWrap)
+                            .padding(Padding::from_vh(12.px(), 4.px()))
+                    }),
+                    rows,
+                ))
+                .gap(CARD_GAP.px())
+                .padding(Padding {
+                    left: 0.px(),
+                    right: SCROLLBAR_GUTTER.px(),
+                    top: (LIST_PAD_Y * 0.5).px(),
+                    bottom: (LIST_PAD_Y * 0.5).px(),
+                }),
+            )
+            .constrain_horizontal(true)
+            .prop(AutoHideScrollBar(true)),
+        )
+        .height(list_height.px()),
         rule(),
         flex_row((
-            (total > 1).then(|| {
-                control("Prev", false, |a| {
-                    a.brushes.shelf.page = a.brushes.shelf.page.saturating_sub(1)
-                })
-            }),
-            label(format!("Page {} / {total}", shelf.page + 1))
-                .text_size(11.5)
-                .color(MUTED),
-            (total > 1).then(|| {
-                control("Next", false, move |a| {
-                    a.brushes.shelf.page = (a.brushes.shelf.page + 1).min(total - 1)
-                })
-            }),
+            label(count_caption).text_size(11.5).color(MUTED),
             FlexSpacer::Flex(1.),
             control("+ Create brush", true, |a| {
                 a.layer_ui.brushes_open = false;
@@ -221,11 +337,11 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .gap(8.px())
-    .padding(11.px())
-    .width(layout.width.px())
+    .padding(PANEL_PAD.px())
+    .width(layout.width().px())
     .background_color(floating_bg())
     .corner_radius(10.px())
-    .border(hairline(), 1.px())
+    .border(hairline(), PANEL_BORDER.px())
     .box_shadow(floating_shadow());
     Slide(body, Offset::Enter)
 }

@@ -1,13 +1,17 @@
 //! Dragging selects a destination only. Mutating the stack during movement
 //! would repaint the artwork and disconnect the row holding pointer capture.
 
+use std::time::Instant;
+
 use xilem::{WidgetView, kurbo::Point, masonry::core::CursorIcon};
 
 use crate::{
     app::{
         App, Overlay,
+        layout::DOUBLE_TAP_WINDOW,
         widgets::{PointerAreaAction, PointerAreaView, slide::Offset},
     },
+    config::Command,
     document::LayerId,
 };
 
@@ -102,7 +106,21 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                 if matches!(event, PointerAreaAction::Released { .. }) {
                     app.layer_ui.drag = None;
                     session.select(id);
-                    session.move_layer(drag.delta);
+                    if drag.offset == 0. {
+                        let now = Instant::now();
+                        let double_tap = app.layer_ui.last_click.is_some_and(|(prev, at)| {
+                            prev == id && now.duration_since(at) <= DOUBLE_TAP_WINDOW
+                        });
+                        if double_tap {
+                            app.layer_ui.last_click = None;
+                            app.dispatch(Command::Rename);
+                        } else {
+                            app.layer_ui.last_click = Some((id, now));
+                        }
+                    } else {
+                        app.layer_ui.last_click = None;
+                        session.move_layer(drag.delta);
+                    }
                 } else {
                     app.layer_ui.drag = Some(drag);
                 }

@@ -128,6 +128,8 @@ impl App {
         ) {
             self.layer_ui.brushes_open = false;
         }
+        self.color.hex_edit = None;
+        self.color.hex_error = false;
         self.collection.starting = false;
         self.pen.cancel_tap();
         self.layer_ui.picking_layer =
@@ -238,6 +240,19 @@ impl App {
             Colors => {
                 self.color.store_swatch = false;
                 self.overlay = Overlay::Colors;
+            }
+            Palette => {
+                self.color.sheet_open = !self.color.sheet_open;
+                self.color.prune_swatch = false;
+                if self.color.sheet_open
+                    && let Some((set, _)) = self
+                        .editor
+                        .session
+                        .document
+                        .effective_color_set(self.editor.session.active())
+                {
+                    self.color.active_set = Some(set.id);
+                }
             }
             ToggleReference if self.reference.image.is_some() => {
                 self.reference.visible = !self.reference.visible;
@@ -375,6 +390,7 @@ impl App {
             Up => self.editor.session.move_layer(1),
             Down => self.editor.session.move_layer(-1),
             Delete => {
+                self.layer_ui.last_click = None;
                 if let Err(msg) = self.editor.session.delete_layer() {
                     self.notice = msg.into();
                 }

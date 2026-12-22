@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use xilem::kurbo::{Point, Rect};
 
-use super::{Blend, InkPath, PlacedImage, vector_row};
+use super::{Blend, ColorSetId, InkPath, PlacedImage, vector_row};
 
 pub const EDGE: u32 = 128;
 pub const TILE_BYTES: usize = (EDGE * EDGE * 4) as usize;
@@ -115,6 +115,8 @@ pub struct Layer {
     pub name: String,
     /// Optional owning folder header above this layer in the stack.
     pub parent: Option<LayerId>,
+    /// Optional project color set bound to this layer or folder.
+    pub color_set: Option<ColorSetId>,
     pub visible: bool,
     pub locked: bool,
     pub alpha_locked: bool,
@@ -136,6 +138,7 @@ impl Layer {
             id,
             name: format!("Layer {}", id.0),
             parent: None,
+            color_set: None,
             visible: true,
             locked: false,
             alpha_locked: false,
@@ -153,6 +156,7 @@ impl Layer {
             id,
             name: format!("Folder {}", id.0),
             parent: None,
+            color_set: None,
             visible: true,
             locked: false,
             alpha_locked: false,

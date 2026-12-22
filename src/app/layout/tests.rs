@@ -439,12 +439,7 @@ fn exercise_ui(timed: bool) {
                     .iter()
                     .filter(|(name, b)| name == "Pressure stroke" && b.height() > 45.)
                     .collect::<Vec<_>>();
-                let expected = app
-                    .brushes
-                    .shelf
-                    .filtered()
-                    .take(crate::brush::Shelf::PAGE_SIZE)
-                    .count();
+                let expected = app.brushes.shelf.filtered().count();
                 assert_eq!(samples.len(), expected);
                 if width >= 850 && height >= 680 {
                     assert!(samples[0].1.width() >= 170.);

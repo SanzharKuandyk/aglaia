@@ -17,6 +17,7 @@ pub(super) struct ChromeMemoState<K, V: WidgetView<App>> {
     key: K,
     view: V,
     child: V::ViewState,
+    dirty: bool,
 }
 
 pub(super) fn chrome_memo<K, F, V>(key: K, build: F) -> ChromeMemo<K, F>
@@ -48,6 +49,7 @@ where
                 key: self.key,
                 view,
                 child,
+                dirty: false,
             },
         )
     }
@@ -61,8 +63,16 @@ where
         app: &mut App,
     ) {
         if self.key == state.key {
+            if std::mem::take(&mut state.dirty) {
+                palette::build(app.display.current.scheme, || {
+                    state
+                        .view
+                        .rebuild(&state.view, &mut state.child, ctx, element, app);
+                });
+            }
             return;
         }
+        state.dirty = false;
         let next = palette::build(app.display.current.scheme, || (self.build)(app));
         next.rebuild(&state.view, &mut state.child, ctx, element, app);
         state.view = next;
@@ -85,7 +95,11 @@ where
         element: Mut<'_, Self::Element>,
         app: &mut App,
     ) -> MessageResult<()> {
-        state.view.message(&mut state.child, msg, element, app)
+        let result = state.view.message(&mut state.child, msg, element, app);
+        if matches!(result, MessageResult::RequestRebuild) {
+            state.dirty = true;
+        }
+        result
     }
 }
 

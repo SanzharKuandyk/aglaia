@@ -1,6 +1,9 @@
 //! One palette runs commands and picks macro steps. The recording view
 //! replaces the list so a focused row cannot consume the next key.
-use xilem::{masonry::properties::LineBreaking, view::text_input};
+use xilem::{
+    masonry::properties::{AutoHideScrollBar, LineBreaking},
+    view::text_input,
+};
 
 use crate::{
     app::quick_keys::{MacroDraft, QuickKeys as Palette, Recording},
@@ -8,6 +11,9 @@ use crate::{
 };
 
 use super::*;
+
+const ROW_HEIGHT: f64 = 38.;
+const ROW_GAP: f64 = 3.;
 
 pub(super) fn content(app: &App, state: &Palette) -> Box<AnyWidgetView<App>> {
     let width = (app.viewport.width - 32.).clamp(488., 760.);
@@ -108,6 +114,7 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
         History => Icon::History,
         QuickActions => Icon::Grid,
         Cookbook => Icon::Book,
+        Palette => Icon::Palette,
         _ => match cmd.group() {
             Group::Tools => Icon::Edit,
             Group::Brushes => Icon::Brush,
@@ -167,7 +174,7 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
                 .boxed()
         },
     ))
-    .height(38.px())
+    .height(ROW_HEIGHT.px())
     .gap(4.px())
     .padding(Padding::from_vh(2.px(), 4.px()))
     .background_color(if selected {
@@ -181,15 +188,11 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
 fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
     let count = state.matches(&app.shortcuts.map).count();
     let per = Palette::rows(app.viewport.short);
-    let page = state.selected / per;
-    let pages = count.div_ceil(per).max(1);
     let picking = state.picking;
     let narrow = app.viewport.narrow;
     let mut rows: Vec<Box<AnyWidgetView<App>>> = state
         .matches(&app.shortcuts.map)
         .enumerate()
-        .skip(page * per)
-        .take(per)
         .map(|(i, b)| row(b, i == state.selected, picking, narrow).boxed())
         .collect();
     if rows.is_empty() {
@@ -200,7 +203,7 @@ fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
         };
         rows.push(
             sized_box(label(empty).text_size(13.).color(MUTED))
-                .height(38.px())
+                .height(ROW_HEIGHT.px())
                 .boxed(),
         );
     }
@@ -244,29 +247,32 @@ fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
         .corner_radius(7.px()),
         flex_row(tabs).gap(3.px()),
         sized_box(
-            flex_col(rows)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .gap(3.px()),
-        )
-        .height((per as f64 * 41. - 3.).px()),
-        flex_row((
-            note(
-                app,
-                if picking {
-                    "Enter adds a step"
-                } else if narrow {
-                    "Enter runs   ·   F2 rebinds"
-                } else {
-                    "↑ ↓   Navigate      Enter   Run      F2   Change shortcut"
-                },
+            portal(
+                flex_col(rows)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .gap(ROW_GAP.px())
+                    .padding(Padding {
+                        left: 0.px(),
+                        right: SCROLLBAR_GUTTER.px(),
+                        top: 0.px(),
+                        bottom: 0.px(),
+                    }),
             )
-            .flex(1.),
-            control("Prev", false, move |a| a.move_key(-(per as isize))),
-            label(format!("{} / {pages}", page + 1))
-                .text_size(12.)
-                .color(MUTED),
-            control("Next", false, move |a| a.move_key(per as isize)),
-        ))
+            .constrain_horizontal(true)
+            .prop(AutoHideScrollBar(true)),
+        )
+        .height((per as f64 * (ROW_HEIGHT + ROW_GAP) - ROW_GAP).px()),
+        flex_row((note(
+            app,
+            if picking {
+                "Enter adds a step"
+            } else if narrow {
+                "Enter runs   ·   F2 rebinds"
+            } else {
+                "↑ ↓   Navigate      Enter   Run      F2   Change shortcut"
+            },
+        )
+        .flex(1.),))
         .gap(9.px()),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)

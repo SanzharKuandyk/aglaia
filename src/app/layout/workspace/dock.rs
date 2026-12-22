@@ -6,7 +6,7 @@ use xilem::{
     kurbo::{Affine, BezPath, Point, Rect, Stroke},
     masonry::{
         imaging::Painter,
-        layout::{AsUnit, UnitPoint},
+        layout::{AsUnit, Dim, UnitPoint},
         properties::{
             AutoHideScrollBar, BoxShadow, LineBreaking, Padding, types::CrossAxisAlignment,
         },
@@ -35,12 +35,12 @@ use crate::{
 
 use super::super::{layer_drag, panel_drag};
 use super::{
-    App, FG, Icon, MUTED, Overlay, SLIDER_HEIGHT, accent, bar_bg, base_bg, blend, color,
+    App, FG, Icon, MUTED, Overlay, SLIDER_HEIGHT, STAR_GOLD, accent, bar_bg, blend, color,
     floating_shadow, hairline, hinted, icons, locked, panel_bg, scrub, selected_bg, studio,
 };
 
 const INSET: f64 = 6.;
-const PANEL_GAP: f64 = 8.;
+const PANEL_GAP: f64 = 1.;
 const CONTROL: f64 = 24.;
 const ROW_GAP: f64 = 3.;
 const BRUSH_STRIDE: f64 = CONTROL + ROW_GAP;
@@ -286,14 +286,19 @@ fn layer_action(text: impl Into<String>, active: bool, command: Command) -> impl
 
 fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
     let shelf = &app.brushes.shelf;
-    let (page, pages, indices) = shelf.dock_page(rows);
+    let indices = shelf.dock_entries();
     let categories = studio::CATEGORIES;
     let category = shelf.dock_category();
+    let starred_view = shelf.dock_starred();
     let current = categories
         .iter()
         .position(|(_, c)| *c == category)
         .unwrap_or(0);
-    let caption = category.map_or("Quick", |_| categories[current].0);
+    let caption = if starred_view {
+        "Starred"
+    } else {
+        category.map_or("Quick", |_| categories[current].0)
+    };
     let step = move |glyph, name, index: usize| {
         dock_icon(glyph, name, false, move |a| {
             if !locked(a) {
@@ -312,7 +317,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 FlexSpacer::Flex(1.),
                 label(caption)
                     .text_size(12.)
-                    .color(FG)
+                    .color(if starred_view { accent() } else { FG })
                     .line_break_mode(LineBreaking::Clip),
                 sized_box(icons::tinted(
                     Icon::ChevronDown,
@@ -327,7 +332,11 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                 if !locked(a) {
                     a.dispatch(Brushes);
                     if a.layer_ui.brushes_open {
-                        a.brushes.shelf.filter(category);
+                        if starred_view {
+                            a.brushes.shelf.filter_starred();
+                        } else {
+                            a.brushes.shelf.filter(category);
+                        }
                     }
                 }
             },
@@ -342,24 +351,26 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             "Next brush category",
             (current + 1) % categories.len(),
         ),
-        button(
-            label(format!("{}/{}", page + 1, pages))
-                .text_size(11.)
-                .color(MUTED)
-                .line_break_mode(LineBreaking::Clip),
-            move |a: &mut App| {
-                if !locked(a) {
-                    a.brushes.shelf.next_dock_page(rows)
-                }
-            },
-        )
-        .disabled(pages == 1)
-        .dims((44.px(), CONTROL.px()))
-        .padding(0.px())
-        .background_color(panel_bg())
-        .border_width(0.px()),
+        hinted(
+            dock_icon(
+                if starred_view {
+                    Icon::StarFilled
+                } else {
+                    Icon::Star
+                },
+                "Starred brushes",
+                starred_view,
+                |a| {
+                    if !locked(a) {
+                        a.brushes.shelf.toggle_dock_starred();
+                    }
+                },
+            ),
+            "Starred brushes",
+            "Show your favorite starred brushes",
+        ),
     ))
-    .gap(6.px());
+    .gap(4.px());
     let empty = indices.is_empty();
     let entries = indices
         .into_iter()
@@ -367,6 +378,7 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             let recipe = &shelf.entries()[index];
             let current = index == shelf.active;
             let selected = current && app.editor.tool() != Tool::Eraser;
+            let starred = shelf.is_starred(index);
             let settings = if current {
                 app.editor.session.brush
             } else {
@@ -386,6 +398,10 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
                                 .color(ink)
                                 .line_break_mode(LineBreaking::Clip)
                                 .flex(1.),
+                            starred.then(|| {
+                                sized_box(icons::tinted(Icon::StarFilled, "Starred", STAR_GOLD))
+                                    .dims(11.px())
+                            }),
                             label(settings.diameter.to_string())
                                 .text_size(11.)
                                 .color(if selected { accent() } else { MUTED }),
@@ -413,18 +429,34 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
             )
         })
         .collect::<Vec<_>>();
-    flex_col((
-        header,
-        entries,
-        empty.then(|| layer_action("+ Create brush", false, Studio)),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(ROW_GAP.px())
-    .height((BRUSH_CHROME + rows as f64 * BRUSH_STRIDE).px())
-    .padding(INSET.px())
-    .background_color(panel_bg())
-    .border(hairline(), 1.px())
-    .corner_radius(8.px())
+    let list = portal(
+        flex_col((
+            entries,
+            empty.then(|| {
+                if starred_view {
+                    label("Star brushes in the library to pin them here.")
+                        .text_size(11.)
+                        .color(MUTED)
+                        .line_break_mode(LineBreaking::WordWrap)
+                        .padding(Padding::from_vh(4.px(), 4.px()))
+                        .boxed()
+                } else {
+                    layer_action("+ Create brush", false, Studio).boxed()
+                }
+            }),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(ROW_GAP.px()),
+    )
+    .constrain_horizontal(true)
+    .prop(AutoHideScrollBar(true))
+    .flex(1.);
+    flex_col((header, list))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(ROW_GAP.px())
+        .height((BRUSH_CHROME + rows as f64 * BRUSH_STRIDE).px())
+        .padding(INSET.px())
+        .background_color(panel_bg())
 }
 
 fn layer_badge(layer: &Layer) -> Option<String> {
@@ -444,6 +476,20 @@ fn row_contents(
     clipped: bool,
     effective_visible: bool,
 ) -> impl WidgetView<App> + use<> {
+    let bound_dot = layer
+        .color_set
+        .and_then(|id| app.editor.session.document.color_set(id))
+        .map(|set| {
+            let color = set
+                .colors
+                .first()
+                .map_or_else(accent, |&[r, g, b]| Color::from_rgb8(r, g, b));
+            sized_box(label(""))
+                .dims(8.px())
+                .background_color(color)
+                .border(hairline(), 1.px())
+                .corner_radius(4.px())
+        });
     if layer.is_folder() {
         let count = app.editor.session.document.folder_child_count(layer.id);
         return flex_row((
@@ -470,6 +516,7 @@ fn row_contents(
                 })
                 .line_break_mode(LineBreaking::Clip)
                 .flex(1.),
+            bound_dot,
             (count > 0).then(|| {
                 label(count.to_string()).text_size(10.5).color(if selected {
                     accent()
@@ -511,6 +558,7 @@ fn row_contents(
             })
             .line_break_mode(LineBreaking::Clip)
             .flex(1.),
+        bound_dot,
         badge.map(|text| {
             label(text)
                 .text_size(10.5)
@@ -788,11 +836,23 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                 )
             }),
             FlexSpacer::Flex(1.),
-            hinted(
-                dock_icon(Icon::Side, "Switch panel side", false, |a| a.dispatch(Dock)),
-                "Switch panel side",
-                ", L · Flip dock left or right",
-            ),
+            {
+                let left = app.layout_spec().left;
+                hinted(
+                    dock_icon(
+                        if left { Icon::SideRight } else { Icon::Side },
+                        "Switch panel side",
+                        false,
+                        |a| a.dispatch(Dock),
+                    ),
+                    "Switch panel side",
+                    if left {
+                        ", L · Move dock to right side"
+                    } else {
+                        ", L · Move dock to left side"
+                    },
+                )
+            },
         ))
         .height(CONTROL.px())
         .gap(ROW_GAP.px()),
@@ -801,8 +861,6 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
     .gap(LAYER_GAP.px())
     .padding(INSET.px())
     .background_color(panel_bg())
-    .border(hairline(), 1.px())
-    .corner_radius(8.px())
 }
 
 pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetView<App> + use<> {
@@ -823,10 +881,8 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
                     dimensions.wheel_height,
                 ))
                 .height((dimensions.wheel_height + color::PICKER_CHROME + 2. * INSET).px())
-                .padding((INSET - 1.).px())
+                .padding(INSET.px())
                 .background_color(panel_bg())
-                .border(hairline(), 1.px())
-                .corner_radius(8.px())
                 .boxed()
             }
             Panel::Brushes => {
@@ -849,8 +905,20 @@ pub(in crate::app::layout) fn inspector(app: &App, width: f64) -> impl WidgetVie
             section.flex(0.)
         })
     });
-    flex_col(sections)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(PANEL_GAP.px())
-        .background_color(base_bg())
+    let stack = sized_box(
+        flex_col(sections)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(PANEL_GAP.px())
+            .background_color(hairline()),
+    )
+    .dims(Dim::Stretch);
+    let inner_edge = sized_box(label(""))
+        .dims((1.px(), Dim::Stretch))
+        .background_color(hairline())
+        .alignment(if spec.left {
+            UnitPoint::RIGHT
+        } else {
+            UnitPoint::LEFT
+        });
+    zstack((stack, inner_edge))
 }

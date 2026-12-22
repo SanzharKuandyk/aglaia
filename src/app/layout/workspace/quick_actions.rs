@@ -17,14 +17,14 @@ use crate::{
     app::widgets::slide::{Offset, Slide},
     config::Command::{
         self, AlphaLock, Clear, ClipLayer, Cookbook, Finish, Fit, Layouts, Liquify, Mirror,
-        QuickActions, Settings, Swatch, ToggleReference, ValueCheck,
+        QuickActions, Settings, ToggleReference, ValueCheck,
     },
 };
 
 use super::super::{
-    App, FG, MUTED, accent, floating_bg, floating_shadow, hairline,
+    App, FG, MUTED, SWATCH_BORDER, accent, floating_bg, floating_shadow, hairline,
     icons::{self, Icon},
-    raised_bg, recessed_bg, selected_bg,
+    raised_bg, recessed_bg, rule, selected_bg,
 };
 use super::locked;
 
@@ -120,28 +120,34 @@ fn item(
 
 fn swatch_row(app: &App) -> impl WidgetView<App> + use<> {
     let current = app.editor.session.brush.ink;
-    let chips = app
-        .color
-        .palette
-        .iter()
-        .enumerate()
-        .map(|(index, &[r, g, b])| {
+    let bound_colors = app
+        .editor
+        .session
+        .document
+        .effective_color_set(app.editor.session.active())
+        .map(|(set, _)| set.colors.as_slice())
+        .filter(|colors| !colors.is_empty());
+    let colors: Vec<[u8; 3]> = if let Some(bound) = bound_colors {
+        bound.iter().copied().take(7).collect()
+    } else {
+        app.color.palette.to_vec()
+    };
+    let chips = colors
+        .into_iter()
+        .map(|[r, g, b]| {
             let selected = current[0] == r && current[1] == g && current[2] == b;
             button(label(" "), move |a: &mut App| {
                 if !locked(a) {
                     a.layer_ui.close_quick_actions();
-                    a.dispatch(Swatch(index));
+                    let alpha = a.editor.session.brush.ink[3];
+                    a.editor.session.brush.ink = [r, g, b, alpha];
                 }
             })
             .height(18.px())
             .padding(0.px())
             .background_color(Color::from_rgb8(r, g, b))
             .border(
-                if selected {
-                    accent()
-                } else {
-                    Color::from_rgba8(255, 255, 255, 42)
-                },
+                if selected { accent() } else { SWATCH_BORDER },
                 if selected { 1.5.px() } else { 1.px() },
             )
             .corner_radius(4.px())
@@ -170,11 +176,6 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
     let session = &app.editor.session;
     let layer = session.current_layer();
     let trigger = short_key(&app.shortcuts.map.binding(QuickActions).chord);
-    let rule = || {
-        sized_box(label(""))
-            .height(1.px())
-            .background_color(hairline().with_alpha(0.7))
-    };
     let card = flex_col((
         flex_row((
             label("Quick actions").text_size(12.).color(FG),

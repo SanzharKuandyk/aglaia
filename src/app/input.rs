@@ -74,7 +74,11 @@ impl App {
                     return;
                 }
                 match self.editor.session.prepare_fill(at) {
-                    Ok(job) => self.submit(Request::Fill(job)),
+                    Ok(job) => {
+                        let [r, g, b, _] = self.editor.session.brush.ink;
+                        self.record_used_color([r, g, b]);
+                        self.submit(Request::Fill(job));
+                    }
                     Err(error) => self.notice = error.into(),
                 }
                 return;
@@ -98,11 +102,19 @@ impl App {
                 self.notice = "Wait for save before filling".into();
             } else {
                 match self.editor.session.prepare_enclose_fill(region) {
-                    Ok(job) => self.submit(Request::Fill(job)),
+                    Ok(job) => {
+                        let [r, g, b, _] = self.editor.session.brush.ink;
+                        self.record_used_color([r, g, b]);
+                        self.submit(Request::Fill(job));
+                    }
                     Err(error) => self.notice = error.into(),
                 }
             }
         } else if marking && self.drawing_editor().session.revision() != before {
+            if !practice && self.editor.tool() != Tool::Eraser {
+                let [r, g, b, _] = self.editor.session.brush.ink;
+                self.record_used_color([r, g, b]);
+            }
             if practice && let Some(p) = self.practice.as_mut() {
                 p.marks = p.marks.saturating_add(1)
             }
@@ -116,6 +128,7 @@ impl App {
             AppEvents::FocusChanged(false) => {
                 self.focus_regained = None;
                 self.layer_ui.drag = None;
+                self.layer_ui.last_click = None;
                 self.layer_ui.close_blend();
                 self.layer_ui.close_quick_actions();
                 self.hint = None;
@@ -174,6 +187,14 @@ impl App {
         self.focus_regained = None;
         self.pen.cancel_tap();
         self.hint = None;
+        if self.color.hex_edit.is_some() {
+            if e.key == Key::Named(NamedKey::Escape) {
+                self.color.hex_edit = None;
+                self.color.hex_error = false;
+                return true;
+            }
+            return false;
+        }
         if self.layer_ui.quick_actions_open && e.key == Key::Named(NamedKey::Escape) {
             self.layer_ui.close_quick_actions();
             return true;
