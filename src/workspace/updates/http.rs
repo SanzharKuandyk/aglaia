@@ -32,7 +32,7 @@ pub(super) fn get_stream(
     }
 
     let (host, path) = split_https_url(url)?;
-    let agent = wide(&format!("Insomnia/{}", super::current_version()));
+    let agent = wide(&format!("Aglaia/{}", super::current_version()));
     let host_w = wide(host);
     let path_w = wide(path);
     let verb_w = wide("GET");
@@ -170,10 +170,10 @@ mod tests {
     #[test]
     fn splits_valid_https_urls_and_rejects_plain_http() {
         assert_eq!(
-            split_https_url("https://api.github.com/repos/SanzharKuandyk/insomnia/releases/latest"),
+            split_https_url("https://api.github.com/repos/SanzharKuandyk/aglaia/releases/latest"),
             Ok((
                 "api.github.com",
-                "/repos/SanzharKuandyk/insomnia/releases/latest"
+                "/repos/SanzharKuandyk/aglaia/releases/latest"
             ))
         );
         assert!(split_https_url("http://github.com/file.exe").is_err());

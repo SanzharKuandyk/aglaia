@@ -326,7 +326,7 @@ impl App {
             ),
         );
         iter::once(
-            window(app.window, "Insomnia", AppRootView(view, App::event)).with_options(|o| {
+            window(app.window, "Aglaia", AppRootView(view, App::event)).with_options(|o| {
                 o.with_initial_inner_size(LogicalSize::new(
                     DEFAULT_WINDOW_WIDTH,
                     DEFAULT_WINDOW_HEIGHT,

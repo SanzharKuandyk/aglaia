@@ -146,11 +146,11 @@ mod tests {
         let info = ReleaseInfo {
             version: Version::parse("0.3.0").unwrap(),
             tag: "v0.3.0".into(),
-            asset_name: "Insomnia-0.3.0-windows-x64-setup.exe".into(),
-            asset_url: "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.3.0/Insomnia-0.3.0-windows-x64-setup.exe".into(),
+            asset_name: "Aglaia-0.3.0-windows-x64-setup.exe".into(),
+            asset_url: "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.3.0/Aglaia-0.3.0-windows-x64-setup.exe".into(),
             asset_size: 1024,
-            checksums_url: "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.3.0/SHA256SUMS.txt".into(),
-            release_url: "https://github.com/SanzharKuandyk/insomnia/releases/tag/v0.3.0".into(),
+            checksums_url: "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.3.0/SHA256SUMS.txt".into(),
+            release_url: "https://github.com/SanzharKuandyk/aglaia/releases/tag/v0.3.0".into(),
         };
         app.update_checked(true, Ok(UpdateCheck::Available(info.clone())));
         assert_eq!(app.updates, UpdateState::Available(info));
@@ -169,7 +169,7 @@ mod tests {
 
         app.updates = UpdateState::Ready(StagedUpdate {
             version: "0.3.0".into(),
-            installer: PathBuf::from("Insomnia-0.3.0-windows-x64-setup.exe"),
+            installer: PathBuf::from("Aglaia-0.3.0-windows-x64-setup.exe"),
             sha256: "a".repeat(64),
         });
         app.request_install_update();

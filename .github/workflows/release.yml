@@ -68,7 +68,7 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: insomnia-windows-x64-${{ env.APP_VERSION }}
+          name: aglaia-windows-x64-${{ env.APP_VERSION }}
           path: target/dist/*
 
       - name: Publish GitHub Release
@@ -83,7 +83,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber
           } else {
-            gh release create $tag $files --title "Insomnia $tag" --generate-notes
+            gh release create $tag $files --title "Aglaia $tag" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE

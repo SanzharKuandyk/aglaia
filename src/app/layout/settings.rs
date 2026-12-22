@@ -335,7 +335,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 
     let tools_card = section_card(
         "Startup & input",
-        "Where Insomnia opens and how your pen, keys and dock behave.",
+        "Where Aglaia opens and how your pen, keys and dock behave.",
         flex_col((
             flex_col((
                 label("On startup").text_size(12.5).color(FG),
@@ -385,7 +385,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let (update_status, update_detail, update_controls): (String, String, Box<AnyWidgetView<App>>) =
         match &app.updates {
             UpdateState::Idle => (
-                format!("Insomnia v{}", updates::current_version()),
+                format!("Aglaia v{}", updates::current_version()),
                 format!(
                     "Checks GitHub Releases ({}) and verifies SHA-256 before installing per-user.",
                     updates::REPO
@@ -393,7 +393,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 control("Check for updates", false, |a| a.check_updates(false)).boxed(),
             ),
             UpdateState::Checking { .. } => (
-                format!("Insomnia v{}", updates::current_version()),
+                format!("Aglaia v{}", updates::current_version()),
                 "Checking GitHub Releases…".into(),
                 action("Checking…", raised_bg(), false, true, |_| {}).boxed(),
             ),
@@ -430,7 +430,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             ),
             UpdateState::Ready(staged) => (
                 format!("Ready to install · v{}", staged.version),
-                "SHA-256 verified. Insomnia will close cleanly, update, and relaunch.".into(),
+                "SHA-256 verified. Aglaia will close cleanly, update, and relaunch.".into(),
                 control("Install & restart", true, App::request_install_update).boxed(),
             ),
             UpdateState::Failed(error) => (
@@ -442,7 +442,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 
     let updates_section = section_card(
         "Updates",
-        "Per-user Windows installer under %LOCALAPPDATA%\\Programs\\Insomnia. Your drafts and presets stay untouched.",
+        "Per-user Windows installer under %LOCALAPPDATA%\\Programs\\Aglaia. Your drafts and presets stay untouched.",
         flex_row((
             flex_col((
                 label(update_status).text_size(13.5).color(FG),

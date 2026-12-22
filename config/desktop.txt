@@ -1,4 +1,4 @@
-# Insomnia desktop build. All keys are required. Cargo tracks this file.
+# Aglaia desktop build. All keys are required. Cargo tracks this file.
 # Shape of the compiled code. These keys are unavailable in editor.txt.
 motion_capacity = 256      # 4..1024 samples per frame, including stationary pressure changes
 quick_brush_slots = 6      # 3..24 brushes kept in the Quick list

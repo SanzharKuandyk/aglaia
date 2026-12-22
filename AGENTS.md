@@ -1,4 +1,4 @@
-# Working in Insomnia
+# Working in Aglaia
 
 Read [Code taste](docs/CODE_TASTE.md) before editing Rust.
 Keep [architecture](docs/ARCHITECTURE.md), [design](docs/DESIGN.md) and [features](docs/FEATURES.md) concise. Change `docs/` only for a substantial change in direction, a lasting contract, a major roadmap decision or an explicit request. Routine fixes, tuning, screenshots and implementation notes belong in tests, code or commit messages.

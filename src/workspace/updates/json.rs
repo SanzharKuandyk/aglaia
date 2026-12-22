@@ -315,8 +315,8 @@ mod tests {
     #[test]
     fn parses_github_release_payload_with_nested_fields_and_assets() {
         let payload = r#"{
-            "url": "https://api.github.com/repos/SanzharKuandyk/insomnia/releases/1",
-            "html_url": "https://github.com/SanzharKuandyk/insomnia/releases/tag/v0.2.1",
+            "url": "https://api.github.com/repos/SanzharKuandyk/aglaia/releases/1",
+            "html_url": "https://github.com/SanzharKuandyk/aglaia/releases/tag/v0.2.1",
             "tag_name": "v0.2.1",
             "draft": false,
             "prerelease": false,
@@ -324,15 +324,15 @@ mod tests {
             "body": "Fixes \"quotes\" and\nnewlines \u2014 smooth!",
             "assets": [
                 {
-                    "name": "Insomnia-0.2.1-windows-x64-setup.exe",
+                    "name": "Aglaia-0.2.1-windows-x64-setup.exe",
                     "size": 14829104,
                     "uploader": { "id": 1 },
-                    "browser_download_url": "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.2.1/Insomnia-0.2.1-windows-x64-setup.exe"
+                    "browser_download_url": "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.2.1/Aglaia-0.2.1-windows-x64-setup.exe"
                 },
                 {
                     "name": "SHA256SUMS.txt",
                     "size": 192,
-                    "browser_download_url": "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.2.1/SHA256SUMS.txt"
+                    "browser_download_url": "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.2.1/SHA256SUMS.txt"
                 }
             ]
         }"#;
@@ -341,10 +341,7 @@ mod tests {
         assert!(!parsed.draft);
         assert!(!parsed.prerelease);
         assert_eq!(parsed.assets.len(), 2);
-        assert_eq!(
-            parsed.assets[0].name,
-            "Insomnia-0.2.1-windows-x64-setup.exe"
-        );
+        assert_eq!(parsed.assets[0].name, "Aglaia-0.2.1-windows-x64-setup.exe");
         assert_eq!(parsed.assets[0].size, 14_829_104);
         assert_eq!(parsed.assets[1].name, "SHA256SUMS.txt");
     }

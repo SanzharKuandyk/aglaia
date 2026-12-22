@@ -1,5 +1,5 @@
-; Per-user Windows installer for Insomnia.
-; Installs only under %LOCALAPPDATA%\Programs\Insomnia (no admin/UAC required)
+; Per-user Windows installer for Aglaia.
+; Installs only under %LOCALAPPDATA%\Programs\Aglaia (no admin/UAC required)
 ; and never modifies artwork or settings in %LOCALAPPDATA%\InsomniaPainter.
 
 #ifndef AppVersion
@@ -7,7 +7,7 @@
 #endif
 
 #ifndef BinaryPath
-  #define BinaryPath "..\..\target\release\insomnia.exe"
+  #define BinaryPath "..\..\target\release\aglaia.exe"
 #endif
 
 #ifndef OutputDir
@@ -16,15 +16,15 @@
 
 [Setup]
 AppId={{8C6B427E-4D7A-4F8B-B69C-9E3E5B0B1D4A}}
-AppName=Insomnia
+AppName=Aglaia
 AppVersion={#AppVersion}
-AppVerName=Insomnia {#AppVersion}
+AppVerName=Aglaia {#AppVersion}
 AppPublisher=SanzharKuandyk
-AppPublisherURL=https://github.com/SanzharKuandyk/insomnia
-AppSupportURL=https://github.com/SanzharKuandyk/insomnia/issues
-AppUpdatesURL=https://github.com/SanzharKuandyk/insomnia/releases
-DefaultDirName={autopf}\Insomnia
-DefaultGroupName=Insomnia
+AppPublisherURL=https://github.com/SanzharKuandyk/aglaia
+AppSupportURL=https://github.com/SanzharKuandyk/aglaia/issues
+AppUpdatesURL=https://github.com/SanzharKuandyk/aglaia/releases
+DefaultDirName={autopf}\Aglaia
+DefaultGroupName=Aglaia
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline
@@ -34,12 +34,12 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 OutputDir={#OutputDir}
-OutputBaseFilename=Insomnia-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=Aglaia-{#AppVersion}-windows-x64-setup
 LicenseFile=..\..\LICENSE
-UninstallDisplayIcon={app}\insomnia.exe
-UninstallDisplayName=Insomnia
+UninstallDisplayIcon={app}\aglaia.exe
+UninstallDisplayName=Aglaia
 CloseApplications=yes
-CloseApplicationsFilter=insomnia.exe
+CloseApplicationsFilter=aglaia.exe
 RestartApplications=no
 ChangesAssociations=no
 DisableWelcomePage=no
@@ -57,12 +57,12 @@ Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\config\editor.example.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Insomnia"; Filename: "{app}\insomnia.exe"
-Name: "{autodesktop}\Insomnia"; Filename: "{app}\insomnia.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Aglaia"; Filename: "{app}\aglaia.exe"
+Name: "{autodesktop}\Aglaia"; Filename: "{app}\aglaia.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\insomnia.exe"; Description: "{cm:LaunchProgram,Insomnia}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\insomnia.exe"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilentUpdate
+Filename: "{app}\aglaia.exe"; Description: "{cm:LaunchProgram,Aglaia}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\aglaia.exe"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilentUpdate
 
 [Code]
 function ShouldLaunchAfterSilentUpdate: Boolean;

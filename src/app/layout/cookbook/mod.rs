@@ -1,4 +1,4 @@
-//! Interactive Cookbook modal: a concise visual field guide to Insomnia's
+//! Interactive Cookbook modal: a concise visual field guide to Aglaia's
 //! brushes (with live rendered strokes), tools, layers and speed workflows.
 
 use std::f64::consts::FRAC_PI_4;

@@ -1,5 +1,5 @@
 [package]
-name = "insomnia"
+name = "aglaia"
 version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -27,7 +27,7 @@ masonry_imaging = { git = "https://github.com/linebender/xilem", branch = "main"
 [profile.dev.package."*"]
 opt-level = 2
 
-[profile.dev.package.insomnia]
+[profile.dev.package.aglaia]
 opt-level = 2
 debug = 1
 

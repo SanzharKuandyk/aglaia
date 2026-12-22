@@ -22,7 +22,7 @@ try {
         }
     }
 
-    $binaryPath = Join-Path $repoRoot "target\release\insomnia.exe"
+    $binaryPath = Join-Path $repoRoot "target\release\aglaia.exe"
     if (-not (Test-Path $binaryPath)) {
         throw "Missing release binary at $binaryPath"
     }
@@ -41,7 +41,7 @@ try {
     Copy-Item (Join-Path $repoRoot "README.md") -Destination $portableStage
     Copy-Item (Join-Path $repoRoot "config\editor.example.txt") -Destination $portableStage
 
-    $portableZip = Join-Path $distDir "Insomnia-$version-windows-x64-portable.zip"
+    $portableZip = Join-Path $distDir "Aglaia-$version-windows-x64-portable.zip"
     Compress-Archive -Path (Join-Path $portableStage "*") -DestinationPath $portableZip -CompressionLevel Optimal
     Remove-Item -Path $portableStage -Recurse -Force
 
@@ -61,12 +61,12 @@ try {
     }
 
     if ($isccPath) {
-        $issPath = Join-Path $PSScriptRoot "insomnia.iss"
+        $issPath = Join-Path $PSScriptRoot "aglaia.iss"
         & $isccPath "/DAppVersion=$version" "/DBinaryPath=$binaryPath" "/DOutputDir=$distDir" $issPath
         if ($LASTEXITCODE -ne 0) {
             throw "ISCC failed with exit code $LASTEXITCODE"
         }
-        $setupExe = Join-Path $distDir "Insomnia-$version-windows-x64-setup.exe"
+        $setupExe = Join-Path $distDir "Aglaia-$version-windows-x64-setup.exe"
         if (-not (Test-Path $setupExe)) {
             throw "Expected installer was not generated at $setupExe"
         }
@@ -86,7 +86,7 @@ try {
     $checksumPath = Join-Path $distDir "SHA256SUMS.txt"
     [System.IO.File]::WriteAllText($checksumPath, ($checksumLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
 
-    Write-Output "Built Insomnia $version release artifacts in $distDir"
+    Write-Output "Built Aglaia $version release artifacts in $distDir"
     Get-ChildItem $distDir | Format-Table -AutoSize Name, Length
 }
 finally {

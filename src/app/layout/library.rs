@@ -9,7 +9,7 @@ fn folder(app: &App) -> impl WidgetView<App> + use<> {
         label(if app.io.library.private {
             "Private library folder"
         } else {
-            "Insomnia library folder"
+            "Aglaia library folder"
         })
         .text_size(13.)
         .color(MUTED),
@@ -174,11 +174,11 @@ pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use
     dialog(
         flex_col((
             flex_row((
-                sized_box(icons::tinted(Icon::Folder, "Insomnia folders", accent())).dims(18.px()),
+                sized_box(icons::tinted(Icon::Folder, "Aglaia folders", accent())).dims(18.px()),
                 label(if private {
                     "Private folders"
                 } else {
-                    "Insomnia folders"
+                    "Aglaia folders"
                 })
                 .text_size(17.)
                 .color(FG),
@@ -202,9 +202,9 @@ pub(super) fn folders(app: &App, names: &[String]) -> impl WidgetView<App> + use
             ))
             .gap(7.px()),
             label(if private {
-                "Stored inside Insomnia's private library — hidden from Home and separate from your PC folders."
+                "Stored inside Aglaia's private library — hidden from Home and separate from your PC folders."
             } else {
-                "Stored inside Insomnia's app library — separate from your PC folders."
+                "Stored inside Aglaia's app library — separate from your PC folders."
             })
             .text_size(12.)
             .color(MUTED)
@@ -325,7 +325,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .padding(8.px())
             .background_color(BASE)
             .corner_radius(8.px()),
-            label("Insomnia library").text_size(15.).color(FG),
+            label("Aglaia library").text_size(15.).color(FG),
             flex_row((
                 control("Project", !template, |a| a.io.library.template = false).flex(1.),
                 control("Template", template, |a| a.io.library.template = true).flex(1.),

@@ -1,5 +1,5 @@
 # Copy to %LOCALAPPDATA%\InsomniaPainter\editor.txt on Windows.
-# Restart Insomnia to apply settings. Leave out any line to use the default.
+# Restart Aglaia to apply settings. Leave out any line to use the default.
 
 # Reversible color, brush and layer dock. Use 176 for a compact dock.
 dock_width_px = 208        # 176 to 240 logical pixels

@@ -14,9 +14,9 @@ mod http;
 mod json;
 mod sha256;
 
-pub const REPO: &str = "SanzharKuandyk/insomnia";
+pub const REPO: &str = "SanzharKuandyk/aglaia";
 const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/SanzharKuandyk/insomnia/releases/latest";
+    "https://api.github.com/repos/SanzharKuandyk/aglaia/releases/latest";
 const INSTALLER_SUFFIX: &str = "-windows-x64-setup.exe";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
@@ -139,7 +139,7 @@ fn select_release(payload: &str, current: Version) -> Result<UpdateCheck, String
         });
     }
 
-    let expected_name = format!("Insomnia-{version}{INSTALLER_SUFFIX}");
+    let expected_name = format!("Aglaia-{version}{INSTALLER_SUFFIX}");
     let installer = parsed
         .assets
         .iter()
@@ -318,7 +318,7 @@ fn hash_file(path: &Path) -> Result<String, String> {
 }
 
 /// Re-verify the staged installer on disk and hand off to Inno Setup so it can
-/// silently replace `%LOCALAPPDATA%\Programs\Insomnia` once this process exits.
+/// silently replace `%LOCALAPPDATA%\Programs\Aglaia` once this process exits.
 #[cfg(windows)]
 pub fn launch_installer(staged: &StagedUpdate) -> Result<(), String> {
     let verified = hash_file(&staged.installer)?;
@@ -364,19 +364,19 @@ mod tests {
     fn selects_valid_release_and_rejects_untrusted_or_incomplete_ones() {
         let payload = r#"{
             "tag_name": "v0.3.0",
-            "html_url": "https://github.com/SanzharKuandyk/insomnia/releases/tag/v0.3.0",
+            "html_url": "https://github.com/SanzharKuandyk/aglaia/releases/tag/v0.3.0",
             "draft": false,
             "prerelease": false,
             "assets": [
                 {
-                    "name": "Insomnia-0.3.0-windows-x64-setup.exe",
+                    "name": "Aglaia-0.3.0-windows-x64-setup.exe",
                     "size": 1024,
-                    "browser_download_url": "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.3.0/Insomnia-0.3.0-windows-x64-setup.exe"
+                    "browser_download_url": "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.3.0/Aglaia-0.3.0-windows-x64-setup.exe"
                 },
                 {
                     "name": "SHA256SUMS.txt",
                     "size": 128,
-                    "browser_download_url": "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.3.0/SHA256SUMS.txt"
+                    "browser_download_url": "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.3.0/SHA256SUMS.txt"
                 }
             ]
         }"#;
@@ -385,7 +385,7 @@ mod tests {
             panic!("expected available update");
         };
         assert_eq!(info.version, Version::parse("0.3.0").unwrap());
-        assert_eq!(info.asset_name, "Insomnia-0.3.0-windows-x64-setup.exe");
+        assert_eq!(info.asset_name, "Aglaia-0.3.0-windows-x64-setup.exe");
 
         // Already on 0.3.0 -> up to date.
         assert!(matches!(
@@ -396,14 +396,14 @@ mod tests {
         // Missing SHA256SUMS.txt -> error.
         let missing_sums = r#"{
             "tag_name": "v0.3.0",
-            "html_url": "https://github.com/SanzharKuandyk/insomnia/releases/tag/v0.3.0",
+            "html_url": "https://github.com/SanzharKuandyk/aglaia/releases/tag/v0.3.0",
             "draft": false,
             "prerelease": false,
             "assets": [
                 {
-                    "name": "Insomnia-0.3.0-windows-x64-setup.exe",
+                    "name": "Aglaia-0.3.0-windows-x64-setup.exe",
                     "size": 1024,
-                    "browser_download_url": "https://github.com/SanzharKuandyk/insomnia/releases/download/v0.3.0/Insomnia-0.3.0-windows-x64-setup.exe"
+                    "browser_download_url": "https://github.com/SanzharKuandyk/aglaia/releases/download/v0.3.0/Aglaia-0.3.0-windows-x64-setup.exe"
                 }
             ]
         }"#;
@@ -421,19 +421,19 @@ mod tests {
     fn parses_sha256sums_manifest_strictly() {
         let sum = "a".repeat(64);
         let manifest = format!(
-            "{}  Insomnia-0.3.0-windows-x64-portable.zip\n{}  Insomnia-0.3.0-windows-x64-setup.exe\n",
+            "{}  Aglaia-0.3.0-windows-x64-portable.zip\n{}  Aglaia-0.3.0-windows-x64-setup.exe\n",
             "0".repeat(64),
             sum
         );
         assert_eq!(
-            parse_checksum(&manifest, "Insomnia-0.3.0-windows-x64-setup.exe").unwrap(),
+            parse_checksum(&manifest, "Aglaia-0.3.0-windows-x64-setup.exe").unwrap(),
             sum
         );
         assert!(parse_checksum(&manifest, "missing.exe").is_err());
         assert!(
             parse_checksum(
-                "not-a-hash  Insomnia-0.3.0-windows-x64-setup.exe",
-                "Insomnia-0.3.0-windows-x64-setup.exe"
+                "not-a-hash  Aglaia-0.3.0-windows-x64-setup.exe",
+                "Aglaia-0.3.0-windows-x64-setup.exe"
             )
             .is_err()
         );

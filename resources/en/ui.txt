@@ -1,4 +1,4 @@
-# Insomnia English UI text catalog.
+# Aglaia English UI text catalog.
 # Compiled into typed `&'static str` constants by `build.rs`.
 # Comments start with `#`. Inline `#` (such as `#RRGGBB`) is preserved.
 # Supported escapes: `\n`, `\t`, `\\`. Placeholders use `{name}`.
