@@ -21,6 +21,7 @@ use crate::{
     },
     brush::Category,
     config::Command,
+    text::{self, category as cat_text, common, library as copy},
 };
 
 use super::super::{
@@ -75,9 +76,10 @@ fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
     let starred_only = app.brushes.shelf.starred_only;
     let star_count = app.brushes.shelf.starred_count();
     let star_label = if star_count > 0 {
-        format!("Starred ({star_count})")
+        let count = star_count.to_string();
+        text::fmt(cat_text::STARRED_COUNT, &[("count", &count)])
     } else {
-        "Starred".to_owned()
+        cat_text::STARRED.to_owned()
     };
     let star_chip = button(
         flex_row((
@@ -88,7 +90,7 @@ fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
                 } else {
                     Icon::Star
                 },
-                "Starred brushes",
+                copy::STARRED_BRUSHES,
                 if starred_only { accent() } else { STAR_GOLD },
             ))
             .dims(12.px()),
@@ -135,18 +137,18 @@ fn category_chips(app: &App) -> impl WidgetView<App> + use<> {
 
     let row_one = flex_row((
         star_chip,
-        chip("All", None),
-        chip("Pencil", Some(Category::Pencils)),
-        chip("Ink", Some(Category::Ink)),
+        chip(cat_text::ALL, None),
+        chip(cat_text::PENCIL, Some(Category::Pencils)),
+        chip(cat_text::INK, Some(Category::Ink)),
     ))
     .gap(4.px());
     let row_two = flex_row(
         [
-            ("Paint", Some(Category::Paint)),
-            ("Shade", Some(Category::Tone)),
-            ("Hair", Some(Category::Hair)),
-            ("Dry", Some(Category::Dry)),
-            ("Mine", Some(Category::Custom)),
+            (cat_text::PAINT, Some(Category::Paint)),
+            (cat_text::SHADE, Some(Category::Tone)),
+            (cat_text::HAIR, Some(Category::Hair)),
+            (cat_text::DRY, Some(Category::Dry)),
+            (cat_text::MINE, Some(Category::Custom)),
         ]
         .into_iter()
         .map(|(name, category)| chip(name, category))
@@ -170,10 +172,15 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
     };
     let size = settings.diameter;
     let base = recipe.brush.diameter;
+    let size_text = size.to_string();
+    let base_text = base.to_string();
     let caption = if size == base {
-        format!("{size} px")
+        text::fmt(copy::SIZE_PX, &[("size", &size_text)])
     } else {
-        format!("{size} px · {base}")
+        text::fmt(
+            copy::SIZE_BASE,
+            &[("size", &size_text), ("base", &base_text)],
+        )
     };
     let name: String = recipe.name.chars().take(layout.name_limit).collect();
     let tip_title = recipe.name.clone();
@@ -214,9 +221,9 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
                     Icon::Star
                 },
                 if starred {
-                    "Unstar brush"
+                    copy::UNSTAR_BRUSH
                 } else {
-                    "Star brush"
+                    copy::STAR_BRUSH
                 },
                 if starred {
                     STAR_GOLD
@@ -257,10 +264,10 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
             flex_row(cards).gap(CARD_GAP.px())
         })
         .collect::<Vec<_>>();
-    let title = format!(
-        "{} · {} px",
-        shelf.active().name,
-        app.editor.session.brush.diameter
+    let size_text = app.editor.session.brush.diameter.to_string();
+    let title = text::fmt(
+        copy::TITLE_META,
+        &[("name", &shelf.active().name), ("size", &size_text)],
     );
     let max_list_height =
         (app.viewport.height - LIST_CHROME_HEIGHT).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
@@ -271,26 +278,32 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
     };
     let list_height = content_height.min(max_list_height);
     let empty_note = if shelf.starred_only {
-        "Click the star on any brush to pin your favorites here."
+        copy::EMPTY_STARRED
     } else {
-        "Create a brush to save it here."
+        copy::EMPTY_CUSTOM
     };
     let count_caption = match count {
-        0 => "Empty".to_owned(),
-        1 => "1 brush".to_owned(),
-        n => format!("{n} brushes"),
+        0 => copy::COUNT_EMPTY.to_owned(),
+        1 => copy::COUNT_ONE.to_owned(),
+        n => {
+            let count_text = n.to_string();
+            text::fmt(copy::COUNT_MANY, &[("count", &count_text)])
+        }
     };
     let body = flex_col((
         flex_row((
-            label("Brushes").text_size(14.).color(FG),
+            label(copy::TITLE).text_size(14.).color(FG),
             label(title)
                 .text_size(11.5)
                 .color(accent())
                 .line_break_mode(LineBreaking::Clip)
                 .flex(1.),
-            button(label("Close").text_size(11.5).color(FG), |a: &mut App| {
-                a.layer_ui.brushes_open = false;
-            })
+            button(
+                label(common::CLOSE).text_size(11.5).color(FG),
+                |a: &mut App| {
+                    a.layer_ui.brushes_open = false;
+                },
+            )
             .height(25.px())
             .padding(Padding::from_vh(2.px(), 8.px()))
             .background_color(raised_bg())
@@ -328,7 +341,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
         flex_row((
             label(count_caption).text_size(11.5).color(MUTED),
             FlexSpacer::Flex(1.),
-            control("+ Create brush", true, |a| {
+            control(copy::CREATE_BRUSH, true, |a| {
                 a.layer_ui.brushes_open = false;
                 a.dispatch(Command::Studio);
             }),

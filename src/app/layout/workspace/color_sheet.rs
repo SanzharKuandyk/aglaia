@@ -16,6 +16,7 @@ use xilem::{
 use crate::{
     app::widgets::slide::{Offset, Slide},
     document::{ColorSet, ColorSetId, DEFAULT_LAYER_EXTRACT_COUNT, MAX_SET_SWATCHES},
+    text::{self, color_sheet as copy, common},
 };
 
 use super::{
@@ -57,7 +58,8 @@ fn toggle_layer_binding(app: &mut App, set_id: ColorSetId) {
 fn create_set_from_input(app: &mut App) {
     let raw = app.color.new_set_name.trim().to_owned();
     let name = if raw.is_empty() {
-        format!("Set {}", app.editor.session.document.color_sets.len() + 1)
+        let index = (app.editor.session.document.color_sets.len() + 1).to_string();
+        text::fmt(copy::DEFAULT_SET_NAME, &[("index", &index)])
     } else {
         raw
     };
@@ -82,7 +84,7 @@ fn create_set_from_layer(app: &mut App) {
         .document
         .extract_layer_colors(layer_id, DEFAULT_LAYER_EXTRACT_COUNT);
     if colors.is_empty() {
-        app.notice = "Paint on this layer first to extract its colors".into();
+        app.notice = copy::EMPTY_LAYER_EXTRACT.into();
         return;
     }
     for &rgb in colors.iter().rev() {
@@ -166,9 +168,9 @@ fn swatch_chip(
         .corner_radius(6.px()),
         hex,
         if pruning {
-            "Remove swatch from set"
+            copy::REMOVE_SWATCH
         } else {
-            "Set active ink"
+            copy::SET_ACTIVE_INK
         },
     )
 }
@@ -176,7 +178,7 @@ fn swatch_chip(
 fn add_ink_chip(set_id: ColorSetId) -> impl WidgetView<App> + use<> {
     hinted(
         button(
-            sized_box(icons::tinted(Icon::Add, "Add current ink", MUTED)).dims(13.px()),
+            sized_box(icons::tinted(Icon::Add, copy::ADD_INK_TITLE, MUTED)).dims(13.px()),
             move |a: &mut App| {
                 if !locked(a) {
                     let [r, g, b, _] = a.editor.session.brush.ink;
@@ -191,8 +193,8 @@ fn add_ink_chip(set_id: ColorSetId) -> impl WidgetView<App> + use<> {
         .background_color(recessed_bg())
         .border(hairline(), 1.px())
         .corner_radius(6.px()),
-        "Add current ink",
-        "Append active brush color to this set",
+        copy::ADD_INK_TITLE,
+        copy::ADD_INK_DETAIL,
     )
 }
 
@@ -238,9 +240,9 @@ fn used_section(app: &App) -> impl WidgetView<App> + use<> {
     let current_ink = app.editor.session.brush.ink;
     flex_col((
         flex_row((
-            label("Used in project").text_size(12.).color(FG),
+            label(copy::USED_IN_PROJECT).text_size(12.).color(FG),
             FlexSpacer::Flex(1.),
-            pill("From layer", false, |a| {
+            pill(copy::FROM_LAYER, false, |a| {
                 if !locked(a) {
                     create_set_from_layer(a);
                 }
@@ -248,7 +250,7 @@ fn used_section(app: &App) -> impl WidgetView<App> + use<> {
         ))
         .gap(6.px()),
         if app.color.used_colors.is_empty() {
-            label("Colors you paint or sample appear here automatically.")
+            label(copy::USED_EMPTY)
                 .text_size(11.)
                 .color(MUTED)
                 .line_break_mode(LineBreaking::WordWrap)
@@ -280,17 +282,21 @@ fn set_card(
     let prune = expanded_controls && app.color.prune_swatch;
 
     let badge = if directly_bound {
-        Some(if layer.is_folder() { "Folder" } else { "Layer" })
+        Some(if layer.is_folder() {
+            copy::BADGE_FOLDER
+        } else {
+            copy::BADGE_LAYER
+        })
     } else if inherited {
-        Some("From folder")
+        Some(copy::BADGE_FROM_FOLDER)
     } else {
         None
     };
 
     let bind_caption = if directly_bound {
-        format!("Unbind {}", layer.name)
+        text::fmt(copy::UNBIND_TARGET, &[("name", &layer.name)])
     } else {
-        format!("Bind {}", layer.name)
+        text::fmt(copy::BIND_TARGET, &[("name", &layer.name)])
     };
 
     flex_col((
@@ -310,7 +316,11 @@ fn set_card(
             }),
             (!expanded_controls).then(|| {
                 pill(
-                    if directly_bound { "Unbind" } else { "Bind" },
+                    if directly_bound {
+                        copy::UNBIND
+                    } else {
+                        copy::BIND
+                    },
                     directly_bound,
                     move |a| toggle_layer_binding(a, id),
                 )
@@ -320,9 +330,7 @@ fn set_card(
         if set.colors.is_empty() {
             flex_row((
                 add_ink_chip(id),
-                label("Click + to add current ink")
-                    .text_size(11.)
-                    .color(MUTED),
+                label(copy::ADD_INK_HINT).text_size(11.).color(MUTED),
             ))
             .gap(6.px())
             .boxed()
@@ -336,11 +344,15 @@ fn set_card(
                 })
                 .flex(1.),
                 (!set.colors.is_empty()).then(|| {
-                    pill(if prune { "Done" } else { "Edit" }, prune, |a| {
-                        a.color.prune_swatch = !a.color.prune_swatch;
-                    })
+                    pill(
+                        if prune { common::DONE } else { common::EDIT },
+                        prune,
+                        |a| {
+                            a.color.prune_swatch = !a.color.prune_swatch;
+                        },
+                    )
                 }),
-                pill("Delete", false, move |a| {
+                pill(common::DELETE, false, move |a| {
                     if !locked(a) {
                         a.editor.session.delete_color_set(id);
                         a.color.prune_swatch = false;
@@ -379,11 +391,11 @@ pub(super) fn drawer(app: &App) -> Option<(impl WidgetView<App> + use<>, UnitPoi
     let show_all = app.color.sheet_all;
 
     let header = flex_row((
-        sized_box(icons::tinted(Icon::Palette, "Color sheet", accent())).dims(15.px()),
-        label("Color sheet").text_size(13.5).color(FG),
+        sized_box(icons::tinted(Icon::Palette, copy::TITLE, accent())).dims(15.px()),
+        label(copy::TITLE).text_size(13.5).color(FG),
         FlexSpacer::Flex(1.),
-        pill("Active", !show_all, |a| a.color.sheet_all = false),
-        pill("All", show_all, |a| a.color.sheet_all = true),
+        pill(copy::TAB_ACTIVE, !show_all, |a| a.color.sheet_all = false),
+        pill(copy::TAB_ALL, show_all, |a| a.color.sheet_all = true),
         button(label("×").text_size(14.).color(MUTED), |a: &mut App| {
             a.color.sheet_open = false;
             a.color.prune_swatch = false;
@@ -404,11 +416,11 @@ pub(super) fn drawer(app: &App) -> Option<(impl WidgetView<App> + use<>, UnitPoi
             a.color.new_set_name = text;
             create_set_from_input(a);
         })
-        .placeholder("New set (Skin, Hair)…")
+        .placeholder(copy::NEW_PLACEHOLDER)
         .text_size(11.5)
         .flex(1.),
         button(
-            label("+ Set").text_size(11.).color(BASE),
+            label(copy::ADD_SET).text_size(11.).color(BASE),
             create_set_from_input,
         )
         .height(26.px())
@@ -423,7 +435,7 @@ pub(super) fn drawer(app: &App) -> Option<(impl WidgetView<App> + use<>, UnitPoi
     if show_all {
         if doc.color_sets.is_empty() {
             sections.push(
-                label("Plan named sets above (e.g. Skin, Hair, Outfit) or extract from a layer below.")
+                label(copy::EMPTY_ALL)
                     .text_size(11.5)
                     .color(MUTED)
                     .line_break_mode(LineBreaking::WordWrap)
@@ -472,8 +484,8 @@ pub(super) fn drawer(app: &App) -> Option<(impl WidgetView<App> + use<>, UnitPoi
         } else {
             sections.push(
                 flex_col((
-                    label("No color sets yet").text_size(12.).color(FG),
-                    label("Type a name above to plan your character or scene colors, or click From layer to grab colors already painted.")
+                    label(copy::EMPTY_ACTIVE_TITLE).text_size(12.).color(FG),
+                    label(copy::EMPTY_ACTIVE_BODY)
                         .text_size(11.)
                         .color(MUTED)
                         .line_break_mode(LineBreaking::WordWrap),

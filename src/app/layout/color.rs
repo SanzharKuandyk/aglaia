@@ -10,9 +10,12 @@ use xilem::{
     view::{canvas, text_input},
 };
 
-use crate::app::{
-    HexEditTarget,
-    widgets::{PointerAreaAction, PointerAreaView},
+use crate::{
+    app::{
+        HexEditTarget,
+        widgets::{PointerAreaAction, PointerAreaView},
+    },
+    text::{color as copy, mixer},
 };
 
 use super::*;
@@ -244,7 +247,7 @@ impl Wheel {
                     }
                 }
             })
-            .alt_text("Hue ring and saturation / value square")
+            .alt_text(copy::WHEEL_ALT)
         })
     }
 
@@ -372,7 +375,7 @@ pub(super) fn picker(
                 commit_hex_edit(a);
             })
             .on_cancel(|a: &mut App, _| cancel_hex_edit(a))
-            .placeholder("#RRGGBB")
+            .placeholder(copy::HEX_PLACEHOLDER)
             .text_size(11.5)
             .flex(1.),
             button(label("✓").text_size(11.5).color(BASE), |a: &mut App| {
@@ -410,13 +413,14 @@ pub(super) fn picker(
                 .background_color(Color::TRANSPARENT)
                 .border_width(0.px())
                 .corner_radius(5.px()),
-                "Hex color",
-                "Double-click to type a hex code",
+                copy::HEX_TITLE,
+                copy::HEX_DETAIL,
             ),
             (width >= SHOW_EDIT_HEX_MIN_WIDTH).then(|| {
                 hinted(
                     button(
-                        sized_box(icons::tinted(Icon::Edit, "Edit hex color", MUTED)).dims(12.px()),
+                        sized_box(icons::tinted(Icon::Edit, copy::EDIT_HEX_TITLE, MUTED))
+                            .dims(12.px()),
                         |a: &mut App| {
                             if !locked(a) {
                                 begin_hex_edit(a, HexEditTarget::DockPrimary);
@@ -428,8 +432,8 @@ pub(super) fn picker(
                     .background_color(Color::TRANSPARENT)
                     .border_width(0.px())
                     .corner_radius(5.px()),
-                    "Edit hex color",
-                    "Enter a #RRGGBB color value",
+                    copy::EDIT_HEX_TITLE,
+                    copy::EDIT_HEX_DETAIL,
                 )
             }),
             FlexSpacer::Flex(1.),
@@ -437,7 +441,7 @@ pub(super) fn picker(
                 button(
                     sized_box(icons::symbol(
                         Icon::Palette,
-                        "Color sheet",
+                        copy::COLOR_SHEET,
                         app.color.sheet_open,
                     ))
                     .dims(14.px()),
@@ -452,12 +456,12 @@ pub(super) fn picker(
                 })
                 .border_width(0.px())
                 .corner_radius(6.px()),
-                "Color sheet",
-                "Shift+C · Pin floating color sets over the canvas",
+                copy::COLOR_SHEET,
+                copy::COLOR_SHEET_DETAIL,
             ),
             button(
                 flex_row((
-                    sized_box(icons::symbol(Icon::Settings, "Color mixer", false)).dims(14.px()),
+                    sized_box(icons::symbol(Icon::Settings, mixer::TITLE, false)).dims(14.px()),
                     label("Mixer").text_size(12.).color(FG),
                 ))
                 .gap(5.px()),

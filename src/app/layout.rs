@@ -25,6 +25,7 @@ use crate::{
     },
     config::Command::{self, *},
     editor::Tool,
+    text::{self, common, header as hdr},
     workspace::Location,
 };
 
@@ -233,25 +234,23 @@ pub fn content(app: &App) -> impl WidgetView<App> + use<> {
 fn feedback(app: &App) -> String {
     let hint;
     let notice = if !app.shortcuts.prefix.is_empty() {
-        hint = format!(
-            "{}    →    Next key or Esc",
-            app.shortcuts.prefix.replace(' ', "  →  ")
-        );
+        let prefix = app.shortcuts.prefix.replace(' ', "  →  ");
+        hint = text::fmt(hdr::SHORTCUT_NEXT, &[("prefix", &prefix)]);
         &hint
     } else if app.io.pending == Some(Library) {
-        "Choosing a file…"
+        hdr::PENDING_LIBRARY
     } else if app.io.pending == Some(Open) {
-        "Opening saved draft…"
+        hdr::PENDING_OPEN
     } else if app.io.pending == Some(Reference) {
-        "Reading reference…"
+        hdr::PENDING_REFERENCE
     } else if app.io.pending == Some(PasteLayer) {
-        "Pasting image…"
+        hdr::PENDING_PASTE_LAYER
     } else if app.io.pending == Some(Rasterize) {
-        "Rasterizing image…"
+        hdr::PENDING_RASTERIZE
     } else if app.io.pending == Some(Export) {
-        "Exporting PNG…"
+        hdr::PENDING_EXPORT
     } else if app.io.pending == Some(Fill) {
-        "Filling…"
+        hdr::PENDING_FILL
     } else {
         &app.notice
     };
@@ -294,7 +293,7 @@ fn overlay_click_outside_dismissible(app: &App) -> bool {
 fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     let overlay = match &app.overlay {
         Overlay::Project(_) | Overlay::Library if app.io.pending == Some(Library) => {
-            Some(dialog(label("Opening picker…").text_size(14.).color(FG)).boxed())
+            Some(dialog(label(hdr::OPENING_PICKER).text_size(14.).color(FG)).boxed())
         }
         Overlay::Project(_) | Overlay::Library if app.io.destinations.folders.is_some() => Some(
             library::folders(
@@ -359,7 +358,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
                 .color(MUTED)
                 .line_break_mode(LineBreaking::Clip)
                 .flex(1.),
-            (!app.notice.is_empty()).then(|| control("Dismiss", false, |a| a.notice.clear())),
+            (!app.notice.is_empty()).then(|| control(common::DISMISS, false, |a| a.notice.clear())),
         ))
         .gap(8.px())
         .padding(Padding::from_vh(3.px(), 12.px()))
@@ -404,7 +403,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         let shade = xilem::view::canvas(|_: &mut App, _, scene, size| {
             Painter::new(scene).fill_rect(size.to_rect(), Color::from_rgba8(9, 11, 15, 138));
         })
-        .alt_text("Dialog backdrop");
+        .alt_text(hdr::DIALOG_BACKDROP);
         zstack((
             shade,
             dismiss_outside.then(|| {
@@ -447,16 +446,16 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
 
 fn save_state(app: &App) -> &'static str {
     match app.io.pending {
-        Some(Save) => "Saving…",
-        _ if app.dirty() => "Unsaved",
+        Some(Save) => hdr::SAVE_SAVING,
+        _ if app.dirty() => hdr::SAVE_UNSAVED,
         _ if !app.viewport.compact && matches!(app.io.target, Some(Location::Disk(_))) => {
-            "Saved on PC"
+            hdr::SAVE_DISK
         }
         _ if !app.viewport.compact && matches!(app.io.target, Some(Location::Named { .. })) => {
-            "Saved in library"
+            hdr::SAVE_LIBRARY
         }
-        _ if app.io.target.is_some() => "Saved",
-        _ => "New draft",
+        _ if app.io.target.is_some() => hdr::SAVE_SHORT,
+        _ => hdr::SAVE_NEW_DRAFT,
     }
 }
 
@@ -478,7 +477,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     let drawing = app.page == Page::Canvas;
     let doc = &app.editor.session.document;
     let title = if app.is_private() {
-        "Private canvas".into()
+        hdr::PRIVATE_CANVAS.into()
     } else {
         doc.name.chars().take(20).collect::<String>()
     };
@@ -500,10 +499,10 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         .border_width(0.px())
     };
     let pages = flex_row((
-        nav_tab("Home", app.page == Page::Home, Home),
-        nav_tab("Canvas", drawing, Canvas),
+        nav_tab(hdr::HOME, app.page == Page::Home, Home),
+        nav_tab(hdr::CANVAS, drawing, Canvas),
         (!drawing || !app.viewport.narrow)
-            .then(|| nav_tab("Training", app.page == Page::Training, Training)),
+            .then(|| nav_tab(hdr::TRAINING, app.page == Page::Training, Training)),
     ))
     .gap(2.px())
     .padding(2.px())
@@ -512,12 +511,12 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     .corner_radius(7.px());
     flex_row((
         pages,
-        (app.page != Page::Training).then(|| tab("Files", false, Library)),
+        (app.page != Page::Training).then(|| tab(hdr::FILES, false, Library)),
         drawing.then(|| {
             hinted(
-                icon(Icon::Save, "Save", false, |a| a.dispatch(Save)),
-                "Save",
-                "Ctrl+S · Save current draft",
+                icon(Icon::Save, hdr::SAVE_TITLE, false, |a| a.dispatch(Save)),
+                hdr::SAVE_TITLE,
+                hdr::SAVE_DETAIL,
             )
         }),
         FlexSpacer::Flex(1.),
@@ -533,7 +532,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                     .corner_radius(6.px())
                     .border(hairline(), 1.px())
                 }),
-                icon(Icon::Edit, "Name or move project", false, |a| {
+                icon(Icon::Edit, hdr::RENAME_MOVE_PROJECT, false, |a| {
                     a.edit_project(a.io.target.clone())
                 }),
             ))
@@ -570,21 +569,24 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
         drawing.then(|| tablet::status(app)),
         drawing.then(|| {
             if app.viewport.compact {
-                icon(Icon::Grid, "Edit layout", false, |a| a.dispatch(Layouts)).boxed()
+                icon(Icon::Grid, hdr::EDIT_LAYOUT, false, |a| a.dispatch(Layouts)).boxed()
             } else {
-                tab("Layout", false, Layouts).boxed()
+                tab(hdr::LAYOUT, false, Layouts).boxed()
             }
         }),
         drawing.then(|| {
             hinted(
-                button(label("Actions").text_size(12.).color(FG), |a: &mut App| {
-                    a.dispatch(QuickActions);
-                    let width = a.editor.canvas.viewport.view_rect().width();
-                    if a.layer_ui.quick_actions_open {
-                        let x = if a.layout_spec().left { width } else { 0. };
-                        a.layer_ui.quick_actions_at = Some(Point::new(x, 0.));
-                    }
-                })
+                button(
+                    label(hdr::ACTIONS).text_size(12.).color(FG),
+                    |a: &mut App| {
+                        a.dispatch(QuickActions);
+                        let width = a.editor.canvas.viewport.view_rect().width();
+                        if a.layer_ui.quick_actions_open {
+                            let x = if a.layout_spec().left { width } else { 0. };
+                            a.layer_ui.quick_actions_at = Some(Point::new(x, 0.));
+                        }
+                    },
+                )
                 .background_color(if app.layer_ui.quick_actions_open {
                     selected_bg()
                 } else {
@@ -594,51 +596,53 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 .height(27.px())
                 .padding(Padding::from_vh(4.px(), 8.px()))
                 .border_width(0.px()),
-                "Canvas actions",
-                "Liquify, Finish, Value check, Reference and drawing shortcuts",
+                hdr::ACTIONS_TITLE,
+                hdr::ACTIONS_DETAIL,
             )
         }),
         (!drawing && !app.viewport.narrow).then(|| {
             let chord = &app.shortcuts.map.binding(Cookbook).chord;
             let detail = if chord.is_empty() {
-                "Visual guide to brushes, tools and workflows".to_owned()
+                hdr::COOKBOOK_DETAIL.to_owned()
             } else {
-                format!("{chord} · Visual guide to brushes, tools and workflows")
+                text::fmt(hdr::COOKBOOK_DETAIL_CHORD, &[("chord", chord)])
             };
             hinted(
-                icon(Icon::Book, "Cookbook guide", false, |a| {
+                icon(Icon::Book, hdr::COOKBOOK_ICON, false, |a| {
                     a.dispatch(Cookbook)
                 }),
-                "Cookbook",
+                hdr::COOKBOOK,
                 detail,
             )
         }),
         hinted(
-            icon(Icon::Keyboard, "Quick keys", false, |a| {
+            icon(Icon::Keyboard, hdr::QUICK_KEYS, false, |a| {
                 a.dispatch(QuickKeys)
             }),
-            "Quick keys",
-            "Ctrl+K · Search shortcuts and macros",
+            hdr::QUICK_KEYS,
+            hdr::QUICK_KEYS_DETAIL,
         ),
         (!drawing || !app.viewport.narrow).then(|| {
             if drawing {
                 hinted(
-                    icon(Icon::Settings, "Settings", false, |a| a.dispatch(Settings)),
-                    "Settings",
-                    "Ctrl+, · Theme, display and startup",
+                    icon(Icon::Settings, hdr::SETTINGS, false, |a| {
+                        a.dispatch(Settings)
+                    }),
+                    hdr::SETTINGS,
+                    hdr::SETTINGS_DETAIL,
                 )
                 .boxed()
             } else {
-                tab("Settings", app.page == Page::Settings, Settings).boxed()
+                tab(hdr::SETTINGS, app.page == Page::Settings, Settings).boxed()
             }
         }),
         drawing.then(|| {
             hinted(
-                icon(Icon::Focus, "Focus mode", app.viewport.focus_mode, |a| {
+                icon(Icon::Focus, hdr::FOCUS_MODE, app.viewport.focus_mode, |a| {
                     a.dispatch(Focus)
                 }),
-                "Focus mode",
-                "Tab · Hide panels for full canvas",
+                hdr::FOCUS_MODE,
+                hdr::FOCUS_DETAIL,
             )
         }),
         (drawing && !app.viewport.focus_mode).then(|| {
@@ -648,11 +652,11 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 Icon::Panel
             };
             hinted(
-                icon(panel_glyph, "Dock", app.viewport.show_inspector, |a| {
+                icon(panel_glyph, hdr::DOCK, app.viewport.show_inspector, |a| {
                     a.dispatch(Panel)
                 }),
-                "Dock",
-                "L · Show or hide color, brushes and layers",
+                hdr::DOCK,
+                hdr::DOCK_DETAIL,
             )
         }),
     ))
@@ -687,12 +691,12 @@ fn modal(width: f64, height: Dim, view: impl WidgetView<App>) -> impl WidgetView
 fn new_document(app: &App) -> impl WidgetView<App> + use<> {
     dialog(
         flex_col((
-            label("New document").text_size(20.).color(FG),
+            label(hdr::NEW_DOCUMENT).text_size(20.).color(FG),
             lens(NewDocumentForm::content, |app: &mut App| &mut app.form),
             label(app.notice.clone()).text_size(12.5).color(accent()),
             flex_row((
-                control("Cancel", false, cancel),
-                control("Create", true, App::create),
+                control(common::CANCEL, false, cancel),
+                control(common::CREATE, true, App::create),
             ))
             .gap(10.px()),
         ))

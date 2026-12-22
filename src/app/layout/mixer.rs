@@ -1,6 +1,9 @@
 use xilem::view::text_input;
 
-use crate::app::HexEditTarget;
+use crate::{
+    app::HexEditTarget,
+    text::{color as color_copy, common, mixer as copy},
+};
 
 use super::{
     color::{
@@ -10,14 +13,22 @@ use super::{
     *,
 };
 
-const VARIANT_NAMES: [&str; 7] = ["Deep", "Shade", "Cool", "Ink", "Warm", "Light", "Pale"];
+const VARIANT_NAMES: [&str; 7] = [
+    copy::VARIANT_DEEP,
+    copy::VARIANT_SHADE,
+    copy::VARIANT_COOL,
+    copy::VARIANT_INK,
+    copy::VARIANT_WARM,
+    copy::VARIANT_LIGHT,
+    copy::VARIANT_PALE,
+];
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let [r, g, b, _] = app.editor.session.brush.ink;
     let ink = [r, g, b];
     let [r, g, b, _] = app.color.secondary;
     let secondary = [r, g, b];
-    let channels = ["Red", "Green", "Blue"]
+    let channels = [copy::RED, copy::GREEN, copy::BLUE]
         .into_iter()
         .zip(ink)
         .enumerate()
@@ -64,10 +75,16 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 
     dialog(
         flex_col((
-            label("Color mixer").text_size(21.).color(FG),
+            label(copy::TITLE).text_size(21.).color(FG),
             flex_row((
-                preview(app, "Current ink", ink, HexEditTarget::MixerPrimary).flex(1.),
-                preview(app, "Secondary", secondary, HexEditTarget::MixerSecondary).flex(1.),
+                preview(app, copy::CURRENT_INK, ink, HexEditTarget::MixerPrimary).flex(1.),
+                preview(
+                    app,
+                    copy::SECONDARY,
+                    secondary,
+                    HexEditTarget::MixerSecondary,
+                )
+                .flex(1.),
             ))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(8.px()),
@@ -76,11 +93,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 .gap(3.px()),
             flex_col((
                 flex_row((
-                    label("Tonal variations").text_size(14.).color(FG),
+                    label(copy::TONAL_VARIATIONS).text_size(14.).color(FG),
                     FlexSpacer::Flex(1.),
-                    label("Cool shadow to warm light")
-                        .text_size(12.)
-                        .color(MUTED),
+                    label(copy::TONAL_HINT).text_size(12.).color(MUTED),
                 )),
                 flex_row(tones).gap(5.px()),
             ))
@@ -88,14 +103,12 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .gap(5.px()),
             flex_col((
                 flex_row((
-                    label("Session swatches").text_size(14.).color(FG),
+                    label(copy::SESSION_SWATCHES).text_size(14.).color(FG),
                     FlexSpacer::Flex(1.),
-                    app.color.store_swatch.then(|| {
-                        label("Choose a slot to replace")
-                            .text_size(12.)
-                            .color(accent())
-                    }),
-                    control("Store ink", app.color.store_swatch, |app| {
+                    app.color
+                        .store_swatch
+                        .then(|| label(copy::STORE_HINT).text_size(12.).color(accent())),
+                    control(copy::STORE_INK, app.color.store_swatch, |app| {
                         app.color.store_swatch = !app.color.store_swatch;
                     }),
                 ))
@@ -106,12 +119,12 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .gap(5.px()),
             FlexSpacer::Flex(1.),
             flex_row((
-                control("Swap colors", false, |app| {
+                control(copy::SWAP_COLORS, false, |app| {
                     cancel_hex_edit(app);
                     std::mem::swap(&mut app.color.secondary, &mut app.editor.session.brush.ink);
                 }),
                 FlexSpacer::Flex(1.),
-                control("Done", true, cancel),
+                control(common::DONE, true, cancel),
             ))
             .gap(8.px()),
         ))
@@ -149,7 +162,7 @@ fn preview(
                 commit_hex_edit(a);
             })
             .on_cancel(|a: &mut App, _| cancel_hex_edit(a))
-            .placeholder("#RRGGBB")
+            .placeholder(color_copy::HEX_PLACEHOLDER)
             .text_size(13.)
             .flex(1.),
             button(label("✓").text_size(12.).color(BASE), |a: &mut App| {
@@ -197,7 +210,7 @@ fn preview(
                 button(
                     sized_box(icons::tinted(
                         Icon::Edit,
-                        "Edit hex color",
+                        copy::EDIT_HEX,
                         ink.with_alpha(0.85),
                     ))
                     .dims(13.px()),

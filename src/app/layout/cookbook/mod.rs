@@ -21,6 +21,7 @@ use crate::{
     app::widgets::{TipOutline, draw_tip_outline},
     brush::{Brush, Category},
     config::Command,
+    text::{self, category as cat_text, common, cookbook as copy},
 };
 
 use super::{
@@ -53,10 +54,10 @@ pub(in crate::app) enum CookbookSection {
 
 impl CookbookSection {
     const ALL: [(Self, &'static str); 4] = [
-        (Self::Brushes, "Brushes"),
-        (Self::Tools, "Tools & Modes"),
-        (Self::Layers, "Layers & Export"),
-        (Self::Workflow, "Workflow"),
+        (Self::Brushes, copy::SECTION_BRUSHES),
+        (Self::Tools, copy::SECTION_TOOLS),
+        (Self::Layers, copy::SECTION_LAYERS),
+        (Self::Workflow, copy::SECTION_WORKFLOW),
     ];
 }
 
@@ -113,7 +114,7 @@ fn mini_tip(brush: Brush) -> impl WidgetView<App> + use<> {
                 1.25,
             );
         })
-        .alt_text("Tip outline"),
+        .alt_text(copy::TIP_OUTLINE_ALT),
     )
     .dims(TIP_PREVIEW_SIZE.px())
     .border(hairline(), 1.px())
@@ -126,13 +127,17 @@ fn brush_card(app: &App, index: usize) -> impl WidgetView<App> + use<> {
     let active = index == shelf.active;
     let brush = recipe.brush;
     let tip_text = brush_tip(&recipe.name);
-    let mut badges = vec![format!("{} px", brush.diameter)];
+    let size_text = brush.diameter.to_string();
+    let mut badges = vec![text::fmt(copy::BADGE_SIZE, &[("size", &size_text)])];
     if brush.edge_pool > 0 {
-        badges.push(format!("Edge {}%", brush.edge_pool));
+        let value = brush.edge_pool.to_string();
+        badges.push(text::fmt(copy::BADGE_EDGE, &[("value", &value)]));
     } else if brush.wet > 0 {
-        badges.push(format!("Wet {}%", brush.wet));
+        let value = brush.wet.to_string();
+        badges.push(text::fmt(copy::BADGE_WET, &[("value", &value)]));
     } else if brush.grain >= 50 {
-        badges.push(format!("Grain {}%", brush.grain));
+        let value = brush.grain.to_string();
+        badges.push(text::fmt(copy::BADGE_GRAIN, &[("value", &value)]));
     }
     let meta = badges.join(" · ");
 
@@ -158,9 +163,13 @@ fn brush_card(app: &App, index: usize) -> impl WidgetView<App> + use<> {
                 .line_break_mode(LineBreaking::Clip),
             FlexSpacer::Flex(1.),
             button(
-                label(if active { "Active" } else { "Use" })
-                    .text_size(11.)
-                    .color(if active { accent() } else { FG }),
+                label(if active {
+                    common::ACTIVE
+                } else {
+                    common::USE_ACTION
+                })
+                .text_size(11.)
+                .color(if active { accent() } else { FG }),
                 move |a: &mut App| {
                     a.overlay = Overlay::None;
                     a.select_brush(index);
@@ -177,7 +186,7 @@ fn brush_card(app: &App, index: usize) -> impl WidgetView<App> + use<> {
             .text_size(11.5)
             .color(MUTED)
             .line_break_mode(LineBreaking::WordWrap),
-        label(format!("Tip · {tip_text}"))
+        label(text::fmt(copy::TIP_PREFIX, &[("tip", tip_text)]))
             .text_size(11.)
             .color(accent().with_alpha(0.92))
             .line_break_mode(LineBreaking::WordWrap),
@@ -243,7 +252,7 @@ fn guide_card(app: &App, entry: &'static GuideEntry) -> impl WidgetView<App> + u
             .text_size(11.5)
             .color(MUTED)
             .line_break_mode(LineBreaking::WordWrap),
-        label(format!("Tip · {}", entry.tip))
+        label(text::fmt(copy::TIP_PREFIX, &[("tip", entry.tip)]))
             .text_size(11.)
             .color(accent().with_alpha(0.92))
             .line_break_mode(LineBreaking::WordWrap),
@@ -258,14 +267,14 @@ fn guide_card(app: &App, entry: &'static GuideEntry) -> impl WidgetView<App> + u
 
 fn brush_categories(state: &CookbookState) -> impl WidgetView<App> + use<> {
     let items: [(&str, Option<Category>); 8] = [
-        ("All", None),
-        ("Pencil", Some(Category::Pencils)),
-        ("Ink", Some(Category::Ink)),
-        ("Paint", Some(Category::Paint)),
-        ("Shade", Some(Category::Tone)),
-        ("Hair", Some(Category::Hair)),
-        ("Dry", Some(Category::Dry)),
-        ("Mine", Some(Category::Custom)),
+        (cat_text::ALL, None),
+        (cat_text::PENCIL, Some(Category::Pencils)),
+        (cat_text::INK, Some(Category::Ink)),
+        (cat_text::PAINT, Some(Category::Paint)),
+        (cat_text::SHADE, Some(Category::Tone)),
+        (cat_text::HAIR, Some(Category::Hair)),
+        (cat_text::DRY, Some(Category::Dry)),
+        (cat_text::MINE, Some(Category::Custom)),
     ];
     let chips = items
         .into_iter()
@@ -391,17 +400,17 @@ pub(super) fn content(app: &App, state: &CookbookState) -> impl WidgetView<App> 
 
     let empty = rows.is_empty();
     let header = flex_row((
-        sized_box(icons::tinted(Icon::Book, "Cookbook", accent())).dims(18.px()),
-        label("Cookbook").text_size(18.).color(FG),
+        sized_box(icons::tinted(Icon::Book, copy::TITLE, accent())).dims(18.px()),
+        label(copy::TITLE).text_size(18.).color(FG),
         (!app.viewport.narrow).then(|| {
-            label("Live guide to brushes, tools & shortcuts")
+            label(copy::SUBTITLE)
                 .text_size(12.)
                 .color(MUTED)
                 .line_break_mode(LineBreaking::Clip)
         }),
         FlexSpacer::Flex(1.),
         (!trigger.is_empty()).then(|| keycap(trigger)),
-        control("Done", false, cancel),
+        control(common::DONE, false, cancel),
     ))
     .gap(8.px());
 
@@ -411,7 +420,7 @@ pub(super) fn content(app: &App, state: &CookbookState) -> impl WidgetView<App> 
             text_input(state.query.clone(), |a: &mut App, text| {
                 edit_cookbook(a, |s| s.query = text);
             })
-            .placeholder("Filter brushes, tools or tips…")
+            .placeholder(copy::FILTER_PLACEHOLDER)
             .flex(1.),
         ))
         .gap(8.px())
@@ -422,7 +431,7 @@ pub(super) fn content(app: &App, state: &CookbookState) -> impl WidgetView<App> 
             text_input(state.query.clone(), |a: &mut App, text| {
                 edit_cookbook(a, |s| s.query = text);
             })
-            .placeholder("Filter brushes, tools or tips…"),
+            .placeholder(copy::FILTER_PLACEHOLDER),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(6.px())
@@ -432,7 +441,7 @@ pub(super) fn content(app: &App, state: &CookbookState) -> impl WidgetView<App> 
     let grid = portal(
         flex_col((
             empty.then(|| {
-                label("No matching Cookbook entries.")
+                label(copy::EMPTY)
                     .text_size(12.5)
                     .color(MUTED)
                     .padding(Padding::from_vh(18.px(), 6.px()))

@@ -7,6 +7,8 @@ mod compile;
 mod editor;
 mod keys;
 mod settings;
+#[cfg(test)]
+mod text;
 
 pub use editor::EditorConfig;
 pub(crate) use editor::{Desktop, HistoryPolicy, Profile};

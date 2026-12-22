@@ -8,6 +8,7 @@ use xilem::{
 use crate::{
     app::quick_keys::{MacroDraft, QuickKeys as Palette, Recording},
     config::{Binding, Group, MAX_CHORDS, MAX_STEPS},
+    text::{self, common, quick_keys as copy},
 };
 
 use super::*;
@@ -64,7 +65,7 @@ fn keycap(name: &str, modifier: bool) -> impl WidgetView<App> + use<> {
 fn caps(sequence: &str, limit: usize) -> impl WidgetView<App> + use<> {
     let mut parts: Vec<Box<AnyWidgetView<App>>> = Vec::new();
     if sequence.is_empty() {
-        parts.push(label("Assign").text_size(12.).color(MUTED).boxed());
+        parts.push(label(copy::ASSIGN).text_size(12.).color(MUTED).boxed());
     }
     for (i, chord) in sequence.split_whitespace().enumerate() {
         if i > 0 {
@@ -126,7 +127,7 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
     };
     let name = button(
         flex_row((
-            sized_box(icons::symbol(icon, "Category", selected)).dims(15.px()),
+            sized_box(icons::symbol(icon, copy::CATEGORY_ALT, selected)).dims(15.px()),
             label(b.label.clone())
                 .text_size(13.)
                 .color(if selected { accent() } else { FG })
@@ -159,9 +160,10 @@ fn row(b: &Binding, selected: bool, picking: bool, narrow: bool) -> impl WidgetV
         .max(1);
     flex_row((
         name.flex(1.),
-        matches!(cmd, Macro(_)).then(|| control("Edit", false, move |a| a.open_macro(Some(cmd)))),
+        matches!(cmd, Macro(_))
+            .then(|| control(common::EDIT, false, move |a| a.open_macro(Some(cmd)))),
         if picking {
-            control("Add", false, move |a| a.run_key(cmd)).boxed()
+            control(copy::ADD, false, move |a| a.run_key(cmd)).boxed()
         } else if cmd == QuickKeys {
             caps(&b.chord, limit).boxed()
         } else {
@@ -197,9 +199,9 @@ fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
         .collect();
     if rows.is_empty() {
         let empty = if state.group == Group::Macros && state.query.is_empty() {
-            "Create a macro to run several commands in order."
+            copy::EMPTY_MACROS
         } else {
-            "No matching commands"
+            copy::EMPTY_SEARCH
         };
         rows.push(
             sized_box(label(empty).text_size(13.).color(MUTED))
@@ -213,31 +215,39 @@ fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
         .map(|(group, name)| tab_filter(name, group, state.group))
         .collect::<Vec<_>>();
     let query = if state.query.is_empty() {
-        "Type a command or shortcut…".into()
+        copy::SEARCH_PLACEHOLDER.into()
     } else {
         state.query.clone()
     };
     flex_col((
         flex_row((
-            label(if picking { "Add command" } else { "Quick keys" })
-                .text_size(19.)
-                .color(FG),
+            label(if picking {
+                copy::ADD_COMMAND
+            } else {
+                copy::TITLE
+            })
+            .text_size(19.)
+            .color(FG),
             FlexSpacer::Flex(1.),
-            (!picking).then(|| control("+  Macro", false, |a| a.open_macro(None))),
-            control(if picking { "Back" } else { "Close" }, false, move |a| {
-                if picking { back(a) } else { cancel(a) }
-            }),
+            (!picking).then(|| control(copy::NEW_MACRO_BTN, false, |a| a.open_macro(None))),
+            control(
+                if picking { common::BACK } else { common::CLOSE },
+                false,
+                move |a| {
+                    if picking { back(a) } else { cancel(a) }
+                },
+            ),
         ))
         .gap(8.px()),
         flex_row((
-            sized_box(icons::symbol(Icon::Keyboard, "Search shortcuts", false)).dims(16.px()),
+            sized_box(icons::symbol(Icon::Keyboard, copy::SEARCH_ALT, false)).dims(16.px()),
             label(query)
                 .text_size(13.)
                 .color(if state.query.is_empty() { MUTED } else { FG })
                 .line_break_mode(LineBreaking::Clip)
                 .flex(1.),
             (!state.query.is_empty())
-                .then(|| control("Clear", false, |a| a.edit_keys(|s| s.filter(s.group)))),
+                .then(|| control(common::CLEAR, false, |a| a.edit_keys(|s| s.filter(s.group)))),
             label(count.to_string()).text_size(12.).color(MUTED),
         ))
         .height(38.px())
@@ -265,11 +275,11 @@ fn browser(app: &App, state: &Palette) -> impl WidgetView<App> + use<> {
         flex_row((note(
             app,
             if picking {
-                "Enter adds a step"
+                copy::HINT_PICK
             } else if narrow {
-                "Enter runs   ·   F2 rebinds"
+                copy::HINT_NARROW
             } else {
-                "↑ ↓   Navigate      Enter   Run      F2   Change shortcut"
+                copy::HINT_WIDE
             },
         )
         .flex(1.),))
@@ -312,51 +322,51 @@ fn capture(app: &App, recording: &Recording) -> impl WidgetView<App> + use<> {
             .gap(12.px())
         })
         .collect::<Vec<_>>();
+    let max_chords = MAX_CHORDS.to_string();
     flex_col((
-        label(format!("Shortcut   /   {}", b.label))
+        label(text::fmt(copy::CAPTURE_TITLE, &[("label", &b.label)]))
             .text_size(18.)
             .color(FG)
             .line_break_mode(LineBreaking::Clip),
         label(if b.chord.is_empty() {
-            "Unassigned".to_owned()
+            copy::UNASSIGNED.to_owned()
         } else {
-            format!("Current     {}", b.chord.replace(' ', "  →  "))
+            let chord = b.chord.replace(' ', "  →  ");
+            text::fmt(copy::CURRENT_CHORD, &[("chord", &chord)])
         })
         .text_size(12.)
         .color(MUTED)
         .line_break_mode(LineBreaking::Clip),
-        label(format!(
-            "Press up to {MAX_CHORDS} keys in order. Hold modifiers together."
-        ))
-        .text_size(13.)
-        .color(FG),
+        label(text::fmt(copy::CAPTURE_PROMPT, &[("max", &max_chords)]))
+            .text_size(13.)
+            .color(FG),
         flex_col((
             recorded,
             (recording.keys.len() < MAX_CHORDS)
-                .then(|| label("Waiting for key…").text_size(13.).color(accent())),
+                .then(|| label(copy::WAITING_KEY).text_size(13.).color(accent())),
         ))
         .gap(9.px())
         .padding(14.px())
         .background_color(BASE)
         .corner_radius(8.px()),
-        note(app, "Enter applies    ·    Esc cancels"),
+        note(app, copy::CAPTURE_HINT),
         flex_row((
-            control("Undo key", false, |a| {
+            control(copy::UNDO_KEY, false, |a| {
                 a.edit_keys(|s| {
                     if let Some(r) = &mut s.capture {
                         r.keys.pop();
                     }
                 })
             }),
-            control("Unbind", false, |a| a.assign_keys(Some(String::new()))),
+            control(copy::UNBIND, false, |a| a.assign_keys(Some(String::new()))),
             (!default.is_empty()).then(|| {
-                control("Default", false, move |a| {
+                control(common::DEFAULT, false, move |a| {
                     a.assign_keys(Some(default.into()))
                 })
             }),
             FlexSpacer::Flex(1.),
-            control("Cancel", false, back),
-            control("Apply", true, |a| a.assign_keys(None)),
+            control(common::CANCEL, false, back),
+            control(common::APPLY, true, |a| a.assign_keys(None)),
         ))
         .gap(6.px()),
     ))
@@ -380,16 +390,16 @@ fn editor(app: &App, draft: &MacroDraft) -> impl WidgetView<App> + use<> {
                     .line_break_mode(LineBreaking::Clip)
                     .flex(1.),
                 (i > 0).then(|| {
-                    icon(Icon::Up, "Earlier", false, move |a| {
+                    icon(Icon::Up, copy::EARLIER, false, move |a| {
                         a.edit_macro(|d| d.steps.swap(i, i - 1))
                     })
                 }),
                 (i + 1 < draft.steps.len()).then(|| {
-                    icon(Icon::Down, "Later", false, move |a| {
+                    icon(Icon::Down, copy::LATER, false, move |a| {
                         a.edit_macro(|d| d.steps.swap(i, i + 1))
                     })
                 }),
-                icon(Icon::Bin, "Remove step", false, move |a| {
+                icon(Icon::Bin, copy::REMOVE_STEP, false, move |a| {
                     a.edit_macro(|d| {
                         d.steps.remove(i);
                     })
@@ -402,27 +412,32 @@ fn editor(app: &App, draft: &MacroDraft) -> impl WidgetView<App> + use<> {
             .corner_radius(6.px())
         })
         .collect::<Vec<_>>();
+    let step_count = steps.len().to_string();
+    let max_steps = MAX_STEPS.to_string();
     flex_col((
         flex_row((
             label(if draft.editing.is_some() {
-                "Edit macro"
+                copy::MACRO_EDIT
             } else {
-                "New macro"
+                copy::MACRO_NEW
             })
             .text_size(19.)
             .color(FG),
             FlexSpacer::Flex(1.),
-            label(format!("{} / {MAX_STEPS} steps", steps.len()))
-                .text_size(12.)
-                .color(MUTED),
+            label(text::fmt(
+                copy::MACRO_STEPS,
+                &[("count", &step_count), ("max", &max_steps)],
+            ))
+            .text_size(12.)
+            .color(MUTED),
         )),
         text_input(draft.name.clone(), |a: &mut App, name| {
             a.edit_macro(|d| d.name = name)
         })
-        .placeholder("Macro name"),
+        .placeholder(copy::MACRO_NAME_PLACEHOLDER),
         steps,
         (draft.steps.len() < MAX_STEPS).then(|| {
-            control("+  Add command", false, |a| {
+            control(copy::MACRO_ADD_COMMAND, false, |a| {
                 a.edit_keys(|s| {
                     s.picking = true;
                     s.filter(Group::All);
@@ -432,23 +447,26 @@ fn editor(app: &App, draft: &MacroDraft) -> impl WidgetView<App> + use<> {
         note(
             app,
             if draft.deleting {
-                "Delete this macro and its shortcut?"
+                copy::MACRO_DELETE_CONFIRM
             } else {
-                "Steps run in order. Each canvas edit keeps its own undo."
+                copy::MACRO_HINT
             },
         ),
         flex_row((
-            (draft.editing.is_some() && !draft.deleting)
-                .then(|| control("Delete", false, |a| a.edit_macro(|d| d.deleting = true))),
+            (draft.editing.is_some() && !draft.deleting).then(|| {
+                control(common::DELETE, false, |a| {
+                    a.edit_macro(|d| d.deleting = true)
+                })
+            }),
             FlexSpacer::Flex(1.),
-            control("Cancel", false, back),
+            control(common::CANCEL, false, back),
             control(
                 if draft.deleting {
-                    "Confirm delete"
+                    copy::MACRO_CONFIRM_DELETE
                 } else if draft.editing.is_some() {
-                    "Save"
+                    common::SAVE
                 } else {
-                    "Save & bind"
+                    copy::MACRO_SAVE_BIND
                 },
                 true,
                 App::save_macro,

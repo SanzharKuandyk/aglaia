@@ -19,6 +19,7 @@ use crate::{
         self, AlphaLock, Clear, ClipLayer, Cookbook, Finish, Fit, Layouts, Liquify, Mirror,
         QuickActions, Settings, ToggleReference, ValueCheck,
     },
+    text::quick_actions as copy,
 };
 
 use super::super::{
@@ -178,7 +179,7 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
     let trigger = short_key(&app.shortcuts.map.binding(QuickActions).chord);
     let card = flex_col((
         flex_row((
-            label("Quick actions").text_size(12.).color(FG),
+            label(copy::TITLE).text_size(12.).color(FG),
             FlexSpacer::Flex(1.),
             (!trigger.is_empty()).then(|| keycap(trigger, false)),
         ))
@@ -186,33 +187,39 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
         rule(),
         flex_col((
             flex_row((
-                item(app, "Flip view", Mirror, app.editor.canvas.mirrored).flex(1.),
-                item(app, "Alpha lock", AlphaLock, layer.alpha_locked).flex(1.),
+                item(app, copy::FLIP_VIEW, Mirror, app.editor.canvas.mirrored).flex(1.),
+                item(app, copy::ALPHA_LOCK, AlphaLock, layer.alpha_locked).flex(1.),
             ))
             .gap(5.px()),
             flex_row((
-                item(app, "Value check", ValueCheck, app.layer_ui.value_check).flex(1.),
-                item(app, "Liquify", Liquify, session.liquify_draft().is_some()).flex(1.),
+                item(app, copy::VALUE_CHECK, ValueCheck, app.layer_ui.value_check).flex(1.),
+                item(
+                    app,
+                    copy::LIQUIFY,
+                    Liquify,
+                    session.liquify_draft().is_some(),
+                )
+                .flex(1.),
             ))
             .gap(5.px()),
             flex_row((
-                item(app, "Finish", Finish, session.finish_draft().is_some()).flex(1.),
-                item(app, "Clip layer", ClipLayer, layer.clipped).flex(1.),
+                item(app, copy::FINISH, Finish, session.finish_draft().is_some()).flex(1.),
+                item(app, copy::CLIP_LAYER, ClipLayer, layer.clipped).flex(1.),
             ))
             .gap(5.px()),
             flex_row((
-                item(app, "Clear", Clear, false).flex(1.),
-                item(app, "Fit view", Fit, false).flex(1.),
+                item(app, copy::CLEAR, Clear, false).flex(1.),
+                item(app, copy::FIT_VIEW, Fit, false).flex(1.),
             ))
             .gap(5.px()),
             flex_row((
-                item(app, "Reference", ToggleReference, app.reference.visible).flex(1.),
-                item(app, "Cookbook", Cookbook, false).flex(1.),
+                item(app, copy::REFERENCE, ToggleReference, app.reference.visible).flex(1.),
+                item(app, copy::COOKBOOK, Cookbook, false).flex(1.),
             ))
             .gap(5.px()),
             flex_row((
-                item(app, "Layout", Layouts, false).flex(1.),
-                item(app, "Settings", Settings, false).flex(1.),
+                item(app, copy::LAYOUT, Layouts, false).flex(1.),
+                item(app, copy::SETTINGS, Settings, false).flex(1.),
             ))
             .gap(5.px()),
         ))
