@@ -340,13 +340,31 @@ impl App {
                         self.dispatch(command);
                     }
                     true
-                } else {
-                    if !e.repeat && self.shortcuts.map.pending(&sequence) {
-                        self.shortcuts.prefix = sequence;
-                        true
-                    } else {
-                        pending
+                } else if !e.repeat && self.shortcuts.map.pending(&sequence) {
+                    self.shortcuts.prefix = sequence;
+                    true
+                } else if !pending
+                    && self.page == Page::Training
+                    && self.practice.is_some()
+                    && !e.repeat
+                    && !e.modifiers.ctrl()
+                    && !e.modifiers.alt()
+                    && !e.modifiers.meta()
+                {
+                    // Fallback training shortcuts only when unbound in the user's keymap.
+                    match &e.key {
+                        Key::Named(NamedKey::Enter) => {
+                            self.advance_practice();
+                            true
+                        }
+                        Key::Character(ch) if ch.eq_ignore_ascii_case("n") => {
+                            self.reroll_practice();
+                            true
+                        }
+                        _ => false,
                     }
+                } else {
+                    pending
                 }
             }
             _ => false,

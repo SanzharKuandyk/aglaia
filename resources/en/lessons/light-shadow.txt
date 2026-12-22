@@ -1,6 +1,0 @@
-Light & shadow
-Form, cast shadow and rim
-
-Sketch a sphere and mark a light direction.
-Shade the far side and cast a shadow.
-Lift a thin rim with the eraser.

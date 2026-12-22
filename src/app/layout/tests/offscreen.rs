@@ -74,6 +74,11 @@ fn render_workspace_offscreen() {
             "folders",
             "library",
             "export",
+            "training-hub",
+            "training-sessions",
+            "training-boxes",
+            "training-ref",
+            "training-head",
             "quick-home",
         ] {
             app.overlay = Overlay::None;
@@ -220,6 +225,84 @@ fn render_workspace_offscreen() {
                         .paste_image(super::paste::image())
                         .unwrap();
                     app.reference.install(super::paste::image());
+                }
+                "training-hub" => {
+                    app.practice = None;
+                    app.training_hub_tab = crate::app::training::HubTab::Drills;
+                    app.dispatch(super::Training);
+                }
+                "training-sessions" => {
+                    app.practice = None;
+                    app.training_hub_tab = crate::app::training::HubTab::Sessions;
+                    if app.training_sessions.is_empty() {
+                        let doc = Document::new("Boxes".into(), 320, 228).unwrap();
+                        let thumb = crate::workspace::capture_session_thumb(&doc);
+                        app.training_sessions
+                            .push(crate::workspace::TrainingSessionRecord {
+                                id: "demo-1".into(),
+                                date: "2026-12-22".into(),
+                                drill_id: "boxes".into(),
+                                mode: "copy".into(),
+                                rounds: 5,
+                                marks: 48,
+                                duration_secs: 194,
+                                entries: vec![
+                                    crate::workspace::RoundMeta {
+                                        seed: 0x12AB_44C9,
+                                        has_thumb: true,
+                                    },
+                                    crate::workspace::RoundMeta {
+                                        seed: 0x3344_5566,
+                                        has_thumb: true,
+                                    },
+                                    crate::workspace::RoundMeta {
+                                        seed: 0x7788_99AA,
+                                        has_thumb: true,
+                                    },
+                                ],
+                            });
+                        let mut thumbs = std::collections::BTreeMap::new();
+                        thumbs.insert(0, thumb.clone());
+                        thumbs.insert(1, thumb.clone());
+                        thumbs.insert(2, thumb);
+                        app.training_session_thumbs.insert("demo-1".into(), thumbs);
+                        app.training_thumbs_requested = true;
+                    }
+                    app.dispatch(super::Training);
+                }
+                "training-boxes" => {
+                    app.practice = None;
+                    app.dispatch(super::Training);
+                    app.practice = Some(crate::app::training::Practice::with_seed(
+                        crate::app::training::DrillKind::Boxes,
+                        0x12AB_44C9,
+                    ));
+                    if let Some(p) = &mut app.practice {
+                        p.session.toggle_compare();
+                        p.bump_overlay();
+                    }
+                }
+                "training-ref" => {
+                    app.practice = None;
+                    app.dispatch(super::Training);
+                    app.practice = Some(crate::app::training::Practice::with_seed(
+                        crate::app::training::DrillKind::Boxes,
+                        0x12AB_44C9,
+                    ));
+                    app.overlay = Overlay::PracticeRef;
+                }
+                "training-head" => {
+                    app.practice = None;
+                    app.dispatch(super::Training);
+                    app.practice = Some(crate::app::training::Practice::with_seed(
+                        crate::app::training::DrillKind::HeadLandmarks,
+                        0x004A_91E2,
+                    ));
+                    if let Some(p) = &mut app.practice {
+                        p.sidebar_tab = crate::app::training::SidebarTab::Session;
+                        p.session.set_mode(crate::app::training::DrillMode::Flash);
+                        p.bump_overlay();
+                    }
                 }
                 "quick-home" => {
                     app = App::launch();

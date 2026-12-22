@@ -62,7 +62,7 @@ use chrome_memo::chrome_memo;
 pub(super) use cookbook::CookbookSection;
 pub(super) use cookbook::CookbookState;
 pub(super) use frame::FrameForm;
-use icons::{Icon, icon};
+use icons::{Icon, icon, tinted};
 pub(super) use layer_drag::LayerDrag;
 pub(super) use palette::{
     accent, bar_bg, base_bg, floating_bg, hairline, panel_bg, raised_bg, recessed_bg, selected_bg,
@@ -271,6 +271,7 @@ fn overlay_click_outside_dismissible(app: &App) -> bool {
         | Overlay::Cookbook(_)
         | Overlay::Timelapse(_)
         | Overlay::Reference
+        | Overlay::PracticeRef
         | Overlay::Library
         | Overlay::New
         | Overlay::Resize
@@ -308,6 +309,10 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
             .practice
             .as_ref()
             .map(|p| training::save(app, p).boxed()),
+        Overlay::PracticeRef => app
+            .practice
+            .as_ref()
+            .map(|p| training::reference_modal(app, p).boxed()),
         Overlay::Tablet => Some(tablet::content(app).boxed()),
         Overlay::Colors => Some(mixer::content(app).boxed()),
         Overlay::Reference => Some(super::reference::dialog_view(app).boxed()),

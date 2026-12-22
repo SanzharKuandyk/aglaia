@@ -50,6 +50,7 @@ impl CanvasView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn content(
         editor: &EditorScreen,
         touch: TouchMode,
@@ -58,6 +59,7 @@ impl CanvasView {
         blend_preview: Option<Blend>,
         value_check: bool,
         size_preview: bool,
+        overlay_epoch: u64,
     ) -> impl WidgetView<App> + use<> {
         let radius =
             f64::from(editor.session.tool_diameter()) * editor.canvas.viewport.zoom() * 0.5;
@@ -181,6 +183,7 @@ impl CanvasView {
             object,
             blend_preview,
             value_check,
+            overlay_epoch,
             live.then_some(editor.canvas.scene_builds),
         );
         resize_observer(
@@ -193,8 +196,16 @@ impl CanvasView {
                     canvas(|app: &mut App, ctx, scene, size| {
                         let prefs = app.display.current;
                         let blend_preview = app.layer_ui.blend_preview;
-                        let value_check =
-                            app.layer_ui.value_check && app.page == crate::app::Page::Canvas;
+                        let value_check = match app.page {
+                            crate::app::Page::Canvas => app.layer_ui.value_check,
+                            crate::app::Page::Training => {
+                                app.practice.as_ref().is_some_and(|p| p.value_check)
+                            }
+                            _ => false,
+                        };
+                        let training_overlay = (app.page == crate::app::Page::Training)
+                            .then(|| app.practice.as_ref().and_then(|p| p.canvas_overlay()))
+                            .flatten();
                         let editor = app.drawing_editor();
                         editor.canvas.scene_builds += 1;
                         if let Gesture::Image(drag) = &editor.gesture {
@@ -217,6 +228,15 @@ impl CanvasView {
                         let transform = editor.canvas.transform();
                         let scale = editor.canvas.viewport.zoom();
                         painter.push_fill_clip(size.to_rect());
+                        if let Some(overlay) = training_overlay {
+                            overlay.paint(
+                                &mut painter,
+                                editor.session.document.frame_rect(),
+                                transform,
+                                scale,
+                                prefs.scheme.palette(),
+                            );
+                        }
                         if let Some(path) = editor.outline() {
                             let color = if prefs.light_selection {
                                 Color::WHITE

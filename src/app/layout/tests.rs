@@ -27,7 +27,7 @@ use crate::{
     app::{
         TouchMode,
         root::AppRootView,
-        training::{LESSONS, Practice},
+        training::{DrillKind, Practice},
     },
     brush::{Brush, Category},
     config::EditorConfig,
@@ -423,9 +423,10 @@ fn exercise_ui(timed: bool) {
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
             }
             if command == Training {
-                app.practice = Some(Practice::new(&LESSONS[1]));
+                app.practice = Some(Practice::with_seed(DrillKind::Boxes, 99));
                 for overlay in [
                     Overlay::None,
+                    Overlay::PracticeRef,
                     Overlay::ReviewPractice,
                     Overlay::SavePractice,
                 ] {
@@ -433,6 +434,13 @@ fn exercise_ui(timed: bool) {
                     pump(&mut root, &mut app);
                     inspect(root.get_subwindow_root(0), bounds, &mut controls);
                 }
+                if let Some(p) = &mut app.practice {
+                    p.sidebar_tab = crate::app::training::SidebarTab::Session;
+                }
+                app.overlay = Overlay::None;
+                pump(&mut root, &mut app);
+                inspect(root.get_subwindow_root(0), bounds, &mut controls);
+                app.practice = None;
             }
             if command == Brushes {
                 let samples = controls

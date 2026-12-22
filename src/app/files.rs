@@ -26,6 +26,9 @@ impl App {
             | Request::WriteTools(_)
             | Request::WriteTablet(_)
             | Request::WriteActivity(_)
+            | Request::SaveTrainingSession(..)
+            | Request::DeleteTrainingSession(_)
+            | Request::LoadTrainingSessionThumbs(_)
             | Request::WriteBrushes(_)
             | Request::WriteKeys(_) => {
                 unreachable!("preferences have an independent completion")
@@ -122,6 +125,10 @@ impl App {
                 | Reply::TabletWritten(_)
                 | Reply::ActivityLoaded(_)
                 | Reply::ActivityWritten(_)
+                | Reply::TrainingSessionsLoaded(_)
+                | Reply::TrainingSessionThumbsLoaded(_)
+                | Reply::TrainingSessionSaved { .. }
+                | Reply::TrainingSessionDeleted { .. }
                 | Reply::BrushesLoaded(_)
                 | Reply::BrushesWritten(_)
                 | Reply::KeysLoaded(_)
@@ -180,6 +187,59 @@ impl App {
             }
             Reply::ActivityLoaded(result) => self.activity_loaded(result),
             Reply::ActivityWritten(result) => self.activity_written(result),
+            Reply::TrainingSessionsLoaded(result) => match result {
+                Ok(mut loaded) => {
+                    for local in &self.training_sessions {
+                        loaded.retain(|r| r.id != local.id);
+                    }
+                    self.training_sessions.extend(loaded);
+                    if self.page == Page::Training
+                        && self.practice.is_none()
+                        && self.training_hub_tab == super::training::HubTab::Sessions
+                    {
+                        self.training_thumbs_requested = false;
+                        self.request_training_thumbs();
+                    }
+                }
+                Err(_) => self.notice = crate::text::training::NOTICE_SESSIONS_LOAD_FAILED.into(),
+            },
+            Reply::TrainingSessionThumbsLoaded(entries) => {
+                // Ignore stale results if user already left the Sessions tab.
+                if self.page == Page::Training
+                    && self.practice.is_none()
+                    && self.training_hub_tab == super::training::HubTab::Sessions
+                {
+                    for (id, thumbs) in entries {
+                        let map = self.training_session_thumbs.entry(id).or_default();
+                        for (idx, thumb) in thumbs {
+                            map.insert(idx, thumb);
+                        }
+                    }
+                }
+            }
+            Reply::TrainingSessionSaved { id, result } => {
+                if result.is_err() {
+                    self.training_sessions.retain(|r| r.id != id);
+                    self.training_session_thumbs.remove(&id);
+                    if let Some(p) = &mut self.practice
+                        && p.saved_session_id.as_deref() == Some(id.as_str())
+                    {
+                        p.saved_session_id = None;
+                    }
+                    self.notice = crate::text::training::NOTICE_SESSION_FAILED.into();
+                }
+            }
+            Reply::TrainingSessionDeleted { id, result } => {
+                if result.is_err() {
+                    self.notice = crate::text::training::NOTICE_SESSION_FAILED.into();
+                } else {
+                    self.training_sessions.retain(|r| r.id != id);
+                    self.training_session_thumbs.remove(&id);
+                }
+                if self.training_deleting_id.as_deref() == Some(id.as_str()) {
+                    self.training_deleting_id = None;
+                }
+            }
             Reply::BrushesLoaded(result) => match result {
                 Ok(text) => {
                     if let Some(shelf) = Shelf::decode(&text) {
@@ -315,7 +375,7 @@ impl App {
                 if matches!(self.overlay, Overlay::SavePractice) {
                     self.overlay = Overlay::None
                 }
-                self.notice = "Practice copy saved in Private / Training".into();
+                self.notice = crate::text::training::NOTICE_SAVED.into();
             }
             Reply::Saved(_, location, _) if location.template() => {
                 self.notice = "Template saved. The current project is unchanged.".into()
@@ -392,6 +452,7 @@ impl App {
             Intent::Close => self.close_with_tools(),
             Intent::InstallUpdate => self.launch_staged_update(),
             Intent::Overwrite => self.save(SaveMode::Replace),
+            Intent::PromotePractice => self.promote_practice_to_canvas(),
         }
     }
 

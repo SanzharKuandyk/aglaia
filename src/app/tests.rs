@@ -390,7 +390,9 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     let (tx, mut rx) = xilem::tokio::sync::mpsc::unbounded_channel();
     app.io.jobs = Some(tx);
     app.dispatch(Training);
-    app.practice = Some(training::Practice::new(&training::LESSONS[0]));
+    let mut practice = training::Practice::with_seed(training::DrillKind::Boxes, 42);
+    practice.session.set_sprint_total(Some(3));
+    app.practice = Some(practice);
     let editor = app.drawing_editor();
     editor
         .session
@@ -407,7 +409,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
             point,
             pressure: 1.,
         });
-        app.next_task();
+        app.advance_practice();
     }
     assert!(matches!(app.overlay, Overlay::ReviewPractice));
     assert_eq!(app.activity.days.values().next(), Some(&[0, 3]));
@@ -417,6 +419,18 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     assert_eq!(app.editor.session.revision(), project_revision);
     assert_eq!(app.editor.session.document.tile_count(), 0);
     app.dispatch(Training);
+    // Round 3 stays intact on sprint completion; add two strokes then undo one.
+    for i in 0..2 {
+        let pt = point + (0., 30. * i as f64);
+        app.pointer(Pressed {
+            point: pt,
+            pressure: 1.,
+        });
+        app.pointer(Released {
+            point: pt,
+            pressure: 1.,
+        });
+    }
     app.dispatch(Undo);
     assert_eq!(app.drawing_editor().session.past().len(), 2);
     app.dispatch(Save);

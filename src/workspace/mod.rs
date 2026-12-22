@@ -25,6 +25,7 @@ mod picker;
 mod preview;
 mod psd;
 mod reference;
+mod sessions;
 pub mod updates;
 
 pub use catalog::Catalog;
@@ -32,6 +33,10 @@ pub use export::ExportFormat;
 pub use location::Location;
 pub use picker::{Picker, Purpose};
 pub use preview::ProjectPreview;
+pub use sessions::{
+    MAX_SESSION_THUMBS, RoundMeta, SessionThumb, TrainingSessionRecord, capture_session_thumb,
+    load_training_sessions,
+};
 pub use updates::{ReleaseInfo, StagedUpdate, UpdateCheck};
 
 pub enum Request {
@@ -45,6 +50,9 @@ pub enum Request {
     WriteLayouts(String),
     WriteTablet(String),
     WriteActivity(String),
+    SaveTrainingSession(TrainingSessionRecord, Vec<(usize, SessionThumb)>),
+    DeleteTrainingSession(String),
+    LoadTrainingSessionThumbs(Vec<String>),
     WriteKeys(String),
     WriteBrushes(String),
     PasteLayer,
@@ -95,6 +103,16 @@ pub enum Reply {
     TabletWritten(io::Result<()>),
     ActivityLoaded(io::Result<String>),
     ActivityWritten(io::Result<()>),
+    TrainingSessionsLoaded(io::Result<Vec<TrainingSessionRecord>>),
+    TrainingSessionThumbsLoaded(Vec<(String, Vec<(usize, SessionThumb)>)>),
+    TrainingSessionSaved {
+        id: String,
+        result: io::Result<()>,
+    },
+    TrainingSessionDeleted {
+        id: String,
+        result: io::Result<()>,
+    },
     BrushesLoaded(io::Result<String>),
     BrushesWritten(io::Result<()>),
     Pasted(Result<ImageData, String>),
@@ -165,6 +183,7 @@ impl Request {
                 | Self::Reference(_)
                 | Self::Browse(_)
                 | Self::ListFolders(_)
+                | Self::LoadTrainingSessionThumbs(_)
                 | Self::CheckUpdate { .. }
                 | Self::DownloadUpdate(_)
         )
@@ -217,6 +236,18 @@ impl Request {
             Self::WriteActivity(text) => {
                 Ok(Reply::ActivityWritten(store_text("activity.v1", &text)))
             }
+            Self::SaveTrainingSession(record, thumbs) => {
+                let id = record.id.clone();
+                let result = sessions::save_training_session(&record, &thumbs);
+                Ok(Reply::TrainingSessionSaved { id, result })
+            }
+            Self::DeleteTrainingSession(id) => {
+                let result = sessions::delete_training_session(&id);
+                Ok(Reply::TrainingSessionDeleted { id, result })
+            }
+            Self::LoadTrainingSessionThumbs(ids) => Ok(Reply::TrainingSessionThumbsLoaded(
+                sessions::load_training_session_thumbs(&ids),
+            )),
             Self::WriteBrushes(text) => Ok(Reply::BrushesWritten(store_text("brushes.v1", &text))),
             Self::WriteKeys(text) => Ok(Reply::KeysWritten(store_text("shortcuts.txt", &text))),
             Self::Open(location) => {

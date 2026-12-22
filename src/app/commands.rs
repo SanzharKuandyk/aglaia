@@ -151,6 +151,7 @@ impl App {
                 }
             }
             Settings => {
+                self.release_training_thumbs();
                 self.flush_activity(false);
                 if self.page != Page::Settings {
                     self.previous_page = self.page;
@@ -160,16 +161,25 @@ impl App {
             Training => {
                 self.page = Page::Training;
                 self.io.home_preview = false;
+                if self.practice.is_none()
+                    && self.training_hub_tab == super::training::HubTab::Sessions
+                {
+                    self.request_training_thumbs();
+                }
                 self.flush_activity(false);
             }
             Home => {
+                self.release_training_thumbs();
                 self.activity.enter_home();
                 self.flush_activity(false);
                 self.io.home_preview = false;
                 self.collection.reset_view();
                 self.page = Page::Home;
             }
-            Canvas => self.page = Page::Canvas,
+            Canvas => {
+                self.release_training_thumbs();
+                self.page = Page::Canvas;
+            }
             Export if self.io.pending.is_none() => {
                 let purpose = match self.io.export_format {
                     ExportFormat::Png => Purpose::ExportPng,

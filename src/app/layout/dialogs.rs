@@ -464,6 +464,11 @@ pub(super) fn confirm(app: &App, intent: Intent) -> impl WidgetView<App> + use<>
             "Unsaved changes to this canvas will be lost.",
             "Open draft",
         ),
+        Intent::PromotePractice => (
+            crate::text::training::CONFIRM_PROMOTE_TITLE,
+            crate::text::training::CONFIRM_PROMOTE_DETAIL,
+            crate::text::training::CONFIRM_PROMOTE_ACTION,
+        ),
     };
     let discard = action(
         caption,

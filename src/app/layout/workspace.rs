@@ -95,6 +95,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 app.layer_ui.blend_preview,
                 app.layer_ui.value_check,
                 app.brushes.size_preview,
+                0,
             ),
             reference,
             brushes,

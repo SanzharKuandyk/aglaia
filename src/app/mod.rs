@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, HashMap},
     io::Error,
     iter,
     sync::{
@@ -81,6 +82,7 @@ enum Intent {
     Close,
     InstallUpdate,
     Overwrite,
+    PromotePractice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +104,7 @@ enum Overlay {
     Studio(Brush),
     ReviewPractice,
     SavePractice,
+    PracticeRef,
     Timeline,
     ClearRecording,
     Timelapse(Box<timelapse::Preview>),
@@ -133,6 +136,14 @@ pub struct App {
     running: bool,
     window: WindowId,
     practice: Option<Practice>,
+    training_category: Option<training::DrillCategory>,
+    training_hub_tab: training::HubTab,
+    /// Metadata-only list of saved training sessions (zero decoded pixels).
+    training_sessions: Vec<workspace::TrainingSessionRecord>,
+    /// Lazy-loaded thumbnails present strictly while viewing `HubTab::Sessions`.
+    training_session_thumbs: HashMap<String, BTreeMap<usize, workspace::SessionThumb>>,
+    training_thumbs_requested: bool,
+    training_deleting_id: Option<String>,
     editor: EditorScreen,
     config: EditorConfig,
     page: Page,
@@ -189,6 +200,12 @@ impl App {
             running: true,
             window: WindowId::next(),
             practice: None,
+            training_category: None,
+            training_hub_tab: training::HubTab::Drills,
+            training_sessions: Vec::new(),
+            training_session_thumbs: HashMap::new(),
+            training_thumbs_requested: false,
+            training_deleting_id: None,
             editor,
             config: EditorConfig::default(),
             page: Page::Canvas,
@@ -282,6 +299,10 @@ impl App {
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Could not load activity")));
                     let _ = proxy.message(Reply::ActivityLoaded(activity));
+                    let sessions = spawn_blocking(workspace::load_training_sessions)
+                        .await
+                        .unwrap_or_else(|_| Err(Error::other("Could not load training sessions")));
+                    let _ = proxy.message(Reply::TrainingSessionsLoaded(sessions));
                     let catalog = spawn_blocking(Catalog::load)
                         .await
                         .unwrap_or_else(|_| Err(Error::other("Cannot load Home library")));
