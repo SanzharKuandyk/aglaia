@@ -131,6 +131,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aglaia"
+version = "0.4.2"
+dependencies = [
+ "clipboard-win",
+ "jiff",
+ "masonry_imaging",
+ "masonry_winit",
+ "png",
+ "understory_view2d",
+ "uuid",
+ "windows-sys 0.52.0",
+ "xilem",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1411,21 +1426,6 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
-]
-
-[[package]]
-name = "aglaia"
-version = "0.4.1"
-dependencies = [
- "clipboard-win",
- "jiff",
- "masonry_imaging",
- "masonry_winit",
- "png",
- "understory_view2d",
- "uuid",
- "windows-sys 0.52.0",
- "xilem",
 ]
 
 [[package]]
