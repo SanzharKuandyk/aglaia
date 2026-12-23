@@ -21,6 +21,16 @@ pub enum AppEvents {
     FocusChanged(bool),
 }
 
+impl AppEvents {
+    pub(crate) fn from_text_event(event: &TextEvent) -> Option<Self> {
+        match event {
+            TextEvent::Keyboard(event) => Some(Self::KeyboardEvent(event.clone())),
+            TextEvent::WindowFocusChange(changed) => Some(Self::FocusChanged(*changed)),
+            _ => None,
+        }
+    }
+}
+
 pub struct AppRoot {
     child: WidgetPod<dyn Widget>,
     canvas_keys: bool,
@@ -32,6 +42,10 @@ impl AppRoot {
             child: child.erased().to_pod(),
             canvas_keys,
         }
+    }
+
+    pub(crate) fn canvas_keys(&self) -> bool {
+        self.canvas_keys
     }
 
     fn child_mut<'a>(root: &'a mut WidgetMut<'_, Self>) -> WidgetMut<'a, dyn Widget> {
@@ -52,23 +66,25 @@ impl Widget for AppRoot {
         event: &TextEvent,
     ) {
         match event {
-            TextEvent::Keyboard(event) => {
+            TextEvent::Keyboard(key) => {
                 use xilem::masonry::core::keyboard::{Key, NamedKey};
-                if self.canvas_keys && event.state.is_down() {
-                    if event.key == Key::Named(NamedKey::Tab) {
+                if self.canvas_keys && key.state.is_down() {
+                    if key.key == Key::Named(NamedKey::Tab) {
                         ctx.set_handled();
                     }
                     // A focused button would also activate on the space bar's key-up.
-                    if matches!(&event.key,Key::Character(key) if key==" ")
-                        && ctx.has_focus_target()
-                    {
+                    if matches!(&key.key, Key::Character(c) if c == " ") && ctx.has_focus_target() {
                         ctx.resign_focus();
                     }
                 }
-                ctx.submit_action::<Self::Action>(AppEvents::KeyboardEvent(event.clone()));
+                if let Some(action) = AppEvents::from_text_event(event) {
+                    ctx.submit_action::<Self::Action>(action);
+                }
             }
-            TextEvent::WindowFocusChange(changed) => {
-                ctx.submit_action::<Self::Action>(AppEvents::FocusChanged(*changed));
+            TextEvent::WindowFocusChange(_) => {
+                if let Some(action) = AppEvents::from_text_event(event) {
+                    ctx.submit_action::<Self::Action>(action);
+                }
             }
             _ => {}
         }

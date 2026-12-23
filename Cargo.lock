@@ -135,8 +135,8 @@ name = "aglaia"
 version = "0.4.2"
 dependencies = [
  "clipboard-win",
+ "imaging_vello",
  "jiff",
- "masonry_imaging",
  "masonry_winit",
  "png",
  "understory_view2d",
@@ -636,6 +636,9 @@ name = "color"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "color_quant"
@@ -881,6 +884,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b5343afd4a8365a643ac588dab4cf234a190c7f6c88c9f6dd6ffe00837661b7"
 
 [[package]]
+name = "etagere"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "482e9b9608874cd691324c61fcc7cc796cf3f7d309b4a6ba4291e240e158fc6f"
+dependencies = [
+ "euclid",
+]
+
+[[package]]
 name = "euclid"
 version = "0.22.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -922,6 +934,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "fearless_simd"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
+
+[[package]]
+name = "fearless_simd_macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e91d94c6885390b81782d7ee60fd6583b33907333a8b340de25ccf468353315"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -999,7 +1028,7 @@ dependencies = [
  "objc2-core-text",
  "objc2-foundation 0.3.2",
  "parlance",
- "read-fonts",
+ "read-fonts 0.41.0",
  "roxmltree 0.21.2",
  "smallvec",
  "windows",
@@ -1143,6 +1172,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "glifo"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f12d45bbb0eaf85805a439703c636124b4e70d7a5b5ca97affac0171189c603"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "hashbrown 0.17.1",
+ "log",
+ "peniko",
+ "png",
+ "skrifa 0.50.0",
+ "smallvec",
+ "vello_common",
+]
+
+[[package]]
 name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1207,7 +1253,7 @@ checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.41.0",
  "smallvec",
 ]
 
@@ -1390,19 +1436,23 @@ checksum = "09e54e57b4c48b40f7aec75635392b12b3421fa26fe8b4332e63138ed278459c"
 
 [[package]]
 name = "imaging"
-version = "0.0.1"
-source = "git+https://github.com/forest-rs/imaging.git?rev=f3f932a8a0e233f5ab52863041b8a3d6cff9255b#f3f932a8a0e233f5ab52863041b8a3d6cff9255b"
+version = "0.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd4747826e4bc4d6c74c2a141ed4bbf223189ba10aef325a9e7979f94adf284"
 dependencies = [
  "kurbo",
  "peniko",
+ "skrifa 0.50.0",
 ]
 
 [[package]]
 name = "imaging_vello"
-version = "0.0.2"
-source = "git+https://github.com/forest-rs/imaging.git?rev=f3f932a8a0e233f5ab52863041b8a3d6cff9255b#f3f932a8a0e233f5ab52863041b8a3d6cff9255b"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3eebb265e16fc89a7728ece3569867d491bea60f1c57d0de7c772f5951a34de4"
 dependencies = [
  "imaging",
+ "imaging_vello_cpu",
  "imaging_wgpu",
  "kurbo",
  "peniko",
@@ -1410,9 +1460,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "imaging_vello_cpu"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a64a12ceb5931831d6b4967c4a6533216e6549e42d7d72f0edaaf65073c6e72"
+dependencies = [
+ "glifo",
+ "imaging",
+ "kurbo",
+ "peniko",
+ "vello_common",
+ "vello_cpu",
+]
+
+[[package]]
 name = "imaging_wgpu"
-version = "0.0.2"
-source = "git+https://github.com/forest-rs/imaging.git?rev=f3f932a8a0e233f5ab52863041b8a3d6cff9255b#f3f932a8a0e233f5ab52863041b8a3d6cff9255b"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f89d26670625493e8c5b64297b536d4f74fc0a290f6520520807eaa30335a88"
 dependencies = [
  "imaging",
  "wgpu",
@@ -1641,7 +1706,7 @@ dependencies = [
 [[package]]
 name = "linebender_include_doc_path"
 version = "0.1.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1694,8 +1759,8 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "masonry"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.5.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "accesskit",
  "linebender_include_doc_path",
@@ -1708,8 +1773,8 @@ dependencies = [
 
 [[package]]
 name = "masonry_core"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.5.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "accesskit",
  "anymap3",
@@ -1721,7 +1786,7 @@ dependencies = [
  "kurbo",
  "parley",
  "peniko",
- "skrifa",
+ "skrifa 0.44.0",
  "smallvec",
  "time",
  "tracing",
@@ -1731,31 +1796,21 @@ dependencies = [
  "tracing_android_trace",
  "tree_arena",
  "ui-events",
+ "understory_timing",
  "web-time",
 ]
 
 [[package]]
-name = "masonry_imaging"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
-dependencies = [
- "imaging",
- "imaging_vello",
- "imaging_wgpu",
- "kurbo",
- "peniko",
- "wgpu",
-]
-
-[[package]]
 name = "masonry_winit"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.5.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "accesskit_winit",
  "copypasta",
+ "imaging",
+ "imaging_vello",
+ "imaging_wgpu",
  "masonry_core",
- "masonry_imaging",
  "pollster",
  "tracing",
  "ui-events-winit",
@@ -2361,7 +2416,7 @@ dependencies = [
  "parlance",
  "parley_data",
  "parley_emoji",
- "skrifa",
+ "skrifa 0.44.0",
 ]
 
 [[package]]
@@ -2370,6 +2425,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "839c8299360d2e998bdb106dc0a6cd71dcc5f4df51df1b620361bf50e283cca6"
 dependencies = [
+ "bytemuck",
  "color",
  "kurbo",
  "linebender_resource_handle",
@@ -2653,6 +2709,20 @@ dependencies = [
  "bytemuck",
  "font-types",
  "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "font-types",
+ "once_cell",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -2961,7 +3031,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -3471,8 +3554,8 @@ dependencies = [
 
 [[package]]
 name = "tree_arena"
-version = "0.2.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.3.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "hashbrown 0.17.1",
 ]
@@ -3518,6 +3601,12 @@ dependencies = [
  "web-time",
  "winit",
 ]
+
+[[package]]
+name = "understory_timing"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd51bfaa2fed0422a43d7a29fcd928356376740422ac07191604039cfa3be4cd"
 
 [[package]]
 name = "understory_view2d"
@@ -3651,16 +3740,16 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vello"
-version = "0.11.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913abde56cab6131b62c0cc69b1a93b671d3c34b3097beb3714fd1dc93be8115"
+checksum = "84afccdc4b167bcaceb71833070c7429d6903773bab2d05735506efdff77152d"
 dependencies = [
  "bytemuck",
  "futures-intrusive",
  "log",
  "peniko",
  "png",
- "skrifa",
+ "skrifa 0.50.0",
  "static_assertions",
  "thiserror 2.0.21",
  "vello_encoding",
@@ -3669,23 +3758,57 @@ dependencies = [
 ]
 
 [[package]]
-name = "vello_encoding"
-version = "0.11.0"
+name = "vello_common"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1fb9548d2b46b0f79137b5b1d208ecbd76d432f74e7a2ba838615d117f11532"
+checksum = "174bb29766b3db7ed643b6355331752d1efc22c196f809120a963dd9d4ec0764"
+dependencies = [
+ "bytemuck",
+ "etagere",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "guillotiere",
+ "log",
+ "peniko",
+ "png",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ae9fbd409e3130cedb84ba0ffbd473e41d2031698520faa053bcafd2bfe4fe5"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "glifo",
+ "hashbrown 0.17.1",
+ "png",
+ "vello_common",
+]
+
+[[package]]
+name = "vello_encoding"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab70f080aabe06f8cba8283491fff132e0d1c5aede9f2d7e8b2d40c9c4a5f6fb"
 dependencies = [
  "bytemuck",
  "guillotiere",
+ "hashbrown 0.17.1",
  "peniko",
- "skrifa",
+ "skrifa 0.50.0",
  "smallvec",
 ]
 
 [[package]]
 name = "vello_shaders"
-version = "0.11.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e653222cee49f2571729c3e4b0fa99bc4f826c6bb9487dbb88b825d552b3a27"
+checksum = "8fdaff6a2d0c6649be17a2a454ad38323f5e733c7c9a8ec43f857232d5cd6df8"
 dependencies = [
  "bytemuck",
  "log",
@@ -4447,9 +4570,10 @@ checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
 
 [[package]]
 name = "xilem"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.5.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
+ "imaging_vello",
  "masonry",
  "masonry_winit",
  "tokio",
@@ -4461,8 +4585,8 @@ dependencies = [
 
 [[package]]
 name = "xilem_core"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.5.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "anymore",
  "hashbrown 0.17.1",
@@ -4471,8 +4595,8 @@ dependencies = [
 
 [[package]]
 name = "xilem_masonry"
-version = "0.4.0"
-source = "git+https://github.com/linebender/xilem?branch=main#f554cd305669c20e6ca76cf8467f1f12f3c370c6"
+version = "0.5.0"
+source = "git+https://github.com/linebender/xilem?rev=dfaf9bab1e8183985c7b79faa23c9c475225ea20#dfaf9bab1e8183985c7b79faa23c9c475225ea20"
 dependencies = [
  "masonry",
  "smallvec",

@@ -657,12 +657,13 @@ fn middle_button_pans_without_ink_then_restores_eraser() {
         root.handle_pointer_event(event);
         pump(&mut root, &mut app, true);
         if edge == Some(true) {
-            assert_eq!(root.cursor_icon(), CursorIcon::Grabbing);
+            assert_eq!(root.cursor_icon(), Some(CursorIcon::Grabbing));
         }
     }
     assert!(before.distance(app.editor.canvas.document_point(center + delta)) < 1e-6);
     assert_eq!(app.editor.tool(), Tool::Eraser);
-    assert_eq!(root.cursor_icon(), CursorIcon::Crosshair);
+    // Hovering with the active eraser ring hides the OS cursor.
+    assert_eq!(root.cursor_icon(), None);
     assert!(!app.editor.busy() && !app.dirty());
 }
 
@@ -677,7 +678,7 @@ fn image_handle_hover_tracks_camera_without_app_rebuild() {
     // A newly pasted image stays unfocused until the artist selects or focuses it.
     replay::hover(&mut root, (area.center().to_vec2() * 1.5).to_point());
     assert_eq!(pump(&mut root, &mut app, false), 0);
-    assert_eq!(root.cursor_icon(), CursorIcon::Default);
+    assert_eq!(root.cursor_icon(), Some(CursorIcon::Default));
     app.editor.focus_image(true);
     for mirrored in [false, true] {
         app.editor.canvas.mirrored = mirrored;
@@ -698,7 +699,7 @@ fn image_handle_hover_tracks_camera_without_app_rebuild() {
         ] {
             replay::hover(&mut root, (pos.to_vec2() * 1.5).to_point());
             assert_eq!(pump(&mut root, &mut app, false), 0);
-            assert_eq!(root.cursor_icon(), icon, "hover at {pos:?}");
+            assert_eq!(root.cursor_icon(), Some(icon), "hover at {pos:?}");
         }
     }
 }

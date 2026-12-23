@@ -26,7 +26,7 @@ use xilem::{
 use crate::{
     app::{
         TouchMode,
-        root::AppRootView,
+        root::{AppEvents, AppRootView},
         training::{DrillKind, Practice},
     },
     brush::{Brush, Category},
@@ -180,13 +180,25 @@ fn mount(
     let mut ctx = ViewCtx::new(Arc::new(Local), runtime);
     let mut view = AppRootView(content(app), App::event);
     let (pod, mut state) = view.build(&mut ctx, app);
+    enum RootSignal {
+        Action(
+            xilem::masonry::core::ErasedAction,
+            xilem::masonry::core::WidgetId,
+        ),
+        UnhandledText(TextEvent),
+    }
+
     let (tx, rx) = mpsc::channel();
-    let mut root = RenderRoot::new(
+    let root = RenderRoot::new(
         pod.new_widget,
-        move |sig| {
-            if let RenderRootSignal::Action(action, id) = sig {
-                tx.send((action, id)).unwrap();
+        move |sig| match sig {
+            RenderRootSignal::Action(action, id) => {
+                tx.send(RootSignal::Action(action, id)).unwrap();
             }
+            RenderRootSignal::UnhandledTextEvent(event) => {
+                tx.send(RootSignal::UnhandledText(event)).unwrap();
+            }
+            _ => {}
         },
         RenderRootOptions {
             default_properties: Arc::new(super::theme()),
@@ -197,12 +209,20 @@ fn mount(
             test_font: None,
         },
     );
-    root.set_focus_fallback(Some(root.get_subwindow_root(0).id()));
     let pump = move |root: &mut RenderRoot, app: &mut App, force: bool| {
         let mut rebuilds = 0;
         for pass in 0..12 {
             let mut rebuild = force && pass == 0;
-            while let Ok((action, id)) = rx.try_recv() {
+            while let Ok(signal) = rx.try_recv() {
+                let (action, id) = match signal {
+                    RootSignal::Action(action, id) => (action, id),
+                    RootSignal::UnhandledText(event) => {
+                        let Some(action) = AppEvents::from_text_event(&event) else {
+                            continue;
+                        };
+                        (Box::new(action) as _, root.get_subwindow_root(0).id())
+                    }
+                };
                 if !root.has_widget(id) {
                     continue;
                 }

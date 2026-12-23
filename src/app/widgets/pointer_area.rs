@@ -243,30 +243,29 @@ impl PointerArea {
             .and(self.cursor_at.get())
     }
 
-    /// True while hovering or painting on the canvas with an active brush/eraser
-    /// circle so the window can hide the redundant OS crosshair underneath it.
-    pub(crate) fn hides_system_cursor(&self) -> bool {
-        self.cursor.is_some_and(PointerCursor::has_footprint) && self.cursor_at.get().is_some()
-    }
-
-    fn cursor_icon(&self) -> CursorIcon {
+    /// Returns `None` while hovering or painting on the canvas with an active
+    /// brush/eraser circle so Masonry hides the redundant OS crosshair.
+    fn cursor_icon(&self) -> Option<CursorIcon> {
+        if self.cursor.is_some_and(PointerCursor::has_footprint) && self.cursor_at.get().is_some() {
+            return None;
+        }
         if let (Some(PointerCursor::Transform(handles)), Some(at)) =
             (self.cursor, self.cursor_at.get())
         {
-            return handles.cursor(at);
+            return Some(handles.cursor(at));
         }
         if let (Some(PointerCursor::Selection(bounds)), Some(at)) =
             (self.cursor, self.cursor_at.get())
         {
-            return if bounds.contains(at) {
+            return Some(if bounds.contains(at) {
                 CursorIcon::Move
             } else {
                 CursorIcon::Crosshair
-            };
+            });
         }
-        self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
+        Some(self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
             cursor.icon(self.contact.is_some())
-        })
+        }))
     }
 
     // The contact keeps its original identity so motion and release still
@@ -421,7 +420,7 @@ impl Widget for PointerArea {
     where
         Self: Sized;
 
-    fn get_cursor(&self, ctx: &QueryCtx<'_>, position: Point) -> CursorIcon {
+    fn get_cursor(&self, ctx: &QueryCtx<'_>, position: Point) -> Option<CursorIcon> {
         // Dismissing a modal retargets hover without a mouse move. Masonry
         // queries the cursor with the current window point on that same pass.
         if self.pointer_hover && self.cursor.is_some() && ctx.is_hovered() {

@@ -4,7 +4,6 @@ use std::{
     sync::Arc,
 };
 
-use masonry_imaging::{ImageRenderer, Layer, PreparedFrame, image_render::new_headless_renderer};
 use png::{ColorType, Encoder};
 use xilem::{
     dpi::PhysicalSize,
@@ -15,6 +14,7 @@ use xilem::{
 
 use crate::config::Command::{Opacity, Preset, QuickKeys, ShadowLayer};
 use crate::document::Document;
+use crate::render::tests::{new_headless_renderer, render_frame};
 
 use super::{
     App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Settings, Studio, Tablet, drag,
@@ -25,7 +25,7 @@ use super::{
 #[ignore = "requires a GPU adapter and writes PNGs under target/insomnia-ui"]
 fn render_workspace_offscreen() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
-    let mut renderer = new_headless_renderer().unwrap();
+    let mut renderer = new_headless_renderer();
     fs::create_dir_all("target/insomnia-ui").unwrap();
     for (width, height, scale) in [(1280, 800, 1.), (2560, 1600, 1.5), (520, 560, 1.)] {
         let mut app = App::new();
@@ -418,14 +418,10 @@ fn render_workspace_offscreen() {
                     let VisualLayerKind::Scene(scene) = &layer.kind else {
                         unreachable!()
                     };
-                    Layer {
-                        scene,
-                        transform: layer.transform,
-                    }
+                    (scene, layer.transform)
                 })
                 .collect::<Vec<_>>();
-            let mut frame = PreparedFrame::new(width, height, scale, BASE, scene, &overlays);
-            let image = renderer.render_source(&mut frame, width, height).unwrap();
+            let image = render_frame(&mut renderer, width, height, scale, BASE, scene, &overlays);
             if name == "eraser" {
                 let radius = f64::from(app.editor.session.tool_diameter())
                     * app.editor.canvas.viewport.zoom()

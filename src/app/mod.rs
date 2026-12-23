@@ -50,7 +50,7 @@ mod training;
 mod updates;
 mod widgets;
 
-pub(crate) use widgets::PointerArea;
+pub(crate) use root::{AppEvents, AppRoot};
 
 use activity::Activity;
 use collection::Collection;

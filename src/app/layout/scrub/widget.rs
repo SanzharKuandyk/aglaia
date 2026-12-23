@@ -133,12 +133,12 @@ impl Widget for Scrubber {
         true
     }
 
-    fn get_cursor(&self, ctx: &QueryCtx<'_>, pos: Point) -> CursorIcon {
-        if self.geometry.field.contains(ctx.to_local(pos)) {
+    fn get_cursor(&self, ctx: &QueryCtx<'_>, pos: Point) -> Option<CursorIcon> {
+        Some(if self.geometry.field.contains(ctx.to_local(pos)) {
             CursorIcon::Text
         } else {
             CursorIcon::EwResize
-        }
+        })
     }
 
     fn on_pointer_event(

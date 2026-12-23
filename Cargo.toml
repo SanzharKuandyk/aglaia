@@ -5,22 +5,19 @@ edition = "2024"
 license = "Apache-2.0"
 
 [dependencies]
+imaging_vello = "=0.0.4"
 jiff = "=1.0.1"
 png = "=0.18.1"
 understory_view2d = "0.1.0"
 uuid = { version = "1.29.3", features = ["v4"] }
-xilem = { git = "https://github.com/linebender/xilem", branch = "main" }
-masonry_winit = { git = "https://github.com/linebender/xilem", branch = "main" }
+xilem = { git = "https://github.com/linebender/xilem", rev = "dfaf9bab1e8183985c7b79faa23c9c475225ea20" }
+masonry_winit = { git = "https://github.com/linebender/xilem", rev = "dfaf9bab1e8183985c7b79faa23c9c475225ea20" }
 
 # Use the same Win32 pointer bindings already compiled by winit.
 [target.'cfg(windows)'.dependencies]
 # Already in the locked Xilem tree. Read image formats directly on the I/O worker.
 clipboard-win = "=5.4.3"
 windows-sys = { version = "=0.52.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
-
-# Already linked by masonry_winit. Exercise the same renderer without a window.
-[dev-dependencies]
-masonry_imaging = { git = "https://github.com/linebender/xilem", branch = "main" }
 
 # Keep the normal cargo run path responsive with high-rate pointer devices and
 # large brushes by optimizing renderer/UI dependencies while keeping debug info.

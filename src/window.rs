@@ -1,11 +1,18 @@
 //! Masonry consumes Ctrl+V for its text clipboard before widgets see a key.
 //! Keep that behavior inside text inputs. Elsewhere use the named Paste key
 //! so the normal shortcut resolver sees modifiers, repeats and remappings.
-//! Also hide the OS crosshair while hovering the canvas with an active brush
-//! or eraser circle so the artist sees only the true-size stroke ring.
+//! Also route unhandled root text events to `AppRoot` so app-wide shortcuts
+//! and focus-loss notifications still arrive when no widget holds focus.
 
-use masonry_winit::app::{AppDriver, MasonryState, MasonryUserEvent};
-use xilem::masonry::core::{Widget, WidgetRef};
+use masonry_winit::app::{
+    AppDriver, DriverCtx, MasonryState, MasonryUserEvent, WindowId as MasonryWindowId,
+};
+use xilem::masonry::app::RenderRoot;
+use xilem::masonry::core::{
+    ErasedAction, TextEvent, WidgetId,
+    keyboard::{Key as MasonryKey, NamedKey as MasonryNamedKey},
+};
+use xilem::masonry::widgets::Passthrough;
 use xilem::winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, StartCause, WindowEvent},
@@ -14,102 +21,107 @@ use xilem::winit::{
     window::WindowId,
 };
 
-use crate::app::PointerArea;
+use crate::app::{AppEvents, AppRoot};
+
+struct RootDriver<D> {
+    inner: D,
+    remapped_tab: bool,
+}
+
+impl<D: AppDriver> AppDriver for RootDriver<D> {
+    fn on_action(
+        &mut self,
+        window_id: MasonryWindowId,
+        ctx: &mut DriverCtx<'_>,
+        widget_id: WidgetId,
+        action: ErasedAction,
+    ) {
+        self.inner.on_action(window_id, ctx, widget_id, action);
+    }
+
+    fn on_async_action(
+        &mut self,
+        window_id: MasonryWindowId,
+        ctx: &mut DriverCtx<'_>,
+        action: ErasedAction,
+    ) {
+        self.inner.on_async_action(window_id, ctx, action);
+    }
+
+    fn on_root_text_event(
+        &mut self,
+        window_id: MasonryWindowId,
+        ctx: &mut DriverCtx<'_>,
+        mut event: TextEvent,
+    ) {
+        if self.remapped_tab {
+            self.remapped_tab = false;
+            if let TextEvent::Keyboard(key) = &mut event {
+                key.key = MasonryKey::Named(MasonryNamedKey::Tab);
+            }
+        }
+        let Some(action) = AppEvents::from_text_event(&event) else {
+            return;
+        };
+        let Some(id) = app_root_id(ctx.render_root(window_id)) else {
+            return;
+        };
+        self.inner.on_action(window_id, ctx, id, Box::new(action));
+    }
+
+    fn on_start(&mut self, state: &mut MasonryState) {
+        self.inner.on_start(state);
+    }
+
+    fn on_close_requested(&mut self, window_id: MasonryWindowId, ctx: &mut DriverCtx<'_>) {
+        self.inner.on_close_requested(window_id, ctx);
+    }
+}
+
+fn app_root_id(root: &RenderRoot) -> Option<WidgetId> {
+    let top = root.get_subwindow_root(0);
+    if top.downcast::<AppRoot>().is_some() {
+        return Some(top.id());
+    }
+    let passthrough = top.downcast::<Passthrough>()?;
+    let inner_id = passthrough.inner().inner_id();
+    root.get_widget(inner_id)?
+        .downcast::<AppRoot>()
+        .map(|_| inner_id)
+}
+
+fn app_root_canvas_keys(root: &RenderRoot) -> bool {
+    app_root_id(root)
+        .and_then(|id| root.get_widget(id))
+        .and_then(|widget| widget.downcast::<AppRoot>())
+        .is_some_and(|widget| widget.inner().canvas_keys())
+}
 
 pub struct WindowHandler<D> {
     pub masonry: MasonryState,
-    pub driver: D,
+    driver: RootDriver<D>,
     pub modifiers: ModifiersState,
-    focused: bool,
-    cursor_in_window: bool,
-    cursor_hidden: bool,
 }
 
 impl<D> WindowHandler<D> {
     pub fn new(masonry: MasonryState, driver: D) -> Self {
         Self {
             masonry,
-            driver,
+            driver: RootDriver {
+                inner: driver,
+                remapped_tab: false,
+            },
             modifiers: ModifiersState::default(),
-            focused: true,
-            cursor_in_window: false,
-            cursor_hidden: false,
         }
     }
-
-    fn sync_cursor_visibility(&mut self) {
-        let should_hide = self.focused
-            && self.cursor_in_window
-            && self.masonry.roots().any(|root| {
-                let captured = root
-                    .pointer_capture_target()
-                    .and_then(|id| root.get_widget(id))
-                    .and_then(|w| w.downcast::<PointerArea>())
-                    .is_some_and(|area| area.inner().hides_system_cursor());
-                captured || hovered_hides_cursor(root.get_subwindow_root(0))
-            });
-        self.set_cursor_hidden(should_hide);
-    }
-
-    #[cfg(windows)]
-    fn set_cursor_hidden(&mut self, hide: bool) {
-        if self.cursor_hidden == hide {
-            return;
-        }
-        // SAFETY: ShowCursor updates the thread-local cursor display counter on
-        // the UI thread. Guarded by `self.cursor_hidden` so show/hide stay paired.
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::ShowCursor(i32::from(!hide));
-        }
-        self.cursor_hidden = hide;
-    }
-
-    #[cfg(not(windows))]
-    fn set_cursor_hidden(&mut self, hide: bool) {
-        self.cursor_hidden = hide;
-    }
-}
-
-impl<D> Drop for WindowHandler<D> {
-    fn drop(&mut self) {
-        self.set_cursor_hidden(false);
-    }
-}
-
-/// Walk only the active hovered branch (O(tree depth)) to see whether the
-/// deepest hovered widget is a canvas `PointerArea` rendering a brush circle.
-fn hovered_hides_cursor(widget: WidgetRef<'_, dyn Widget>) -> bool {
-    if !widget.ctx().has_hovered() {
-        return false;
-    }
-    if let Some(area) = widget.downcast::<PointerArea>() {
-        return area.inner().hides_system_cursor();
-    }
-    widget.children().into_iter().any(hovered_hides_cursor)
 }
 
 impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, mut event: WindowEvent) {
+        self.driver.remapped_tab = false;
         match &mut event {
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
-            WindowEvent::Focused(focused) => {
-                self.focused = *focused;
-                if !*focused {
-                    self.modifiers = ModifiersState::empty();
-                    self.cursor_in_window = false;
-                    self.set_cursor_hidden(false);
-                }
-            }
-            WindowEvent::CursorEntered { .. }
-            | WindowEvent::CursorMoved { .. }
-            | WindowEvent::Touch(_)
-            | WindowEvent::MouseInput { .. } => {
-                self.cursor_in_window = true;
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.cursor_in_window = false;
-                self.set_cursor_hidden(false);
-            }
+            WindowEvent::Focused(false) => self.modifiers = ModifiersState::empty(),
             WindowEvent::KeyboardInput {
                 event: key,
                 is_synthetic: false,
@@ -128,11 +140,31 @@ impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
                     key.text = None;
                 }
             }
+            WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } if key.state == ElementState::Pressed
+                && key.logical_key == Key::Named(NamedKey::Tab) =>
+            {
+                // Masonry intercepts unhandled Tab for focus traversal before
+                // emitting UnhandledTextEvent. Keep Tab available for canvas
+                // shortcuts when no widget is focused.
+                let steal_tab = self
+                    .masonry
+                    .roots()
+                    .any(|root| root.focused_widget().is_none() && app_root_canvas_keys(root));
+                if steal_tab {
+                    key.logical_key = Key::Named(NamedKey::F24);
+                    key.text = None;
+                    self.driver.remapped_tab = true;
+                }
+            }
             _ => {}
         }
         self.masonry
             .handle_window_event(el, id, event, &mut self.driver);
-        self.sync_cursor_visibility();
+        self.driver.remapped_tab = false;
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -140,13 +172,11 @@ impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
     }
 
     fn suspended(&mut self, el: &ActiveEventLoop) {
-        self.set_cursor_hidden(false);
         self.masonry.handle_suspended(el);
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, event: MasonryUserEvent) {
         self.masonry.handle_user_event(el, event, &mut self.driver);
-        self.sync_cursor_visibility();
     }
 
     fn device_event(&mut self, el: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
@@ -159,11 +189,10 @@ impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
     }
 
     fn new_events(&mut self, el: &ActiveEventLoop, cause: StartCause) {
-        self.masonry.handle_new_events(el, cause);
+        self.masonry.handle_new_events(el, cause, &mut self.driver);
     }
 
     fn exiting(&mut self, el: &ActiveEventLoop) {
-        self.set_cursor_hidden(false);
         self.masonry.handle_exiting(el);
     }
 
