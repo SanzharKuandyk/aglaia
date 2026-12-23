@@ -244,9 +244,17 @@ impl PointerArea {
     }
 
     /// True while hovering or painting on the canvas with an active brush/eraser
-    /// circle so the window can hide the redundant OS crosshair underneath it.
-    pub(crate) fn hides_system_cursor(&self) -> bool {
+    /// circle so Masonry can hide the redundant OS crosshair underneath it.
+    fn hides_system_cursor(&self) -> bool {
         self.cursor.is_some_and(PointerCursor::has_footprint) && self.cursor_at.get().is_some()
+    }
+
+    fn resolved_cursor(&self) -> Option<CursorIcon> {
+        if self.hides_system_cursor() {
+            None
+        } else {
+            Some(self.cursor_icon())
+        }
     }
 
     fn cursor_icon(&self) -> CursorIcon {
@@ -333,7 +341,7 @@ impl PointerArea {
             _ => return,
         };
         // Keep the last position for tool changes without sending an App action for hover.
-        let old_icon = self.cursor_icon();
+        let old_icon = self.resolved_cursor();
         if let (Some(prev), Some(next)) = (self.cursor_at.get(), at) {
             let delta = next - prev;
             if delta.hypot2() >= 4. {
@@ -351,7 +359,7 @@ impl PointerArea {
             LAST_CANVAS_POINTER.with(|slot| slot.set(at));
         }
         if self.cursor_at.replace(at) != at {
-            if old_icon != self.cursor_icon() {
+            if old_icon != self.resolved_cursor() {
                 ctx.request_cursor_icon_change();
             }
             if cursor.has_footprint() {
@@ -421,13 +429,13 @@ impl Widget for PointerArea {
     where
         Self: Sized;
 
-    fn get_cursor(&self, ctx: &QueryCtx<'_>, position: Point) -> CursorIcon {
+    fn get_cursor(&self, ctx: &QueryCtx<'_>, position: Point) -> Option<CursorIcon> {
         // Dismissing a modal retargets hover without a mouse move. Masonry
         // queries the cursor with the current window point on that same pass.
         if self.pointer_hover && self.cursor.is_some() && ctx.is_hovered() {
             self.cursor_at.set(Some(ctx.to_local(position)));
         }
-        self.cursor_icon()
+        self.resolved_cursor()
     }
 
     fn on_pointer_event(
@@ -844,10 +852,10 @@ where
         element.widget.window_coordinates = self.window_coordinates;
         element.widget.wheel_zoom = self.wheel_zoom;
         if element.widget.cursor != self.cursor {
-            let old_icon = element.widget.cursor_icon();
+            let old_icon = element.widget.resolved_cursor();
             element.widget.cursor = self.cursor;
             element.widget.suppress_center = false;
-            if element.widget.cursor_icon() != old_icon {
+            if element.widget.resolved_cursor() != old_icon {
                 element.ctx.request_cursor_icon_change();
             }
             element.ctx.request_paint_only();

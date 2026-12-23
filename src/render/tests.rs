@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
-use masonry_imaging::{ImageRenderer, PreparedFrame, image_render::new_headless_renderer};
+use imaging_vello::{VelloRenderer, wgpu};
 use xilem::{
     Color,
     kurbo::{Affine, Rect},
     masonry::imaging::{
-        Painter,
+        Painter, RgbaImage,
         record::{Clip, Command, Scene},
     },
     peniko::Compose,
+    tokio::runtime::Builder,
 };
 
 use crate::document::{Document, EDGE, TILE_BYTES, Tile, TileKey};
@@ -16,6 +17,57 @@ use crate::document::{Document, EDGE, TILE_BYTES, Tile, TileKey};
 use super::Images;
 
 const CLIP: Rect = Rect::new(0., 0., 128., 128.);
+
+pub(crate) fn new_headless_renderer() -> VelloRenderer {
+    let runtime = Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+        let instance = wgpu::Instance::default();
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            })
+            .await
+            .expect("no compatible WGPU adapter found");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .expect("failed to request WGPU device");
+        VelloRenderer::new(device, queue).expect("failed to create VelloRenderer")
+    })
+}
+
+pub(crate) fn render_frame(
+    renderer: &mut VelloRenderer,
+    width: u32,
+    height: u32,
+    scale: f64,
+    base: Color,
+    root_scene: &Scene,
+    overlays: &[(&Scene, Affine)],
+) -> RgbaImage {
+    let mut composed = Scene::new();
+    {
+        let mut painter = Painter::new(&mut composed);
+        painter.fill_rect(
+            Rect::new(0., 0., f64::from(width), f64::from(height)),
+            base,
+        );
+        let scale_tx = Affine::scale(scale);
+        painter.replay_transformed(root_scene, scale_tx);
+        for (scene, transform) in overlays {
+            painter.replay_transformed(scene, scale_tx * *transform);
+        }
+    }
+    let encoded = renderer
+        .encode_scene(&composed, width, height)
+        .expect("failed to encode scene");
+    renderer
+        .render(&encoded, width, height)
+        .expect("failed to render scene")
+}
 
 // Alternate compressed and expanded tiles at a four-way join around the origin.
 fn mixed_tiles(alpha: u8, opacity: u8) -> Document {
@@ -75,15 +127,14 @@ fn mixed_tiles_accumulate_coverage_before_applying_layer_opacity() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn offscreen_tile_edges_match_document_across_transforms() {
-    let mut renderer = new_headless_renderer().unwrap();
+    let mut renderer = new_headless_renderer();
     const SIDE: u32 = 160;
     for (alpha, opacity) in [(255, 100), (163, 59)] {
         let doc = mixed_tiles(alpha, opacity);
         let expected = doc.sample(-1, -1);
         for (angle, mirror) in [(0., 1.), (0., -1.), (0.52, -1.)] {
             let scene = scene(&doc, angle, mirror);
-            let mut frame = PreparedFrame::new(SIDE, SIDE, 1.25, Color::WHITE, &scene, &[]);
-            let image = renderer.render_source(&mut frame, SIDE, SIDE).unwrap();
+            let image = render_frame(&mut renderer, SIDE, SIDE, 1.25, Color::WHITE, &scene, &[]);
             // Sample both edges and their crossing. Allow rounding in GPU blending.
             for y in 56..104 {
                 for x in 56..104 {
@@ -104,7 +155,7 @@ fn offscreen_tile_edges_match_document_across_transforms() {
 #[test]
 #[ignore = "requires a GPU adapter, reports minification error by sample phase"]
 fn offscreen_hatching_at_reduced_zoom() {
-    let mut renderer = new_headless_renderer().unwrap();
+    let mut renderer = new_headless_renderer();
     let mut doc = Document::new("Hatching".into(), EDGE, EDGE).unwrap();
     let stripes = [0, 0, 0, 255, 255, 255, 255, 255].repeat(TILE_BYTES / 8);
     doc.layers[0]
@@ -119,8 +170,7 @@ fn offscreen_hatching_at_reduced_zoom() {
             let mut painter = Painter::new(&mut scene);
             painter.fill_rect(CLIP, Color::WHITE);
             images.draw(&mut painter, &doc, camera, CLIP, 1.);
-            let mut frame = PreparedFrame::new(128, 128, 1., Color::WHITE, &scene, &[]);
-            let image = renderer.render_source(&mut frame, 128, 128).unwrap();
+            let image = render_frame(&mut renderer, 128, 128, 1., Color::WHITE, &scene, &[]);
             // Stay well inside the same tile for every pan and zoom.
             let row = &image.data[(16 * 128 + 8) * 4..(16 * 128 + 24) * 4];
             let pixels = row.as_chunks::<4>().0;

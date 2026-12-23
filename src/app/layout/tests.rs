@@ -181,7 +181,7 @@ fn mount(
     let mut view = AppRootView(content(app), App::event);
     let (pod, mut state) = view.build(&mut ctx, app);
     let (tx, rx) = mpsc::channel();
-    let mut root = RenderRoot::new(
+    let root = RenderRoot::new(
         pod.new_widget,
         move |sig| {
             if let RenderRootSignal::Action(action, id) = sig {
@@ -197,7 +197,6 @@ fn mount(
             test_font: None,
         },
     );
-    root.set_focus_fallback(Some(root.get_subwindow_root(0).id()));
     let pump = move |root: &mut RenderRoot, app: &mut App, force: bool| {
         let mut rebuilds = 0;
         for pass in 0..12 {

@@ -29,7 +29,7 @@ fn main() -> Result<(), EventLoopError> {
     // Install the theme once. WindowView treats each new properties Arc
     // as a runtime theme swap and invalidates the whole widget tree.
     let _ = xilem::masonry::app::try_init_tracing();
-    let masonry = MasonryState::new(
+    let masonry = MasonryState::new::<imaging_vello::VelloRenderer>(
         event_loop.create_proxy(),
         event_loop.owned_display_handle(),
         windows,

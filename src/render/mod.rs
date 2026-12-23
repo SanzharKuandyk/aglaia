@@ -16,7 +16,7 @@ use crate::document::{Blend, Document, EDGE, Layer, LayerId, Placement, Tile, Ti
 
 mod sampling;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use sampling::{PlacedMip, Sampling, TileImage};
 
