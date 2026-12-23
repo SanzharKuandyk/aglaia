@@ -66,6 +66,8 @@ pub(super) enum Icon {
     Keyboard,
     Book,
     Palette,
+    Pause,
+    Play,
 }
 
 impl Icon {
@@ -177,6 +179,8 @@ impl Icon {
             Self::Undo => "M9 5 L4 10 L9 15 M4 10 H15 C22 10 22 19 15 19 H10",
             Self::Redo => "M15 5 L20 10 L15 15 M20 10 H9 C2 10 2 19 9 19 H14",
             Self::Add => "M4 12 H20 M12 4 V20",
+            Self::Pause => "M8 5 V19 M16 5 V19",
+            Self::Play => "M7 5 L19 12 L7 19 Z",
         }
     }
 }
@@ -292,6 +296,8 @@ mod tests {
             Value,
             Finish,
             Liquify,
+            Pause,
+            Play,
         ] {
             assert!(BezPath::from_svg(glyph.path()).is_ok())
         }

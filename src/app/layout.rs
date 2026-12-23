@@ -304,12 +304,18 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
             .boxed(),
         ),
         Overlay::None | Overlay::Layouts(_) => None,
-        Overlay::ReviewPractice => app.practice.as_ref().map(|p| training::review(p).boxed()),
+        Overlay::ReviewPractice => app
+            .training
+            .practice
+            .as_ref()
+            .map(|p| training::review(p).boxed()),
         Overlay::SavePractice => app
+            .training
             .practice
             .as_ref()
             .map(|p| training::save(app, p).boxed()),
         Overlay::PracticeRef => app
+            .training
             .practice
             .as_ref()
             .map(|p| training::reference_modal(app, p).boxed()),
@@ -334,7 +340,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Cookbook(state) => Some(cookbook::content(app, state).boxed()),
         Overlay::Confirm(intent) => Some(dialogs::confirm(app, *intent).boxed()),
     };
-    let drawing = app.page == Page::Canvas;
+    let drawing = app.is_drawing_surface();
     let modal = overlay.is_some();
     let editing = app.layout_selection().is_some();
     let primary = if let Overlay::Layouts(draft) = &app.overlay {
@@ -344,7 +350,7 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
     } else if app.page == Page::Settings {
         settings::content(app).boxed()
     } else if app.page == Page::Training {
-        training::content(app).boxed()
+        training::hub(app).boxed()
     } else {
         home::content(app).boxed()
     };
@@ -479,7 +485,8 @@ fn tab(text: impl Into<String>, selected: bool, command: Command) -> impl Widget
 }
 
 fn header(app: &App) -> impl WidgetView<App> + use<> {
-    let drawing = app.page == Page::Canvas;
+    let canvas_page = app.page == Page::Canvas;
+    let drawing = app.is_drawing_surface();
     let doc = &app.editor.session.document;
     let title = if app.is_private() {
         hdr::PRIVATE_CANVAS.into()
@@ -505,8 +512,8 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
     };
     let pages = flex_row((
         nav_tab(hdr::HOME, app.page == Page::Home, Home),
-        nav_tab(hdr::CANVAS, drawing, Canvas),
-        (!drawing || !app.viewport.narrow)
+        nav_tab(hdr::CANVAS, canvas_page, Canvas),
+        (!canvas_page || !app.viewport.narrow)
             .then(|| nav_tab(hdr::TRAINING, app.page == Page::Training, Training)),
     ))
     .gap(2.px())
@@ -525,7 +532,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             )
         }),
         FlexSpacer::Flex(1.),
-        drawing.then(|| {
+        canvas_page.then(|| {
             flex_row((
                 (!app.viewport.compact).then(|| {
                     button(label(title).text_size(12.5).color(FG), |a: &mut App| {
@@ -543,7 +550,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             ))
             .gap(3.px())
         }),
-        drawing.then(|| {
+        canvas_page.then(|| {
             label(save_state(app)).text_size(12.).color(if app.dirty() {
                 Color::from_rgb8(231, 184, 132)
             } else {
@@ -572,7 +579,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
             .padding(Padding::from_vh(3.px(), 8.px()))
         }),
         drawing.then(|| tablet::status(app)),
-        drawing.then(|| {
+        canvas_page.then(|| {
             if app.viewport.compact {
                 icon(Icon::Grid, hdr::EDIT_LAYOUT, false, |a| a.dispatch(Layouts)).boxed()
             } else {
@@ -585,7 +592,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                     label(hdr::ACTIONS).text_size(12.).color(FG),
                     |a: &mut App| {
                         a.dispatch(QuickActions);
-                        let width = a.editor.canvas.viewport.view_rect().width();
+                        let width = a.active_editor().canvas.viewport.view_rect().width();
                         if a.layer_ui.quick_actions_open {
                             let x = if a.layout_spec().left { width } else { 0. };
                             a.layer_ui.quick_actions_at = Some(Point::new(x, 0.));
@@ -650,7 +657,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 hdr::FOCUS_DETAIL,
             )
         }),
-        (drawing && !app.viewport.focus_mode).then(|| {
+        (canvas_page && !app.viewport.focus_mode).then(|| {
             let panel_glyph = if app.layout_spec().left {
                 Icon::PanelLeft
             } else {

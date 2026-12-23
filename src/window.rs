@@ -9,8 +9,9 @@ use masonry_winit::app::{
 };
 use xilem::masonry::app::RenderRoot;
 use xilem::masonry::core::{
-    ErasedAction, TextEvent, WidgetId,
+    ErasedAction, PointerEvent, TextEvent, WidgetId,
     keyboard::{Key as MasonryKey, NamedKey as MasonryNamedKey},
+    pointer::{PointerId, PointerInfo, PointerType},
 };
 use xilem::masonry::widgets::Passthrough;
 use xilem::winit::{
@@ -101,6 +102,7 @@ pub struct WindowHandler<D> {
     pub masonry: MasonryState,
     driver: RootDriver<D>,
     pub modifiers: ModifiersState,
+    mouse_buttons_down: u8,
 }
 
 impl<D> WindowHandler<D> {
@@ -112,8 +114,50 @@ impl<D> WindowHandler<D> {
                 remapped_tab: false,
             },
             modifiers: ModifiersState::default(),
+            mouse_buttons_down: 0,
         }
     }
+
+    /// Windows does not deliver `WM_*BUTTONUP` if a drag releases outside the
+    /// window without Win32 `SetCapture`, leaving Masonry's pointer capture
+    /// (and resize cursor like `<->`) stuck until focus changes. When the
+    /// cursor re-enters with no physical mouse button held, cancel stale
+    /// pointer capture immediately.
+    fn release_stale_mouse_capture(&mut self) {
+        if self.mouse_buttons_down == 0 || any_mouse_button_held() {
+            return;
+        }
+        self.mouse_buttons_down = 0;
+        let cancel = PointerEvent::Cancel(PointerInfo {
+            pointer_id: Some(PointerId::PRIMARY),
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        });
+        for root in self.masonry.roots() {
+            if root.pointer_capture_target().is_some() {
+                root.handle_pointer_event(cancel.clone());
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn any_mouse_button_held() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+    // SAFETY: GetAsyncKeyState is a pure synchronous query with no pointers or
+    // side effects; the high bit indicates the button is currently pressed.
+    unsafe {
+        (GetAsyncKeyState(i32::from(VK_LBUTTON)) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(i32::from(VK_RBUTTON)) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(i32::from(VK_MBUTTON)) as u16 & 0x8000) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn any_mouse_button_held() -> bool {
+    true
 }
 
 impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
@@ -121,7 +165,21 @@ impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
         self.driver.remapped_tab = false;
         match &mut event {
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
-            WindowEvent::Focused(false) => self.modifiers = ModifiersState::empty(),
+            WindowEvent::Focused(false) => {
+                self.modifiers = ModifiersState::empty();
+                self.mouse_buttons_down = 0;
+            }
+            WindowEvent::MouseInput { state, .. } => match state {
+                ElementState::Pressed => {
+                    self.mouse_buttons_down = self.mouse_buttons_down.saturating_add(1);
+                }
+                ElementState::Released => {
+                    self.mouse_buttons_down = self.mouse_buttons_down.saturating_sub(1);
+                }
+            },
+            WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
+                self.release_stale_mouse_capture();
+            }
             WindowEvent::KeyboardInput {
                 event: key,
                 is_synthetic: false,

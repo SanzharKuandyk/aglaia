@@ -15,15 +15,11 @@ use super::*;
 
 mod controls;
 mod hub;
-mod shell;
+pub(super) mod shell;
 mod widgets;
 
-pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    if let Some(p) = &app.practice {
-        shell::content(app, p).boxed()
-    } else {
-        hub::content(app).boxed()
-    }
+pub(super) fn hub(app: &App) -> impl WidgetView<App> + use<> {
+    hub::content(app)
 }
 
 pub(super) fn review(p: &Practice) -> impl WidgetView<App> + use<> {
@@ -127,7 +123,7 @@ pub(super) fn save(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
             label(copy::SAVE_TITLE).text_size(20.0).color(FG),
             label(copy::SAVE_FOLDER).text_size(14.0).color(accent()),
             text_input(p.name.clone(), |a: &mut App, name| {
-                if let Some(p) = &mut a.practice {
+                if let Some(p) = &mut a.training.practice {
                     p.name = name;
                 }
             }),

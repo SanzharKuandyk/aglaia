@@ -24,7 +24,7 @@ const VARIANT_NAMES: [&str; 7] = [
 ];
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
-    let [r, g, b, _] = app.editor.session.brush.ink;
+    let [r, g, b, _] = app.active_editor().session.brush.ink;
     let ink = [r, g, b];
     let [r, g, b, _] = app.color.secondary;
     let secondary = [r, g, b];
@@ -34,7 +34,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         .enumerate()
         .map(|(index, (name, value))| {
             scrub(name, u32::from(value), 0..=255, "", move |app, next| {
-                app.editor.session.brush.ink[index] = next as u8;
+                app.drawing_editor().session.brush.ink[index] = next as u8;
             })
             .height(24.px())
         })
@@ -61,7 +61,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
                 rgb == ink && !app.color.store_swatch,
                 move |app| {
                     if app.color.store_swatch {
-                        let [r, g, b, _] = app.editor.session.brush.ink;
+                        let [r, g, b, _] = app.active_editor().session.brush.ink;
                         app.color.palette[index] = [r, g, b];
                         app.color.store_swatch = false;
                     } else {
@@ -121,7 +121,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             flex_row((
                 control(copy::SWAP_COLORS, false, |app| {
                     cancel_hex_edit(app);
-                    std::mem::swap(&mut app.color.secondary, &mut app.editor.session.brush.ink);
+                    let prev = app.active_editor().session.brush.ink;
+                    let next = std::mem::replace(&mut app.color.secondary, prev);
+                    app.drawing_editor().session.brush.ink = next;
                 }),
                 FlexSpacer::Flex(1.),
                 control(common::DONE, true, cancel),
@@ -253,8 +255,9 @@ fn swatch(
 }
 
 fn set_ink(app: &mut App, [r, g, b]: [u8; 3]) {
-    let alpha = app.editor.session.brush.ink[3];
-    app.editor.session.brush.ink = [r, g, b, alpha];
+    let s = &mut app.drawing_editor().session;
+    let alpha = s.brush.ink[3];
+    s.brush.ink = [r, g, b, alpha];
 }
 
 fn variants(ink: [u8; 3]) -> [[u8; 3]; 7] {

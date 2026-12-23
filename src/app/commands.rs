@@ -26,7 +26,7 @@ impl App {
     }
 
     fn add_layer(&mut self, vector: bool, blend: Blend) {
-        let session = &mut self.editor.session;
+        let session = &mut self.drawing_editor().session;
         match session.create_layer(vector, blend) {
             Ok(()) => {
                 if vector {
@@ -49,18 +49,20 @@ impl App {
             || self.shortcuts.held.is_some()
             || self.document_pending()
             || (matches!(command, PasteLayer | PasteReference | Rasterize)
-                && self.page != Page::Canvas)
+                && !self.is_drawing_surface())
         {
             return;
         }
         self.prepare_dispatch(command);
-        if self.page == Page::Training
-            && !matches!(
+        if self.page == Page::Training && self.training.practice.is_none() {
+            // Training Hub only allows page navigation and app-level overlays.
+            if !matches!(
                 command,
                 Home | Training | Canvas | QuickKeys | Cookbook | Settings
-            )
-        {
-            return self.training_command(command);
+            ) {
+                self.notice = crate::text::training::NOTICE_SWITCH_CANVAS.into();
+                return;
+            }
         }
         if !matches!(
             command,
@@ -74,7 +76,8 @@ impl App {
                 | Open
                 | Library
                 | Settings
-        ) {
+        ) && !self.is_practicing()
+        {
             self.page = Page::Canvas;
         }
         if self.dispatch_navigation_and_io(command)
@@ -132,8 +135,7 @@ impl App {
         self.color.hex_error = false;
         self.collection.starting = false;
         self.pen.cancel_tap();
-        self.layer_ui.picking_layer =
-            command == PickLayer && !self.layer_ui.picking_layer && self.page != Page::Training;
+        self.layer_ui.picking_layer = command == PickLayer && !self.layer_ui.picking_layer;
         self.notice.clear();
         self.shortcuts.prefix.clear();
     }
@@ -161,8 +163,8 @@ impl App {
             Training => {
                 self.page = Page::Training;
                 self.io.home_preview = false;
-                if self.practice.is_none()
-                    && self.training_hub_tab == super::training::HubTab::Sessions
+                if self.training.practice.is_none()
+                    && self.training.hub_tab == super::training::HubTab::Sessions
                 {
                     self.request_training_thumbs();
                 }
@@ -180,6 +182,9 @@ impl App {
                 self.release_training_thumbs();
                 self.page = Page::Canvas;
             }
+            Export if self.is_practicing() => {
+                self.notice = crate::text::training::NOTICE_SWITCH_CANVAS.into();
+            }
             Export if self.io.pending.is_none() => {
                 let purpose = match self.io.export_format {
                     ExportFormat::Png => Purpose::ExportPng,
@@ -189,14 +194,21 @@ impl App {
                 self.overlay = Overlay::Export;
             }
             Export => {}
+            Library if self.is_practicing() => {
+                self.notice = crate::text::training::NOTICE_SWITCH_CANVAS.into();
+            }
             Library if self.io.pending.is_none() => {
                 self.prepare_library();
                 self.overlay = Overlay::Library;
             }
             Library => {}
+            New | Open if self.is_practicing() => {
+                self.notice = crate::text::training::NOTICE_SWITCH_CANVAS.into();
+            }
             New => self.request(Intent::New),
             Open => self.request(Intent::Open),
             Save if self.io.pending.is_some() => {}
+            Save if self.is_practicing() => self.overlay = Overlay::SavePractice,
             Save if self.io.private_origin => {
                 self.prepare_library();
                 self.overlay = Overlay::Library;
@@ -209,7 +221,14 @@ impl App {
                 self.brushes.previews.prepare(&self.brushes.shelf);
                 self.overlay = Overlay::Cookbook(CookbookState::default());
             }
-            Undo | Redo => self.editor.travel(command == Redo, 1),
+            Undo | Redo => {
+                self.drawing_editor().travel(command == Redo, 1);
+                if self.is_practicing()
+                    && let Some(p) = self.training.practice.as_mut()
+                {
+                    p.refresh_value_ratio();
+                }
+            }
             _ => return false,
         }
         true
@@ -232,7 +251,7 @@ impl App {
                 self.brushes.test_pad.manual = false;
                 self.brushes.test_pad.clear();
                 self.brushes.name.clear();
-                self.overlay = Overlay::Studio(self.editor.session.brush);
+                self.overlay = Overlay::Studio(self.active_editor().session.brush);
             }
             Brushes => {
                 self.layer_ui.brushes_open = !self.layer_ui.brushes_open;
@@ -240,6 +259,9 @@ impl App {
                     self.brushes.shelf.open();
                     self.brushes.previews.prepare(&self.brushes.shelf);
                 }
+            }
+            Resize if self.is_practicing() => {
+                self.notice = crate::text::training::NOTICE_SWITCH_CANVAS.into();
             }
             Resize => {
                 self.frame = FrameForm::from_doc(&self.editor.session.document);
@@ -254,14 +276,16 @@ impl App {
             Palette => {
                 self.color.sheet_open = !self.color.sheet_open;
                 self.color.prune_swatch = false;
-                if self.color.sheet_open
-                    && let Some((set, _)) = self
-                        .editor
+                if self.color.sheet_open {
+                    let active = self.active_editor().session.active();
+                    if let Some((set, _)) = self
+                        .active_editor()
                         .session
                         .document
-                        .effective_color_set(self.editor.session.active())
-                {
-                    self.color.active_set = Some(set.id);
+                        .effective_color_set(active)
+                    {
+                        self.color.active_set = Some(set.id);
+                    }
                 }
             }
             ToggleReference if self.reference.image.is_some() => {
@@ -271,18 +295,21 @@ impl App {
                 self.overlay = Overlay::Reference;
             }
             Reference | ToggleReference => self.notice = "Wait for the pending operation".into(),
-            Mirror => self.editor.canvas.mirrored = !self.editor.canvas.mirrored,
-            Straighten => self.editor.canvas.angle = 0.,
+            Mirror => {
+                let canvas = &mut self.drawing_editor().canvas;
+                canvas.mirrored = !canvas.mirrored;
+            }
+            Straighten => self.drawing_editor().canvas.angle = 0.,
             ZoomIn | ZoomOut => {
                 let factor = if command == ZoomIn {
                     ZOOM_IN_FACTOR
                 } else {
                     ZOOM_OUT_FACTOR
                 };
-                let canvas = &mut self.editor.canvas;
+                let canvas = &mut self.drawing_editor().canvas;
                 canvas.zoom(canvas.viewport.view_rect().center(), factor);
             }
-            Fit => self.editor.canvas.fit(),
+            Fit => self.drawing_editor().canvas.fit(),
             Layouts => self.open_layouts(),
             Dock => {
                 self.layouts.flipped = !self.layouts.flipped;
@@ -290,14 +317,28 @@ impl App {
                 self.viewport.focus_mode = false;
             }
             Panel => {
-                self.viewport.show_inspector =
-                    self.viewport.focus_mode || !self.viewport.show_inspector;
+                if self.is_practicing()
+                    && let Some(p) = self.training.practice.as_mut()
+                {
+                    p.sidebar_open = self.viewport.focus_mode || !p.sidebar_open;
+                } else {
+                    self.viewport.show_inspector =
+                        self.viewport.focus_mode || !self.viewport.show_inspector;
+                }
                 self.viewport.focus_mode = false;
             }
             Focus => self.viewport.focus_mode = !self.viewport.focus_mode,
             ValueCheck => {
-                self.layer_ui.value_check = !self.layer_ui.value_check;
-                self.notice = if self.layer_ui.value_check {
+                let on = if self.is_practicing()
+                    && let Some(p) = self.training.practice.as_mut()
+                {
+                    p.value_check = !p.value_check;
+                    p.value_check
+                } else {
+                    self.layer_ui.value_check = !self.layer_ui.value_check;
+                    self.layer_ui.value_check
+                };
+                self.notice = if on {
                     "Grayscale value check on"
                 } else {
                     "Grayscale value check off"
@@ -327,12 +368,12 @@ impl App {
             }
             PasteLayer => self.submit(Request::PasteLayer),
             PasteReference => self.submit(Request::PasteReference),
-            Rasterize => match self.editor.session.prepare_rasterize() {
+            Rasterize => match self.drawing_editor().session.prepare_rasterize() {
                 Ok(job) => self.submit(Request::Rasterize(job)),
                 Err(message) => self.notice = message.into(),
             },
             LayerAbove | LayerBelow => {
-                let s = &mut self.editor.session;
+                let s = &mut self.drawing_editor().session;
                 let layers = &s.document.layers;
                 let offset = if command == LayerAbove { 1 } else { -1 };
                 if let Some(next) = layers
@@ -348,7 +389,7 @@ impl App {
             }
             NewLayer => self.add_layer(false, Blend::Normal),
             NewFolder => {
-                if let Err(error) = self.editor.session.create_folder() {
+                if let Err(error) = self.drawing_editor().session.create_folder() {
                     self.notice = error.into();
                 }
             }
@@ -356,16 +397,16 @@ impl App {
             ShadowLayer => self.add_layer(false, Blend::Multiply),
             LightLayer => self.add_layer(false, Blend::Screen),
             CycleBlend => {
-                let s = &mut self.editor.session;
+                let s = &mut self.drawing_editor().session;
                 s.set_blend(s.current_layer().blend.next_in_cycle());
             }
             Duplicate => {
-                if let Err(error) = self.editor.session.duplicate() {
+                if let Err(error) = self.drawing_editor().session.duplicate() {
                     self.notice = error.into();
                 }
             }
             Rename => {
-                let s = &self.editor.session;
+                let s = &self.active_editor().session;
                 self.layer_ui.rename_text = s
                     .document
                     .layer(s.active())
@@ -375,9 +416,9 @@ impl App {
                 self.overlay = Overlay::Rename;
             }
             PickLayer => {}
-            AlphaLock => match self.editor.session.toggle_alpha_lock() {
+            AlphaLock => match self.drawing_editor().session.toggle_alpha_lock() {
                 Ok(()) => {
-                    self.notice = if self.editor.session.current_layer().alpha_locked {
+                    self.notice = if self.active_editor().session.current_layer().alpha_locked {
                         "Transparency locked"
                     } else {
                         "Transparency unlocked"
@@ -386,41 +427,42 @@ impl App {
                 }
                 Err(e) => self.notice = e.into(),
             },
-            MarkReference => self.editor.session.toggle_fill_reference(),
+            MarkReference => self.drawing_editor().session.toggle_fill_reference(),
             ClipLayer => {
-                if let Err(error) = self.editor.session.toggle_clip() {
+                if let Err(error) = self.drawing_editor().session.toggle_clip() {
                     self.notice = error.into();
                 }
             }
-            LockLayer => self.editor.session.toggle_lock(),
+            LockLayer => self.drawing_editor().session.toggle_lock(),
             Visibility => {
-                let active = self.editor.session.active();
-                self.editor.session.toggle(active);
+                let s = &mut self.drawing_editor().session;
+                let active = s.active();
+                s.toggle(active);
             }
-            Up => self.editor.session.move_layer(1),
-            Down => self.editor.session.move_layer(-1),
+            Up => self.drawing_editor().session.move_layer(1),
+            Down => self.drawing_editor().session.move_layer(-1),
             Delete => {
                 self.layer_ui.last_click = None;
-                if let Err(msg) = self.editor.session.delete_layer() {
+                if let Err(msg) = self.drawing_editor().session.delete_layer() {
                     self.notice = msg.into();
                 }
             }
             Finish => {
-                if self.editor.session.finish_draft().is_some() {
-                    self.editor.session.cancel_finish();
+                if self.drawing_editor().session.finish_draft().is_some() {
+                    self.drawing_editor().session.cancel_finish();
                 } else {
                     self.layer_ui.close_blend();
-                    if let Err(error) = self.editor.session.begin_finish() {
+                    if let Err(error) = self.drawing_editor().session.begin_finish() {
                         self.notice = error.into();
                     }
                 }
             }
             Liquify => {
-                if self.editor.session.liquify_draft().is_some() {
-                    self.editor.session.cancel_liquify();
+                if self.drawing_editor().session.liquify_draft().is_some() {
+                    self.drawing_editor().session.cancel_liquify();
                 } else {
                     self.layer_ui.close_blend();
-                    if let Err(error) = self.editor.session.begin_liquify() {
+                    if let Err(error) = self.drawing_editor().session.begin_liquify() {
                         self.notice = error.into();
                     }
                 }
@@ -448,28 +490,29 @@ impl App {
                 | Object
                 | Preset(_)
         ) {
-            if self.editor.session.floating().is_some()
-                && let Err(error) = self.editor.session.commit_transform()
+            if self.drawing_editor().session.floating().is_some()
+                && let Err(error) = self.drawing_editor().session.commit_transform()
             {
                 self.notice = error.into();
                 return;
             }
             if self
-                .editor
+                .drawing_editor()
                 .session
                 .liquify_draft()
                 .is_some_and(|d| !d.is_modified())
             {
-                self.editor.session.cancel_liquify();
+                self.drawing_editor().session.cancel_liquify();
             }
         }
         match command {
             Preset(index) => self.select_brush(index),
             Swatch(index) => {
-                self.editor.session.brush.ink[..3].copy_from_slice(&self.color.palette[index]);
+                let rgb = self.color.palette[index];
+                self.drawing_editor().session.brush.ink[..3].copy_from_slice(&rgb);
             }
-            Opacity(value) => self.editor.session.brush.opacity = value,
-            Smoothing(value) => self.editor.session.brush.smoothing = value,
+            Opacity(value) => self.drawing_editor().session.brush.opacity = value,
+            Smoothing(value) => self.drawing_editor().session.brush.smoothing = value,
             PreviousBrush => {
                 if let Some(index) = self.brushes.shelf.previous_brush() {
                     self.select_brush(index);
@@ -478,52 +521,53 @@ impl App {
                 }
             }
             Swap => {
-                std::mem::swap(
-                    &mut self.color.secondary,
-                    &mut self.editor.session.brush.ink,
-                );
-                self.editor.session.secondary_ink = self.color.secondary;
+                let mut secondary = self.color.secondary;
+                std::mem::swap(&mut secondary, &mut self.drawing_editor().session.brush.ink);
+                self.color.secondary = secondary;
+                self.drawing_editor().session.secondary_ink = secondary;
             }
             Object => {
-                if self.editor.session.current_layer().image().is_some() {
-                    if self.editor.session.tool == Tool::Object {
-                        let focused = !self.editor.image_focused();
-                        self.editor.focus_image(focused);
+                let ed = self.drawing_editor();
+                if ed.session.current_layer().image().is_some() {
+                    if ed.session.tool == Tool::Object {
+                        let focused = !ed.image_focused();
+                        ed.focus_image(focused);
                     } else {
-                        self.editor.session.tool = Tool::Object;
-                        self.editor.focus_image(true);
+                        ed.session.tool = Tool::Object;
+                        ed.focus_image(true);
                     }
                 } else {
-                    self.editor.clear_image_focus();
-                    self.editor.session.tool = Tool::Object;
+                    ed.clear_image_focus();
+                    ed.session.tool = Tool::Object;
                 }
             }
             StylePath => {
-                if let Err(error) = self.editor.session.adjust_path(None) {
+                if let Err(error) = self.drawing_editor().session.adjust_path(None) {
                     self.notice = error.into();
                 }
             }
-            SelectOpaque => match self.editor.session.select_opaque() {
+            SelectOpaque => match self.drawing_editor().session.select_opaque() {
                 Ok(()) => {
-                    self.editor.session.tool = Tool::Brush;
+                    self.drawing_editor().session.tool = Tool::Brush;
                     self.notice = "Selected opaque pixels in the frame".into();
                 }
                 Err(e) => self.notice = e.into(),
             },
             Transform => {
-                if self.editor.session.floating().is_some() {
-                    if let Err(error) = self.editor.session.commit_transform() {
+                let ed = self.drawing_editor();
+                if ed.session.floating().is_some() {
+                    if let Err(error) = ed.session.commit_transform() {
                         self.notice = error.into();
                     }
-                } else if self.editor.session.current_layer().image().is_some() {
-                    self.editor.session.tool = Tool::Object;
-                    self.editor.focus_image(true);
-                } else if let Err(error) = self.editor.session.begin_transform() {
+                } else if ed.session.current_layer().image().is_some() {
+                    ed.session.tool = Tool::Object;
+                    ed.focus_image(true);
+                } else if let Err(error) = ed.session.begin_transform() {
                     self.notice = error.into();
                 }
             }
             Deselect => {
-                let s = &mut self.editor.session;
+                let s = &mut self.drawing_editor().session;
                 if s.floating().is_some() {
                     if let Err(error) = s.commit_transform() {
                         self.notice = error.into();
@@ -533,7 +577,7 @@ impl App {
                 }
             }
             Clear => {
-                let s = &mut self.editor.session;
+                let s = &mut self.drawing_editor().session;
                 let layer = s.current_layer();
                 if layer.is_folder() {
                     self.notice = "Select a layer inside the folder to clear".into();
@@ -549,23 +593,30 @@ impl App {
                     self.notice = "Unlock transparency before clearing".into();
                 } else {
                     s.clear_pixels();
+                    if self.is_practicing()
+                        && let Some(p) = self.training.practice.as_mut()
+                    {
+                        p.sheet_dark_pct = None;
+                    }
                 }
             }
             Stabilize => {
-                let s = &mut self.editor.session;
-                s.brush.cycle_stabilization();
-                self.notice = s.brush.stabilization_label();
+                let label = {
+                    let s = &mut self.drawing_editor().session;
+                    s.brush.cycle_stabilization();
+                    s.brush.stabilization_label()
+                };
+                self.notice = label;
             }
             ResetSize => {
-                let default_size = self
-                    .editor
-                    .session
-                    .default_tool_diameter(&self.brushes.shelf.active().brush);
-                self.editor.session.set_tool_diameter(default_size);
+                let active_brush = self.brushes.shelf.active().brush;
+                let s = &mut self.drawing_editor().session;
+                let default_size = s.default_tool_diameter(&active_brush);
+                s.set_tool_diameter(default_size);
                 self.brushes.size_preview = true;
             }
             Smaller | Larger => {
-                let s = &mut self.editor.session;
+                let s = &mut self.drawing_editor().session;
                 if let Some(liquify) = s.liquify_draft_mut() {
                     liquify.step_diameter(command == Larger);
                 } else {
@@ -573,19 +624,19 @@ impl App {
                 }
                 self.brushes.size_preview = true;
             }
-            FillSource => self.editor.session.cycle_fill_source(),
-            Brush => self.editor.session.tool = Tool::Brush,
-            Eraser => self.editor.session.tool = Tool::Eraser,
-            Hand | HoldPan => self.editor.session.tool = Tool::Hand,
-            Picker | HoldPick => self.editor.session.tool = Tool::Picker,
-            Rotate | HoldRotate => self.editor.session.tool = Tool::Rotate,
-            HoldZoom => self.editor.session.tool = Tool::Zoom,
-            Line => self.editor.session.tool = Tool::Line,
-            Rectangle => self.editor.session.tool = Tool::Rectangle,
-            Ellipse => self.editor.session.tool = Tool::Ellipse,
-            Fill => self.editor.session.tool = Tool::Fill,
-            Select => self.editor.session.tool = Tool::Select,
-            Lasso => self.editor.session.tool = Tool::Lasso,
+            FillSource => self.drawing_editor().session.cycle_fill_source(),
+            Brush => self.drawing_editor().session.tool = Tool::Brush,
+            Eraser => self.drawing_editor().session.tool = Tool::Eraser,
+            Hand | HoldPan => self.drawing_editor().session.tool = Tool::Hand,
+            Picker | HoldPick => self.drawing_editor().session.tool = Tool::Picker,
+            Rotate | HoldRotate => self.drawing_editor().session.tool = Tool::Rotate,
+            HoldZoom => self.drawing_editor().session.tool = Tool::Zoom,
+            Line => self.drawing_editor().session.tool = Tool::Line,
+            Rectangle => self.drawing_editor().session.tool = Tool::Rectangle,
+            Ellipse => self.drawing_editor().session.tool = Tool::Ellipse,
+            Fill => self.drawing_editor().session.tool = Tool::Fill,
+            Select => self.drawing_editor().session.tool = Tool::Select,
+            Lasso => self.drawing_editor().session.tool = Tool::Lasso,
             _ => unreachable!("all commands are handled across dispatch helpers"),
         }
     }

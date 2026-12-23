@@ -15,11 +15,11 @@ use crate::{
     editor::{FinishDraft, FinishMode, LiquifyMode, Tool},
 };
 
-use super::{App, Overlay, Page};
+use super::{App, Overlay};
 
 impl App {
     pub(super) fn mode_key(&mut self, event: &KeyboardEvent) -> bool {
-        if self.page != Page::Canvas
+        if !self.is_drawing_surface()
             || !matches!(self.overlay, Overlay::None)
             || !self.shortcuts.prefix.is_empty()
             || self.shortcuts.held.is_some()
@@ -33,17 +33,17 @@ impl App {
             return false;
         }
 
-        if self.editor.session.liquify_draft().is_some() {
+        if self.active_editor().session.liquify_draft().is_some() {
             return self.liquify_mode_key(event);
         }
-        if self.editor.session.floating().is_some() {
+        if self.active_editor().session.floating().is_some() {
             return self.transform_mode_key(event);
         }
-        if self.editor.session.finish_draft().is_some() {
+        if self.active_editor().session.finish_draft().is_some() {
             return self.finish_mode_key(event);
         }
-        if self.editor.session.selection.is_some()
-            && matches!(self.editor.tool(), Tool::Select | Tool::Lasso)
+        if self.active_editor().session.selection.is_some()
+            && matches!(self.active_editor().tool(), Tool::Select | Tool::Lasso)
         {
             return self.selection_mode_key(event);
         }
@@ -56,51 +56,55 @@ impl App {
         }
         match event.code {
             Code::KeyA => {
-                self.editor.session.commit_liquify();
+                self.drawing_editor().session.commit_liquify();
                 true
             }
             Code::KeyQ => {
-                self.editor.session.cancel_liquify();
+                self.drawing_editor().session.cancel_liquify();
                 true
             }
             Code::KeyR => {
-                self.editor.session.reset_liquify();
+                self.drawing_editor().session.reset_liquify();
                 true
             }
             Code::KeyL => {
-                if let Some(next) = self.editor.session.liquify_draft().map(|d| d.scope.next())
-                    && let Err(error) = self.editor.session.set_liquify_scope(next)
+                if let Some(next) = self
+                    .active_editor()
+                    .session
+                    .liquify_draft()
+                    .map(|d| d.scope.next())
+                    && let Err(error) = self.drawing_editor().session.set_liquify_scope(next)
                 {
                     self.notice = error.into();
                 }
                 true
             }
             Code::Digit1 => {
-                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
                     d.mode = LiquifyMode::Push;
                 }
                 true
             }
             Code::Digit2 => {
-                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
                     d.mode = LiquifyMode::Pinch;
                 }
                 true
             }
             Code::Digit3 => {
-                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
                     d.mode = LiquifyMode::Expand;
                 }
                 true
             }
             Code::Digit4 => {
-                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
                     d.mode = LiquifyMode::Twirl;
                 }
                 true
             }
             Code::Digit5 => {
-                if let Some(d) = self.editor.session.liquify_draft_mut() {
+                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
                     d.mode = LiquifyMode::Reconstruct;
                 }
                 true
@@ -119,7 +123,7 @@ impl App {
             _ => None,
         };
         if let Some(delta) = nudge {
-            self.editor.session.nudge_floating(delta);
+            self.drawing_editor().session.nudge_floating(delta);
             return true;
         }
         if event.repeat || event.modifiers.shift() {
@@ -127,25 +131,25 @@ impl App {
         }
         match event.code {
             Code::KeyA => {
-                if let Err(error) = self.editor.session.commit_transform() {
+                if let Err(error) = self.drawing_editor().session.commit_transform() {
                     self.notice = error.into();
                 }
                 true
             }
             Code::KeyQ | Code::KeyX => {
-                self.editor.session.cancel_transform();
+                self.drawing_editor().session.cancel_transform();
                 true
             }
             Code::KeyH => {
-                self.editor.session.flip_floating(true);
+                self.drawing_editor().session.flip_floating(true);
                 true
             }
             Code::KeyV => {
-                self.editor.session.flip_floating(false);
+                self.drawing_editor().session.flip_floating(false);
                 true
             }
             Code::KeyR => {
-                self.editor.session.reset_floating();
+                self.drawing_editor().session.reset_floating();
                 true
             }
             _ => false,
@@ -158,37 +162,39 @@ impl App {
         }
         match event.code {
             Code::KeyA => {
-                self.editor.session.commit_finish();
+                self.drawing_editor().session.commit_finish();
                 true
             }
             Code::KeyQ => {
-                self.editor.session.cancel_finish();
+                self.drawing_editor().session.cancel_finish();
                 true
             }
             Code::KeyR => {
-                self.editor.session.update_finish(FinishDraft::reset_active);
+                self.drawing_editor()
+                    .session
+                    .update_finish(FinishDraft::reset_active);
                 true
             }
             Code::Digit1 => {
-                self.editor
+                self.drawing_editor()
                     .session
                     .update_finish(|d| d.mode = FinishMode::Color);
                 true
             }
             Code::Digit2 => {
-                self.editor
+                self.drawing_editor()
                     .session
                     .update_finish(|d| d.mode = FinishMode::Curve);
                 true
             }
             Code::Digit3 => {
-                self.editor
+                self.drawing_editor()
                     .session
                     .update_finish(|d| d.mode = FinishMode::Blur);
                 true
             }
             Code::Digit4 => {
-                self.editor
+                self.drawing_editor()
                     .session
                     .update_finish(|d| d.mode = FinishMode::Gradient);
                 true

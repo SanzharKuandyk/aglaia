@@ -54,9 +54,11 @@ impl Sample {
         let distance = self.position.distance(last.position) * view_scale;
         let alpha = 1. - 0.94 * amount / (1. + distance / 14.);
         let response = alpha.max(0.55);
+        // Smooth position heavily without blunting crisp press/lift transitions.
+        let pressure_response = alpha.max(0.85);
         Self {
             position: last.position.lerp(self.position, alpha),
-            pressure: last.pressure + (self.pressure - last.pressure) * response,
+            pressure: last.pressure + (self.pressure - last.pressure) * pressure_response,
             tilt: last.tilt + (self.tilt - last.tilt) * response,
             azimuth: lerp_angle(last.azimuth, self.azimuth, response),
             velocity: last.velocity + (self.velocity - last.velocity) * 0.45,

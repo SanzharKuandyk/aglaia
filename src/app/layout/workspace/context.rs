@@ -90,13 +90,18 @@ fn history_button(
 
 // The inspector floats on small windows. Size controls from the width
 // actually left over, including when a saved layout changes the dock width.
-fn strip_width(app: &App) -> f64 {
-    let dock = if app.viewport.show_inspector && !app.viewport.compact {
+pub(super) fn strip_width(app: &App) -> f64 {
+    let training_w = if super::shows_training_panel(app) {
+        super::training::shell::PANEL_WIDTH + 1.
+    } else {
+        0.
+    };
+    let dock = if super::is_dock_docked(app) {
         f64::from(app.layout_spec().width)
     } else {
         0.
     };
-    app.viewport.width - RAIL_WIDTH - dock
+    app.viewport.width - RAIL_WIDTH - dock - training_w
 }
 
 fn pill(text: String, active: bool, click: fn(&mut App)) -> impl WidgetView<App> {
@@ -118,7 +123,11 @@ fn pill(text: String, active: bool, click: fn(&mut App)) -> impl WidgetView<App>
 }
 
 fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
-    let liquify = app.editor.session.liquify_draft().expect("liquify active");
+    let liquify = app
+        .active_editor()
+        .session
+        .liquify_draft()
+        .expect("liquify active");
     let count = liquify.target_count();
     let scope_btn =
         |scope: LiquifyScope, text: &'static str, tip: &'static str, click: fn(&mut App)| {
@@ -135,7 +144,10 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     "Active",
                     "L · Warp active raster layer only",
                     |a| {
-                        if let Err(error) = a.editor.session.set_liquify_scope(LiquifyScope::Active)
+                        if let Err(error) = a
+                            .drawing_editor()
+                            .session
+                            .set_liquify_scope(LiquifyScope::Active)
                         {
                             a.notice = error.into();
                         }
@@ -146,8 +158,10 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     "Clipped",
                     "L · Warp base layer and all clipped layers together",
                     |a| {
-                        if let Err(error) =
-                            a.editor.session.set_liquify_scope(LiquifyScope::Clipped)
+                        if let Err(error) = a
+                            .drawing_editor()
+                            .session
+                            .set_liquify_scope(LiquifyScope::Clipped)
                         {
                             a.notice = error.into();
                         }
@@ -158,8 +172,10 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     "Visible",
                     "L · Multi-layer warp across all visible unlocked raster layers",
                     |a| {
-                        if let Err(error) =
-                            a.editor.session.set_liquify_scope(LiquifyScope::Visible)
+                        if let Err(error) = a
+                            .drawing_editor()
+                            .session
+                            .set_liquify_scope(LiquifyScope::Visible)
                         {
                             a.notice = error.into();
                         }
@@ -185,7 +201,7 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     LIQUIFY_DIAMETER_MIN..=LIQUIFY_DIAMETER_MAX,
                     " px",
                     |a, value| {
-                        if let Some(d) = a.editor.session.liquify_draft_mut() {
+                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
                             d.set_diameter(value);
                         }
                     },
@@ -202,7 +218,7 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     u32::from(LIQUIFY_STRENGTH_MIN)..=u32::from(LIQUIFY_STRENGTH_MAX),
                     "%",
                     |a, value| {
-                        if let Some(d) = a.editor.session.liquify_draft_mut() {
+                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
                             d.set_strength(value as u8);
                         }
                     },
@@ -217,7 +233,7 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     if liquify.reverse { "CCW" } else { "CW" }.into(),
                     liquify.reverse,
                     |a| {
-                        if let Some(d) = a.editor.session.liquify_draft_mut() {
+                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
                             d.reverse = !d.reverse;
                         }
                     },
@@ -232,7 +248,11 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
 }
 
 fn transform_controls(app: &App) -> Box<AnyWidgetView<App>> {
-    let floating = app.editor.session.floating().expect("floating active");
+    let floating = app
+        .active_editor()
+        .session
+        .floating()
+        .expect("floating active");
     let angle = floating.image.placement.angle.to_degrees().round() as i32;
     let sx = (floating.scale_x * 100.).round() as i32;
     let sy = (floating.scale_y * 100.).round() as i32;
@@ -261,18 +281,14 @@ fn transform_controls(app: &App) -> Box<AnyWidgetView<App>> {
 }
 
 fn image_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
-    let image = app
-        .editor
-        .session
-        .current_layer()
-        .image()
-        .expect("image layer");
+    let editor = app.active_editor();
+    let image = editor.session.current_layer().image().expect("image layer");
     let p = image.placement;
     let angle = p.angle.to_degrees().round() as i32;
     let transformed =
         (p.scale - 1.).abs() > IMAGE_IDENTITY_EPSILON || p.angle.abs() > IMAGE_IDENTITY_EPSILON;
     flex_row((
-        tab("Transform", app.editor.image_focused(), Object),
+        tab("Transform", editor.image_focused(), Object),
         (available >= WIDTH_IMAGE_READOUT).then(|| {
             label(format!("{:.0}%   {angle}°", p.scale * 100.))
                 .text_size(12.)
@@ -281,12 +297,12 @@ fn image_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
         transformed.then(|| {
             button(label("Reset").text_size(12.).color(FG), |a: &mut App| {
                 if !locked(a)
-                    && let Some(image) = a.editor.session.current_layer().image()
+                    && let Some(image) = a.active_editor().session.current_layer().image()
                 {
                     let mut next = image.placement;
                     next.scale = 1.;
                     next.angle = 0.;
-                    if let Err(error) = a.editor.session.transform_image(next) {
+                    if let Err(error) = a.drawing_editor().session.transform_image(next) {
                         a.notice = error.into();
                     }
                 }
@@ -304,19 +320,19 @@ fn image_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
 }
 
 fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
-    let s = &app.editor.session;
+    let s = &app.active_editor().session;
     let opts = s.fill_options;
     flex_row((
         hinted(
             pill("Bucket".into(), opts.mode == FillMode::Bucket, |a| {
-                a.editor.session.fill_options.mode = FillMode::Bucket;
+                a.drawing_editor().session.fill_options.mode = FillMode::Bucket;
             }),
             "Bucket fill",
             "Tap inside an enclosed shape to fill",
         ),
         hinted(
             pill("Enclose".into(), opts.mode == FillMode::Enclose, |a| {
-                a.editor.session.fill_options.mode = FillMode::Enclose;
+                a.drawing_editor().session.fill_options.mode = FillMode::Enclose;
             }),
             "Enclose & fill",
             "Circle an area to fill closed lineart pockets inside",
@@ -333,8 +349,8 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
         (available >= WIDTH_FILL_GAP).then(|| {
             hinted(
                 pill(format!("Gap {} px", opts.gap), opts.gap > 0, |a| {
-                    let cur = a.editor.session.fill_options.gap;
-                    a.editor.session.fill_options.gap = next_in_cycle(cur, FILL_GAP_STEPS);
+                    let s = &mut a.drawing_editor().session;
+                    s.fill_options.gap = next_in_cycle(s.fill_options.gap, FILL_GAP_STEPS);
                 }),
                 "Close gap",
                 "Click to cycle gap closure (0–6 px) for broken outlines",
@@ -343,8 +359,8 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
         (available >= WIDTH_FILL_EXPAND).then(|| {
             hinted(
                 pill(format!("Expand {} px", opts.expand), opts.expand > 0, |a| {
-                    a.editor.session.fill_options.expand =
-                        (a.editor.session.fill_options.expand + 1) % (FILL_EXPAND_MAX + 1);
+                    let s = &mut a.drawing_editor().session;
+                    s.fill_options.expand = (s.fill_options.expand + 1) % (FILL_EXPAND_MAX + 1);
                 }),
                 "Expand under ink",
                 "Click to cycle 0–3 px expansion to prevent white halos",
@@ -361,9 +377,9 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
                     format!("{caption} {}", opts.tolerance),
                     opts.tolerance > 0,
                     |a| {
-                        let cur = a.editor.session.fill_options.tolerance;
-                        a.editor.session.fill_options.tolerance =
-                            next_in_cycle(cur, FILL_TOLERANCE_STEPS);
+                        let s = &mut a.drawing_editor().session;
+                        s.fill_options.tolerance =
+                            next_in_cycle(s.fill_options.tolerance, FILL_TOLERANCE_STEPS);
                     },
                 ),
                 "Color tolerance",
@@ -375,10 +391,11 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
 }
 
 fn brush_and_fill_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
-    let s = &app.editor.session;
+    let editor = app.active_editor();
+    let s = &editor.session;
     let brush = s.brush;
     let current = app.brushes.shelf.active();
-    let tool = app.editor.tool();
+    let tool = editor.tool();
     let labels = available >= WIDTH_WIDE_SLIDERS;
     let spacious = available >= WIDTH_SPACIOUS_STRIP;
     let show_smoothing = tool == Tool::Brush && available >= WIDTH_SHOW_SMOOTHING;
@@ -460,7 +477,7 @@ fn brush_and_fill_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>>
             hinted(
                 sized_box(
                     scrub("Size", s.tool_diameter(), TOOL_DIAMETER, " px", |a, v| {
-                        a.editor.session.set_tool_diameter(v);
+                        a.drawing_editor().session.set_tool_diameter(v);
                         a.brushes.size_preview = true;
                     })
                     .disabled(locked(app))
@@ -497,7 +514,7 @@ fn brush_and_fill_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>>
         (!erasing).then(|| {
             sized_box(
                 scrub("Opacity", brush.opacity as u32, 1..=100, "%", |a, v| {
-                    a.editor.session.brush.opacity = v as u8;
+                    a.drawing_editor().session.brush.opacity = v as u8;
                 })
                 .disabled(locked(app))
                 .height(SLIDER_HEIGHT.px()),
@@ -512,7 +529,7 @@ fn brush_and_fill_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>>
                     0..=100,
                     "%",
                     |a, value| {
-                        a.editor.session.brush.smoothing = value as u8;
+                        a.drawing_editor().session.brush.smoothing = value as u8;
                     },
                 )
                 .disabled(locked(app))
@@ -527,9 +544,10 @@ fn brush_and_fill_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>>
 }
 
 pub(super) fn bar(app: &App) -> impl WidgetView<App> + use<> {
-    let s = &app.editor.session;
+    let editor = app.active_editor();
+    let s = &editor.session;
     let available = strip_width(app);
-    let tool = app.editor.tool();
+    let tool = editor.tool();
     let has_size = matches!(
         tool,
         Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse

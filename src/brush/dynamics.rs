@@ -5,12 +5,13 @@ use crate::config::TOOL_DIAMETER;
 
 use super::{Brush, Tip};
 
-// Pressure response curves: exponents > 1.0 soften light touches so sketching
-// and shading ramp up smoothly instead of jumping straight into dark mid-tones.
+// Pressure response curves: exponents > 1.0 keep light touches fine and
+// controllable so strokes ramp up cleanly like traditional nibs and pencils
+// instead of swelling to full thickness at mid-pressure.
 const OPACITY_PRESSURE_GAMMA: f64 = 1.55;
-const SIZE_PRESSURE_GAMMA: f64 = 1.25;
-const NIB_PRESSURE_GAMMA: f64 = 1.50;
-const MIN_RADIUS_PX: f64 = 0.4;
+const SIZE_PRESSURE_GAMMA: f64 = 1.60;
+const NIB_PRESSURE_GAMMA: f64 = 1.95;
+const MIN_RADIUS_PX: f64 = 0.35;
 
 // Stylus tilt (0 = vertical, 1 = flat) stays a focused upright point through a
 // normal sketching grip (~42° from vertical), then opens smoothly into side shading.
@@ -20,7 +21,7 @@ const TILT_SQUEEZE_MAX: f64 = 0.30;
 const TILT_SQUEEZE_FLOOR: f64 = 0.45;
 pub(super) const TILT_SOFTNESS_BOOST: f64 = 0.25;
 pub(super) const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
-const VELOCITY_TAPER_MAX: f64 = 0.55;
+const VELOCITY_TAPER_MAX: f64 = 0.68;
 
 pub(super) fn smoothstep(t: f64) -> f64 {
     let t = t.clamp(0., 1.);
@@ -71,7 +72,7 @@ impl Brush {
         let curve = pressure.powf(gamma);
         let speed_factor = if self.velocity_taper > 0 && velocity > 0. {
             let speed = (velocity / VELOCITY_REFERENCE_PX_MS).clamp(0., 1.);
-            1. - VELOCITY_TAPER_MAX * speed * f64::from(self.velocity_taper) / 100.
+            1. - VELOCITY_TAPER_MAX * smoothstep(speed) * f64::from(self.velocity_taper) / 100.
         } else {
             1.
         };

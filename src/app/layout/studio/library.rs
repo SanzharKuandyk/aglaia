@@ -166,7 +166,7 @@ fn card(app: &App, index: usize, layout: &Layout) -> impl WidgetView<App> + use<
     let selected = shelf.active == index;
     let starred = shelf.is_starred(index);
     let settings = if selected {
-        app.editor.session.brush
+        app.active_editor().session.brush
     } else {
         shelf.saved_brush(index)
     };
@@ -264,7 +264,7 @@ pub(in crate::app::layout) fn grid(app: &App) -> impl WidgetView<App> + use<> {
             flex_row(cards).gap(CARD_GAP.px())
         })
         .collect::<Vec<_>>();
-    let size_text = app.editor.session.brush.diameter.to_string();
+    let size_text = app.active_editor().session.brush.diameter.to_string();
     let title = text::fmt(
         copy::TITLE_META,
         &[("name", &shelf.active().name), ("size", &size_text)],

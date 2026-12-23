@@ -227,17 +227,18 @@ fn render_workspace_offscreen() {
                     app.reference.install(super::paste::image());
                 }
                 "training-hub" => {
-                    app.practice = None;
-                    app.training_hub_tab = crate::app::training::HubTab::Drills;
+                    app.training.practice = None;
+                    app.training.hub_tab = crate::app::training::HubTab::Drills;
                     app.dispatch(super::Training);
                 }
                 "training-sessions" => {
-                    app.practice = None;
-                    app.training_hub_tab = crate::app::training::HubTab::Sessions;
-                    if app.training_sessions.is_empty() {
+                    app.training.practice = None;
+                    app.training.hub_tab = crate::app::training::HubTab::Sessions;
+                    if app.training.sessions.is_empty() {
                         let doc = Document::new("Boxes".into(), 320, 228).unwrap();
                         let thumb = crate::workspace::capture_session_thumb(&doc);
-                        app.training_sessions
+                        app.training
+                            .sessions
                             .push(crate::workspace::TrainingSessionRecord {
                                 id: "demo-1".into(),
                                 date: "2026-12-22".into(),
@@ -265,40 +266,40 @@ fn render_workspace_offscreen() {
                         thumbs.insert(0, thumb.clone());
                         thumbs.insert(1, thumb.clone());
                         thumbs.insert(2, thumb);
-                        app.training_session_thumbs.insert("demo-1".into(), thumbs);
-                        app.training_thumbs_requested = true;
+                        app.training.session_thumbs.insert("demo-1".into(), thumbs);
+                        app.training.thumbs_requested = true;
                     }
                     app.dispatch(super::Training);
                 }
                 "training-boxes" => {
-                    app.practice = None;
+                    app.training.practice = None;
                     app.dispatch(super::Training);
-                    app.practice = Some(crate::app::training::Practice::with_seed(
+                    app.training.practice = Some(crate::app::training::Practice::with_seed(
                         crate::app::training::DrillKind::Boxes,
                         0x12AB_44C9,
                     ));
-                    if let Some(p) = &mut app.practice {
+                    if let Some(p) = &mut app.training.practice {
                         p.session.toggle_compare();
                         p.bump_overlay();
                     }
                 }
                 "training-ref" => {
-                    app.practice = None;
+                    app.training.practice = None;
                     app.dispatch(super::Training);
-                    app.practice = Some(crate::app::training::Practice::with_seed(
+                    app.training.practice = Some(crate::app::training::Practice::with_seed(
                         crate::app::training::DrillKind::Boxes,
                         0x12AB_44C9,
                     ));
                     app.overlay = Overlay::PracticeRef;
                 }
                 "training-head" => {
-                    app.practice = None;
+                    app.training.practice = None;
                     app.dispatch(super::Training);
-                    app.practice = Some(crate::app::training::Practice::with_seed(
+                    app.training.practice = Some(crate::app::training::Practice::with_seed(
                         crate::app::training::DrillKind::HeadLandmarks,
                         0x004A_91E2,
                     ));
-                    if let Some(p) = &mut app.practice {
+                    if let Some(p) = &mut app.training.practice {
                         p.sidebar_tab = crate::app::training::SidebarTab::Session;
                         p.session.set_mode(crate::app::training::DrillMode::Flash);
                         p.bump_overlay();

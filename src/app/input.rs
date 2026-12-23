@@ -31,8 +31,7 @@ impl App {
                 | PointerAreaAction::PanPressed { .. }
                 | PointerAreaAction::TouchPressed { .. }
                 | PointerAreaAction::EraserPressed { .. }
-        ) && !practice
-            && self.layer_ui.quick_actions_open
+        ) && self.layer_ui.quick_actions_open
         {
             self.layer_ui.close_quick_actions();
             self.drawing_editor().suppress();
@@ -40,43 +39,48 @@ impl App {
         }
         if let PointerAreaAction::Pressed { point, .. } = action {
             self.notice.clear();
-            if !practice
-                && self.shortcuts.held.is_none()
-                && std::mem::take(&mut self.layer_ui.picking_layer)
+            if practice
+                && let Some(p) = self.training.practice.as_mut()
+                && p.session.dismiss_peek()
             {
-                let at = self.editor.canvas.document_point(point);
-                self.notice = match self.editor.session.pick_layer(at) {
-                    Ok(()) => self.editor.session.current_layer().name.clone(),
+                p.bump_overlay();
+            }
+            if self.shortcuts.held.is_none() && std::mem::take(&mut self.layer_ui.picking_layer) {
+                let editor = self.drawing_editor();
+                let at = editor.canvas.document_point(point);
+                self.notice = match editor.session.pick_layer(at) {
+                    Ok(()) => editor.session.current_layer().name.clone(),
                     Err(error) => error.into(),
                 };
                 return;
             }
-            if !practice
-                && self.editor.session.liquify_draft().is_none()
-                && self.editor.tool() == Tool::Eraser
-                && self.editor.session.current_layer().alpha_locked
+            if self.active_editor().session.liquify_draft().is_none()
+                && self.active_editor().tool() == Tool::Eraser
+                && self.active_editor().session.current_layer().alpha_locked
             {
                 self.notice = "Unlock transparency before erasing".into();
                 return;
             }
-            if !practice
-                && self.editor.session.liquify_draft().is_none()
-                && self.editor.tool() == Tool::Fill
-                && self.editor.session.floating().is_none()
-                && self.editor.session.fill_options.mode == FillMode::Bucket
+            if self.active_editor().session.liquify_draft().is_none()
+                && self.active_editor().tool() == Tool::Fill
+                && self.active_editor().session.floating().is_none()
+                && self.active_editor().session.fill_options.mode == FillMode::Bucket
             {
                 if self.io.pending.is_some() {
                     self.notice = "Wait for save before filling".into();
                     return;
                 }
-                let at = self.editor.canvas.document_point(point);
-                if !self.editor.session.document.paint_bounds().contains(at) {
+                let editor = self.drawing_editor();
+                let at = editor.canvas.document_point(point);
+                if !editor.session.document.paint_bounds().contains(at) {
                     return;
                 }
-                match self.editor.session.prepare_fill(at) {
+                let ink = editor.session.brush.ink;
+                match editor.session.prepare_fill(at) {
                     Ok(job) => {
-                        let [r, g, b, _] = self.editor.session.brush.ink;
-                        self.record_used_color([r, g, b]);
+                        if !practice {
+                            self.record_used_color([ink[0], ink[1], ink[2]]);
+                        }
                         self.submit(Request::Fill(job));
                     }
                     Err(error) => self.notice = error.into(),
@@ -94,17 +98,20 @@ impl App {
             Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
         );
         let result = editor.handle_with_stylus(action, stylus);
-        let enclose = (!practice).then(|| editor.pending_enclose.take()).flatten();
+        let enclose = editor.pending_enclose.take();
         if let Err(error) = result {
             self.notice = error.into()
         } else if let Some(region) = enclose {
             if self.io.pending.is_some() {
                 self.notice = "Wait for save before filling".into();
             } else {
-                match self.editor.session.prepare_enclose_fill(region) {
+                let editor = self.drawing_editor();
+                let ink = editor.session.brush.ink;
+                match editor.session.prepare_enclose_fill(region) {
                     Ok(job) => {
-                        let [r, g, b, _] = self.editor.session.brush.ink;
-                        self.record_used_color([r, g, b]);
+                        if !practice {
+                            self.record_used_color([ink[0], ink[1], ink[2]]);
+                        }
                         self.submit(Request::Fill(job));
                     }
                     Err(error) => self.notice = error.into(),
@@ -115,7 +122,7 @@ impl App {
                 let [r, g, b, _] = self.editor.session.brush.ink;
                 self.record_used_color([r, g, b]);
             }
-            if practice && let Some(p) = self.practice.as_mut() {
+            if practice && let Some(p) = self.training.practice.as_mut() {
                 p.marks = p.marks.saturating_add(1)
             }
             self.count_mark(practice)
@@ -328,7 +335,7 @@ impl App {
                     };
                     if let Some(tool) = held {
                         if (self.page == Page::Canvas
-                            || (self.page == Page::Training && self.practice.is_some()))
+                            || (self.page == Page::Training && self.training.practice.is_some()))
                             && !self.drawing_editor().busy()
                             && self.shortcuts.held.is_none()
                             && !self.pen.erasing()
@@ -345,7 +352,7 @@ impl App {
                     true
                 } else if !pending
                     && self.page == Page::Training
-                    && self.practice.is_some()
+                    && self.training.practice.is_some()
                     && !e.repeat
                     && !e.modifiers.ctrl()
                     && !e.modifiers.alt()

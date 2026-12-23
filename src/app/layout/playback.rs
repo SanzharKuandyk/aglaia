@@ -14,7 +14,7 @@ use super::*;
 const FRAME_TIME: Duration = Duration::from_millis(125);
 
 pub(super) fn recording_row(app: &App) -> impl WidgetView<App> + use<> {
-    let session = &app.editor.session;
+    let session = &app.active_editor().session;
     let edits = session.recorded_edits();
     let state = session.recording_state();
     let status = match state {
@@ -40,8 +40,8 @@ pub(super) fn recording_row(app: &App) -> impl WidgetView<App> + use<> {
         FlexSpacer::Flex(1.),
         control(action, state == RecordingState::Off, move |a| {
             match state {
-                RecordingState::Off => a.editor.session.start_recording(),
-                RecordingState::Recording => a.editor.session.stop_recording(),
+                RecordingState::Off => a.drawing_editor().session.start_recording(),
+                RecordingState::Recording => a.drawing_editor().session.stop_recording(),
                 _ => {
                     a.overlay = Overlay::ClearRecording;
                     return;
@@ -68,7 +68,7 @@ pub(super) fn clear_dialog() -> impl WidgetView<App> {
                 control("Cancel", false, |a| a.overlay = Overlay::Timeline),
                 FlexSpacer::Flex(1.),
                 control("Clear recording", false, |a| {
-                    a.editor.session.clear_recording();
+                    a.drawing_editor().session.clear_recording();
                     a.overlay = Overlay::Timeline;
                 }),
             )),
@@ -160,7 +160,7 @@ pub(super) fn dialog_view(app: &App, preview: &Preview) -> impl WidgetView<App> 
         .gap(6.px()),
         recording_row(app),
         label(
-            if app.editor.session.recording_state() == RecordingState::Off {
+            if app.active_editor().session.recording_state() == RecordingState::Off {
                 "Undo preview. Record starts a new timeline from the current canvas."
             } else {
                 "Recording stays until you clear or close this canvas. Skips reset on close."

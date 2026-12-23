@@ -108,7 +108,8 @@ fn push_fixed(items: &mut Vec<HintItem>, keys: &[&str], caption: &'static str, l
 }
 
 fn context_hints(app: &App) -> Vec<HintItem> {
-    let s = &app.editor.session;
+    let editor = app.active_editor();
+    let s = &editor.session;
     let mut items = Vec::new();
     let max_items = if app.viewport.roomy { 6 } else { 4 };
 
@@ -119,7 +120,7 @@ fn context_hints(app: &App) -> Vec<HintItem> {
     }
 
     if app.shortcuts.held.is_some() {
-        let (cmd, caption) = match app.editor.tool() {
+        let (cmd, caption) = match editor.tool() {
             Tool::Zoom => (HoldZoom, "Drag to zoom · release to resume"),
             Tool::Rotate => (HoldRotate, "Drag to rotate · release to resume"),
             Tool::Picker => (HoldPick, "Sample canvas · release to resume"),
@@ -219,7 +220,8 @@ fn context_hints(app: &App) -> Vec<HintItem> {
 }
 
 fn active_label(app: &App) -> String {
-    let s = &app.editor.session;
+    let editor = app.active_editor();
+    let s = &editor.session;
     if app.layer_ui.quick_actions_open {
         "Quick actions".into()
     } else if s.liquify_draft().is_some() {
@@ -229,13 +231,14 @@ fn active_label(app: &App) -> String {
     } else if s.finish_draft().is_some() {
         "Finish".into()
     } else {
-        format!("{:?}", app.editor.tool())
+        format!("{:?}", editor.tool())
     }
 }
 
 pub(in crate::app::layout) fn footer(app: &App) -> impl WidgetView<App> + use<> {
-    let s = &app.editor.session;
-    let camera = &app.editor.canvas;
+    let editor = app.active_editor();
+    let s = &editor.session;
+    let camera = &editor.canvas;
     let notice = feedback(app);
     let message = !notice.is_empty();
     let current = s.current_layer();
@@ -302,17 +305,19 @@ pub(in crate::app::layout) fn footer(app: &App) -> impl WidgetView<App> + use<> 
         footer_selection.then(|| tab("Deselect", true, Deselect)),
         (!app.viewport.compact).then(|| FlexSpacer::Fixed(10.px())),
         center.flex(1.),
-        tab(
-            if s.document.frame.infinite {
-                "∞ Frame".to_owned()
-            } else if app.viewport.narrow {
-                "Size".into()
-            } else {
-                format!("{} × {}", s.document.width, s.document.height)
-            },
-            false,
-            Resize,
-        ),
+        (!app.is_practicing()).then(|| {
+            tab(
+                if s.document.frame.infinite {
+                    "∞ Frame".to_owned()
+                } else if app.viewport.narrow {
+                    "Size".into()
+                } else {
+                    format!("{} × {}", s.document.width, s.document.height)
+                },
+                false,
+                Resize,
+            )
+        }),
         tab("−", false, ZoomOut),
         label(format!("{:.1}%", camera.viewport.zoom() * 100.))
             .text_size(12.)

@@ -112,16 +112,15 @@ impl DockDimensions {
 /// Small, bounded samples of the raw layer. Repaint on committed changes,
 /// including a replacement document that happens to have the same revision.
 fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
+    let doc = &app.active_editor().session.document;
     let key = (
         app.io.generation,
-        (
-            app.editor.session.document.frame_rect(),
-            layer.content_epoch,
-        ),
+        app.is_practicing(),
+        (doc.frame_rect(), layer.content_epoch),
         layer.id,
         layer.name.clone(),
     );
-    memoize(key, |(_, _, id, name)| {
+    memoize(key, |(_, _, _, id, name)| {
         let id = *id;
         canvas(move |a: &mut App, _, scene, size| {
             let mut painter = Painter::new(scene);
@@ -146,7 +145,7 @@ fn thumbnail(app: &App, layer: &Layer) -> impl WidgetView<App> + use<> {
                     }
                 }
             }
-            let doc = &a.editor.session.document;
+            let doc = &a.active_editor().session.document;
             let Some(layer) = doc.layer(id) else {
                 painter.pop_clip();
                 return;
@@ -377,10 +376,10 @@ fn shortcuts(app: &App, rows: usize) -> impl WidgetView<App> + use<> {
         .map(|index| {
             let recipe = &shelf.entries()[index];
             let current = index == shelf.active;
-            let selected = current && app.editor.tool() != Tool::Eraser;
+            let selected = current && app.active_editor().tool() != Tool::Eraser;
             let starred = shelf.is_starred(index);
             let settings = if current {
-                app.editor.session.brush
+                app.active_editor().session.brush
             } else {
                 shelf.saved_brush(index)
             };
@@ -476,22 +475,20 @@ fn row_contents(
     clipped: bool,
     effective_visible: bool,
 ) -> impl WidgetView<App> + use<> {
-    let bound_dot = layer
-        .color_set
-        .and_then(|id| app.editor.session.document.color_set(id))
-        .map(|set| {
-            let color = set
-                .colors
-                .first()
-                .map_or_else(accent, |&[r, g, b]| Color::from_rgb8(r, g, b));
-            sized_box(label(""))
-                .dims(8.px())
-                .background_color(color)
-                .border(hairline(), 1.px())
-                .corner_radius(4.px())
-        });
+    let doc = &app.active_editor().session.document;
+    let bound_dot = layer.color_set.and_then(|id| doc.color_set(id)).map(|set| {
+        let color = set
+            .colors
+            .first()
+            .map_or_else(accent, |&[r, g, b]| Color::from_rgb8(r, g, b));
+        sized_box(label(""))
+            .dims(8.px())
+            .background_color(color)
+            .border(hairline(), 1.px())
+            .corner_radius(4.px())
+    });
     if layer.is_folder() {
-        let count = app.editor.session.document.folder_child_count(layer.id);
+        let count = doc.folder_child_count(layer.id);
         return flex_row((
             sized_box(icons::tinted(
                 Icon::Folder,
@@ -579,7 +576,7 @@ fn row_contents(
 }
 
 fn layers(app: &App) -> impl WidgetView<App> + use<> {
-    let s = &app.editor.session;
+    let s = &app.active_editor().session;
     let is_locked = locked(app);
 
     let rows = s
@@ -627,7 +624,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                     sized_box(icons::tinted(chevron, tip, MUTED)).dims(12.px()),
                     move |a: &mut App| {
                         if !locked(a) {
-                            a.editor.session.toggle_folder_collapsed(id);
+                            a.drawing_editor().session.toggle_folder_collapsed(id);
                         }
                     },
                 )
@@ -650,7 +647,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
             let row = flex_row((
                 dock_icon(glyph, name, false, move |a| {
                     if !locked(a) {
-                        a.editor.session.toggle(id)
+                        a.drawing_editor().session.toggle(id)
                     }
                 }),
                 fold_toggle,
@@ -666,7 +663,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
                         ),
                         move |a: &mut App| {
                             if !locked(a) {
-                                a.editor.session.select(id);
+                                a.drawing_editor().session.select(id);
                             }
                         },
                     )
@@ -778,7 +775,7 @@ fn layers(app: &App) -> impl WidgetView<App> + use<> {
         sized_box(
             scrub("Opacity", layer.opacity as u32, 0..=100, "%", |a, v| {
                 if !locked(a) {
-                    a.editor.session.layer_opacity(v as u8);
+                    a.drawing_editor().session.layer_opacity(v as u8);
                 }
             })
             .disabled(is_locked)

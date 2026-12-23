@@ -198,13 +198,20 @@ impl CanvasView {
                         let blend_preview = app.layer_ui.blend_preview;
                         let value_check = match app.page {
                             crate::app::Page::Canvas => app.layer_ui.value_check,
-                            crate::app::Page::Training => {
-                                app.practice.as_ref().is_some_and(|p| p.value_check)
-                            }
+                            crate::app::Page::Training => app
+                                .training
+                                .practice
+                                .as_ref()
+                                .is_some_and(|p| p.value_check),
                             _ => false,
                         };
                         let training_overlay = (app.page == crate::app::Page::Training)
-                            .then(|| app.practice.as_ref().and_then(|p| p.canvas_overlay()))
+                            .then(|| {
+                                app.training
+                                    .practice
+                                    .as_ref()
+                                    .and_then(|p| p.canvas_overlay())
+                            })
                             .flatten();
                         let editor = app.drawing_editor();
                         editor.canvas.scene_builds += 1;

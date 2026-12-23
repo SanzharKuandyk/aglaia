@@ -95,10 +95,11 @@ fn mount_bar(strip: impl WidgetView<App>) -> (Box<AnyWidgetView<App>>, UnitPoint
 }
 
 pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
-    if app.viewport.focus_mode || locked(app) || app.editor.busy() {
+    let editor = app.active_editor();
+    if app.viewport.focus_mode || locked(app) || editor.busy() {
         return None;
     }
-    let session = &app.editor.session;
+    let session = &editor.session;
     if session.finish_draft().is_some() {
         return None;
     }
@@ -112,7 +113,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
                     "Flip H",
                     if compact { "" } else { "H" },
                     floating.flip_x,
-                    |a| a.editor.session.flip_floating(true),
+                    |a| a.drawing_editor().session.flip_floating(true),
                 ),
                 "Flip horizontally",
                 "H · Mirror selected pixels left to right",
@@ -122,7 +123,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
                     "Flip V",
                     if compact { "" } else { "V" },
                     floating.flip_y,
-                    |a| a.editor.session.flip_floating(false),
+                    |a| a.drawing_editor().session.flip_floating(false),
                 ),
                 "Flip vertically",
                 "V · Mirror selected pixels top to bottom",
@@ -131,7 +132,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             modified.then(|| {
                 hinted(
                     action("Reset", if compact { "" } else { "R" }, false, |a| {
-                        a.editor.session.reset_floating();
+                        a.drawing_editor().session.reset_floating();
                     }),
                     "Reset transform",
                     "R · Restore original position, scale and rotation",
@@ -140,14 +141,14 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             sep(),
             hinted(
                 action("Cancel", if compact { "" } else { "Q" }, false, |a| {
-                    a.editor.session.cancel_transform();
+                    a.drawing_editor().session.cancel_transform();
                 }),
                 "Cancel transform",
                 "Q, X or Esc · Restore original pixels and selection",
             ),
             hinted(
                 action("Apply", if compact { "" } else { "A" }, true, |a| {
-                    if let Err(error) = a.editor.session.commit_transform() {
+                    if let Err(error) = a.drawing_editor().session.commit_transform() {
                         a.notice = error.into();
                     }
                 }),
@@ -168,7 +169,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
                     if compact { "" } else { key },
                     liquify.mode == mode,
                     move |a| {
-                        if let Some(d) = a.editor.session.liquify_draft_mut() {
+                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
                             d.mode = mode;
                         }
                     },
@@ -203,7 +204,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             modified.then(|| {
                 hinted(
                     action("Reset", if compact { "" } else { "R" }, false, |a| {
-                        a.editor.session.reset_liquify();
+                        a.drawing_editor().session.reset_liquify();
                     }),
                     "Reset liquify",
                     "R · Restore all warped layers to original",
@@ -212,14 +213,14 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             sep(),
             hinted(
                 action("Cancel", if compact { "" } else { "Q" }, false, |a| {
-                    a.editor.session.cancel_liquify();
+                    a.drawing_editor().session.cancel_liquify();
                 }),
                 "Cancel liquify",
                 "Q or Esc · Discard warp and restore original pixels",
             ),
             hinted(
                 action("Apply", if compact { "" } else { "A" }, true, |a| {
-                    a.editor.session.commit_liquify();
+                    a.drawing_editor().session.commit_liquify();
                 }),
                 "Apply liquify",
                 "A or Enter · Commit multi-layer warp as one undo step",
@@ -230,7 +231,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
     }
 
     session.selection.as_ref()?;
-    let selecting = matches!(app.editor.tool(), Tool::Select | Tool::Lasso);
+    let selecting = matches!(editor.tool(), Tool::Select | Tool::Lasso);
     let key = |cmd| match app.shortcuts.map.binding(cmd).chord.as_str() {
         "Backspace" => "Bksp".to_owned(),
         "Delete" => "Del".to_owned(),

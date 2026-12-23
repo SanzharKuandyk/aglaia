@@ -225,6 +225,20 @@ fn closest_corner(b: &BoxGeom, cam: Camera) -> usize {
     best
 }
 
+pub(crate) fn paint_canvas_guides<S: PaintSink + ?Sized>(
+    p: &mut Painter<'_, S>,
+    ctx: PaintCtx,
+    inst: &Instance,
+    settings: Settings,
+) {
+    if settings.vp_guide == VpGuide::Off {
+        return;
+    }
+    let scale = unit_scale(inst.preset);
+    // Keep on-canvas perspective guides subtle on paper so strokes stay dominant.
+    draw_vp_guides(p, ctx, inst, settings.vp_guide, scale, 0.34);
+}
+
 pub(crate) fn paint_reference<S: PaintSink + ?Sized>(
     p: &mut Painter<'_, S>,
     ctx: PaintCtx,

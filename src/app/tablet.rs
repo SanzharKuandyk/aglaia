@@ -81,7 +81,8 @@ impl PenInput {
 
 impl App {
     fn accepts_drawing_input(&self) -> bool {
-        (self.page == Page::Canvas || (self.page == Page::Training && self.practice.is_some()))
+        (self.page == Page::Canvas
+            || (self.page == Page::Training && self.training.practice.is_some()))
             && matches!(self.overlay, Overlay::None)
             && !self.document_pending()
     }
@@ -153,7 +154,7 @@ impl App {
             self.layer_ui.brushes_open = false;
             return;
         }
-        let practice = self.page == Page::Training && self.practice.is_some();
+        let practice = self.page == Page::Training && self.training.practice.is_some();
         let ended = matches!(
             action,
             PointerAreaAction::Released { .. } | PointerAreaAction::Cancelled
@@ -229,7 +230,7 @@ impl App {
         let (editor, previous) = match self.pen.eraser.take() {
             Some(PenEraser::Canvas(tool)) => (&mut self.editor, tool),
             Some(PenEraser::Practice(tool)) => {
-                let Some(practice) = self.practice.as_mut() else {
+                let Some(practice) = self.training.practice.as_mut() else {
                     return;
                 };
                 (&mut practice.editor, tool)

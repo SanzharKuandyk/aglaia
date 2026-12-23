@@ -163,7 +163,7 @@ impl App {
                     Some(config) => {
                         self.config = config;
                         self.editor.session.configure(config);
-                        if let Some(practice) = &mut self.practice {
+                        if let Some(practice) = &mut self.training.practice {
                             practice.editor.session.configure(config);
                         }
                     }
@@ -189,15 +189,15 @@ impl App {
             Reply::ActivityWritten(result) => self.activity_written(result),
             Reply::TrainingSessionsLoaded(result) => match result {
                 Ok(mut loaded) => {
-                    for local in &self.training_sessions {
+                    for local in &self.training.sessions {
                         loaded.retain(|r| r.id != local.id);
                     }
-                    self.training_sessions.extend(loaded);
+                    self.training.sessions.extend(loaded);
                     if self.page == Page::Training
-                        && self.practice.is_none()
-                        && self.training_hub_tab == super::training::HubTab::Sessions
+                        && self.training.practice.is_none()
+                        && self.training.hub_tab == super::training::HubTab::Sessions
                     {
-                        self.training_thumbs_requested = false;
+                        self.training.thumbs_requested = false;
                         self.request_training_thumbs();
                     }
                 }
@@ -206,11 +206,11 @@ impl App {
             Reply::TrainingSessionThumbsLoaded(entries) => {
                 // Ignore stale results if user already left the Sessions tab.
                 if self.page == Page::Training
-                    && self.practice.is_none()
-                    && self.training_hub_tab == super::training::HubTab::Sessions
+                    && self.training.practice.is_none()
+                    && self.training.hub_tab == super::training::HubTab::Sessions
                 {
                     for (id, thumbs) in entries {
-                        let map = self.training_session_thumbs.entry(id).or_default();
+                        let map = self.training.session_thumbs.entry(id).or_default();
                         for (idx, thumb) in thumbs {
                             map.insert(idx, thumb);
                         }
@@ -219,9 +219,8 @@ impl App {
             }
             Reply::TrainingSessionSaved { id, result } => {
                 if result.is_err() {
-                    self.training_sessions.retain(|r| r.id != id);
-                    self.training_session_thumbs.remove(&id);
-                    if let Some(p) = &mut self.practice
+                    self.training.remove_session(&id);
+                    if let Some(p) = &mut self.training.practice
                         && p.saved_session_id.as_deref() == Some(id.as_str())
                     {
                         p.saved_session_id = None;
@@ -232,12 +231,11 @@ impl App {
             Reply::TrainingSessionDeleted { id, result } => {
                 if result.is_err() {
                     self.notice = crate::text::training::NOTICE_SESSION_FAILED.into();
+                    if self.training.deleting_id.as_deref() == Some(id.as_str()) {
+                        self.training.deleting_id = None;
+                    }
                 } else {
-                    self.training_sessions.retain(|r| r.id != id);
-                    self.training_session_thumbs.remove(&id);
-                }
-                if self.training_deleting_id.as_deref() == Some(id.as_str()) {
-                    self.training_deleting_id = None;
+                    self.training.remove_session(&id);
                 }
             }
             Reply::BrushesLoaded(result) => match result {
@@ -288,19 +286,19 @@ impl App {
                 }
             }
             Reply::Pasted(result) => {
-                self.editor.clear_image_focus();
+                let editor = self.drawing_editor();
+                editor.clear_image_focus();
                 self.notice = match result
-                    .and_then(|image| self.editor.session.paste_image(image).map_err(String::from))
+                    .and_then(|image| editor.session.paste_image(image).map_err(String::from))
                 {
                     Ok(()) => String::new(),
                     Err(message) => message,
                 };
             }
             Reply::Rasterized(result) => {
-                self.editor.clear_image_focus();
-                if let Err(error) =
-                    result.and_then(|tiles| self.editor.session.install_raster(tiles))
-                {
+                let editor = self.drawing_editor();
+                editor.clear_image_focus();
+                if let Err(error) = result.and_then(|tiles| editor.session.install_raster(tiles)) {
                     self.notice = error.into();
                 }
             }
@@ -317,10 +315,15 @@ impl App {
             },
             Reply::Filled(result) => match result {
                 Ok(fill) => {
-                    let before = self.editor.session.revision();
-                    self.editor.session.install_fill(fill);
-                    if self.editor.session.revision() != before {
-                        self.count_mark(false)
+                    let practice = self.is_practicing();
+                    let editor = self.drawing_editor();
+                    let before = editor.session.revision();
+                    editor.session.install_fill(fill);
+                    if editor.session.revision() != before {
+                        if practice && let Some(p) = self.training.practice.as_mut() {
+                            p.marks = p.marks.saturating_add(1);
+                        }
+                        self.count_mark(practice)
                     }
                     self.notice.clear()
                 }
@@ -369,7 +372,7 @@ impl App {
                 }
             }
             Reply::Saved(revision, _, _) if saving_sheet => {
-                if let Some(p) = &mut self.practice {
+                if let Some(p) = &mut self.training.practice {
                     p.saved = Some(revision);
                 }
                 if matches!(self.overlay, Overlay::SavePractice) {
@@ -422,7 +425,7 @@ impl App {
         self.notice.clear();
         if self.dirty()
             || intent == Intent::Overwrite
-            || (exiting && self.practice.as_ref().is_some_and(|p| p.unsaved()))
+            || (exiting && self.training.practice.as_ref().is_some_and(|p| p.unsaved()))
         {
             self.overlay = Overlay::Confirm(intent);
         } else {

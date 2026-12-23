@@ -35,14 +35,14 @@ smoothing = 0
 category = Pencils
 tip = Pencil
 note = Everyday sketching graphite with paper tooth and tilt side-shading
-diameter = 6
+diameter = 5
 opacity = 84
 hardness = 52
-sensitivity = 52
+sensitivity = 78
 grain = 68
 smoothing = 10
 flow = 24
-opacity_pressure = 88
+opacity_pressure = 90
 tilt_shading = 75
 
 [Round]
@@ -50,6 +50,7 @@ category = Paint
 tip = Round
 note = Clean opaque round for flatting, blocking shapes and crisp edges
 diameter = 16
+sensitivity = 82
 
 [Soft lead]
 category = Pencils
@@ -72,9 +73,9 @@ tip = Nib
 note = Classic anime and manga inking nib with snappy pressure and flick taper
 diameter = 10
 quality = Fine
-sensitivity = 96
-smoothing = 48
-velocity_taper = 42
+sensitivity = 98
+smoothing = 42
+velocity_taper = 56
 
 [Maru Pen]
 category = Ink
@@ -82,10 +83,10 @@ tip = Nib
 note = Ultra-fine mapping nib for eyelashes, eyes and tiny cloth details
 diameter = 4
 quality = Fine
-sensitivity = 98
-smoothing = 56
+sensitivity = 99
+smoothing = 48
 opacity_pressure = 10
-velocity_taper = 48
+velocity_taper = 58
 
 [Smooth liner]
 category = Ink

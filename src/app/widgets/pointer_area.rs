@@ -460,11 +460,12 @@ impl Widget for PointerArea {
             }) if (ctx.is_pointer_capture_target() || self.capture_interrupted)
                 && self.contact == Some(*pointer) =>
             {
-                if self.capture_interrupted
+                let released_outside = (self.capture_interrupted
+                    || pointer.pointer_type == PointerType::Mouse)
                     && !self.contact_button.map_or(current.pressure > 0., |button| {
                         current.buttons.contains(button)
-                    })
-                {
+                    });
+                if released_outside {
                     self.contact = None;
                     self.contact_button = None;
                     self.capture_interrupted = false;

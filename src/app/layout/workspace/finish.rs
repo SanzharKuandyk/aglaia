@@ -165,7 +165,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
             let hsv = draft.hsv;
             flex_col((
                 scrub("Hue", (hsv.hue + 180) as u32, 0..=360, "°", |a, v| {
-                    a.editor
+                    a.drawing_editor()
                         .session
                         .update_finish(|d| d.hsv.hue = v as i16 - 180);
                 })
@@ -177,7 +177,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     0..=200,
                     "%",
                     |a, v| {
-                        a.editor
+                        a.drawing_editor()
                             .session
                             .update_finish(|d| d.hsv.saturation = (v as i32 - 100) as i8);
                     },
@@ -190,7 +190,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     0..=200,
                     "%",
                     |a, v| {
-                        a.editor
+                        a.drawing_editor()
                             .session
                             .update_finish(|d| d.hsv.lightness = (v as i32 - 100) as i8);
                     },
@@ -209,7 +209,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                 flex_row((
                     hinted(
                         chip("S-Curve", false, |a| {
-                            a.editor.session.update_finish(|d| {
+                            a.drawing_editor().session.update_finish(|d| {
                                 d.curve = CurveParams {
                                     shadows: -16,
                                     midtones: 4,
@@ -224,7 +224,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     .flex(1.),
                     hinted(
                         chip("Cool Day", false, |a| {
-                            a.editor.session.update_finish(|d| {
+                            a.drawing_editor().session.update_finish(|d| {
                                 d.curve = CurveParams {
                                     shadows: -12,
                                     midtones: 4,
@@ -239,7 +239,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     .flex(1.),
                     hinted(
                         chip("Warm", false, |a| {
-                            a.editor.session.update_finish(|d| {
+                            a.drawing_editor().session.update_finish(|d| {
                                 d.curve = CurveParams {
                                     shadows: -10,
                                     midtones: 6,
@@ -260,7 +260,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     0..=100,
                     "",
                     |a, v| {
-                        a.editor
+                        a.drawing_editor()
                             .session
                             .update_finish(|d| d.curve.shadows = (v as i32 - 50) as i8);
                     },
@@ -273,7 +273,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     0..=100,
                     "",
                     |a, v| {
-                        a.editor
+                        a.drawing_editor()
                             .session
                             .update_finish(|d| d.curve.midtones = (v as i32 - 50) as i8);
                     },
@@ -286,7 +286,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     0..=100,
                     "",
                     |a, v| {
-                        a.editor
+                        a.drawing_editor()
                             .session
                             .update_finish(|d| d.curve.highlights = (v as i32 - 50) as i8);
                     },
@@ -299,7 +299,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     0..=100,
                     "",
                     |a, v| {
-                        a.editor
+                        a.drawing_editor()
                             .session
                             .update_finish(|d| d.curve.split_tone = (v as i32 - 50) as i8);
                     },
@@ -318,7 +318,9 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                 0..=24,
                 " px",
                 |a, v| {
-                    a.editor.session.update_finish(|d| d.blur_radius = v as u8);
+                    a.drawing_editor()
+                        .session
+                        .update_finish(|d| d.blur_radius = v as u8);
                 },
             )
             .height(24.px()),
@@ -331,13 +333,13 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
         .boxed(),
         FinishMode::Gradient => {
             let g = draft.gradient;
-            let stops = g.preset.stops(app.editor.session.brush.ink);
+            let stops = g.preset.stops(app.active_editor().session.brush.ink);
             let make_row = |slice: &[(GradientPreset, &'static str)]| {
                 let items = slice
                     .iter()
                     .map(|&(preset, name)| {
                         chip(name, g.preset == preset, move |a| {
-                            a.editor
+                            a.drawing_editor()
                                 .session
                                 .update_finish(|d| d.gradient.preset = preset);
                         })
@@ -351,7 +353,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                 make_row(&GradientPreset::ALL[..3]),
                 make_row(&GradientPreset::ALL[3..]),
                 scrub("Strength", u32::from(g.strength), 0..=100, "%", |a, v| {
-                    a.editor
+                    a.drawing_editor()
                         .session
                         .update_finish(|d| d.gradient.strength = v as u8);
                 })
@@ -365,7 +367,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
-    let draft = app.editor.session.finish_draft()?;
+    let draft = app.active_editor().session.finish_draft()?;
     let mode = draft.mode;
     let modes = [
         (
@@ -399,7 +401,7 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
             .map(|(m, key, name, tip)| {
                 hinted(
                     mode_chip(key, name, mode == m, move |a| {
-                        a.editor.session.update_finish(|d| d.mode = m);
+                        a.drawing_editor().session.update_finish(|d| d.mode = m);
                     }),
                     name,
                     tip,
@@ -449,7 +451,9 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
     let footer = flex_row((
         hinted(
             footer_btn("Reset", "R", MUTED, raised_bg(), hairline(), |a| {
-                a.editor.session.update_finish(FinishDraft::reset_active);
+                a.drawing_editor()
+                    .session
+                    .update_finish(FinishDraft::reset_active);
             }),
             "Reset finish",
             "R · Reset active Finish adjustments",
@@ -457,14 +461,14 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
         FlexSpacer::Flex(1.),
         hinted(
             footer_btn("Cancel", "Q", FG, raised_bg(), hairline(), |a| {
-                a.editor.session.cancel_finish();
+                a.drawing_editor().session.cancel_finish();
             }),
             "Cancel finish",
             "Q or Esc · Discard Finish preview",
         ),
         hinted(
             footer_btn("Apply", "A", accent(), selected_bg(), accent(), |a| {
-                a.editor.session.commit_finish();
+                a.drawing_editor().session.commit_finish();
             }),
             "Apply finish",
             "A or Enter · Commit Finish adjustment to layer",
@@ -476,7 +480,7 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
         flex_row((
             label("Finish").text_size(12.5).color(FG),
             FlexSpacer::Flex(1.),
-            label(app.editor.session.current_layer().name.clone())
+            label(app.active_editor().session.current_layer().name.clone())
                 .text_size(11.)
                 .color(MUTED)
                 .line_break_mode(LineBreaking::Clip),

@@ -68,6 +68,9 @@ impl Widget for AppRoot {
         match event {
             TextEvent::Keyboard(key) => {
                 use xilem::masonry::core::keyboard::{Key, NamedKey};
+                let let_masonry_tab = !self.canvas_keys
+                    && key.state.is_down()
+                    && key.key == Key::Named(NamedKey::Tab);
                 if self.canvas_keys && key.state.is_down() {
                     if key.key == Key::Named(NamedKey::Tab) {
                         ctx.set_handled();
@@ -79,11 +82,17 @@ impl Widget for AppRoot {
                 }
                 if let Some(action) = AppEvents::from_text_event(event) {
                     ctx.submit_action::<Self::Action>(action);
+                    // Mark handled so RenderRoot does not emit a duplicate
+                    // UnhandledTextEvent to RootDriver::on_root_text_event.
+                    if !let_masonry_tab {
+                        ctx.set_handled();
+                    }
                 }
             }
             TextEvent::WindowFocusChange(_) => {
                 if let Some(action) = AppEvents::from_text_event(event) {
                     ctx.submit_action::<Self::Action>(action);
+                    ctx.set_handled();
                 }
             }
             _ => {}

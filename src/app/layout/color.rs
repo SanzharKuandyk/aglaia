@@ -81,7 +81,9 @@ pub(super) fn parse_hex_rgb(raw: &str) -> Option<[u8; 3]> {
 
 pub(super) fn begin_hex_edit(app: &mut App, target: HexEditTarget) {
     let [r, g, b, _] = match target {
-        HexEditTarget::DockPrimary | HexEditTarget::MixerPrimary => app.editor.session.brush.ink,
+        HexEditTarget::DockPrimary | HexEditTarget::MixerPrimary => {
+            app.active_editor().session.brush.ink
+        }
         HexEditTarget::MixerSecondary => app.color.secondary,
     };
     app.color.hex_edit = Some(target);
@@ -112,8 +114,8 @@ pub(super) fn commit_hex_edit(app: &mut App) -> bool {
     };
     match target {
         HexEditTarget::DockPrimary | HexEditTarget::MixerPrimary => {
-            let alpha = app.editor.session.brush.ink[3];
-            app.editor.session.brush.ink = [r, g, b, alpha];
+            let alpha = app.active_editor().session.brush.ink[3];
+            app.drawing_editor().session.brush.ink = [r, g, b, alpha];
             let hsv = Hsv::from_ink(
                 [r, g, b, alpha],
                 app.color.last_hue,
@@ -272,7 +274,7 @@ impl Wheel {
             };
         }
         let mut color = Hsv::from_ink(
-            a.editor.session.brush.ink,
+            a.active_editor().session.brush.ink,
             a.color.last_hue,
             a.color.last_saturation,
         );
@@ -288,7 +290,7 @@ impl Wheel {
         }
         a.color.last_hue = color.h;
         a.color.last_saturation = color.s;
-        a.editor.session.brush.ink = color.ink();
+        a.drawing_editor().session.brush.ink = color.ink();
         if matches!(action, Released { .. }) {
             a.color.drag = None
         }
@@ -296,7 +298,7 @@ impl Wheel {
 }
 
 fn locked(app: &App) -> bool {
-    app.editor.busy() || !matches!(app.overlay, Overlay::None) || app.document_pending()
+    app.active_editor().busy() || !matches!(app.overlay, Overlay::None) || app.document_pending()
 }
 
 pub(super) fn picker(
@@ -305,15 +307,14 @@ pub(super) fn picker(
     width: f64,
     height: f64,
 ) -> impl WidgetView<App> + use<> {
-    let ink = app.editor.session.brush.ink;
+    let session = &app.active_editor().session;
+    let ink = session.brush.ink;
     let [r, g, b, _] = ink;
     let value = Hsv::from_ink(ink, app.color.last_hue, app.color.last_saturation);
     let wheel = Wheel::new(width, height);
-    let bound_colors = app
-        .editor
-        .session
+    let bound_colors = session
         .document
-        .effective_color_set(app.editor.session.active())
+        .effective_color_set(session.active())
         .map(|(set, _)| set.colors.as_slice())
         .filter(|colors| !colors.is_empty());
     let strip_colors: Vec<[u8; 3]> = if let Some(colors) = bound_colors {
@@ -334,8 +335,9 @@ pub(super) fn picker(
             let selected = ink[..3] == [r, g, b];
             button(label(" "), move |a: &mut App| {
                 if !locked(a) {
-                    let alpha = a.editor.session.brush.ink[3];
-                    a.editor.session.brush.ink = [r, g, b, alpha];
+                    let s = &mut a.drawing_editor().session;
+                    let alpha = s.brush.ink[3];
+                    s.brush.ink = [r, g, b, alpha];
                 }
             })
             .disabled(is_locked)

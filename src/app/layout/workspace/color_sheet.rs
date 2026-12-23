@@ -46,25 +46,30 @@ fn toggle_layer_binding(app: &mut App, set_id: ColorSetId) {
     if locked(app) {
         return;
     }
-    let target = app.editor.session.active();
-    let next = if app.editor.session.current_layer().color_set == Some(set_id) {
+    let session = &mut app.drawing_editor().session;
+    let target = session.active();
+    let next = if session.current_layer().color_set == Some(set_id) {
         None
     } else {
         Some(set_id)
     };
-    app.editor.session.bind_layer_color_set(target, next);
+    session.bind_layer_color_set(target, next);
 }
 
 fn create_set_from_input(app: &mut App) {
     let raw = app.color.new_set_name.trim().to_owned();
     let name = if raw.is_empty() {
-        let index = (app.editor.session.document.color_sets.len() + 1).to_string();
+        let index = (app.active_editor().session.document.color_sets.len() + 1).to_string();
         text::fmt(copy::DEFAULT_SET_NAME, &[("index", &index)])
     } else {
         raw
     };
-    let [r, g, b, _] = app.editor.session.brush.ink;
-    match app.editor.session.add_color_set(&name, vec![[r, g, b]]) {
+    let [r, g, b, _] = app.active_editor().session.brush.ink;
+    match app
+        .drawing_editor()
+        .session
+        .add_color_set(&name, vec![[r, g, b]])
+    {
         Ok(id) => {
             app.color.active_set = Some(id);
             app.color.new_set_name.clear();
@@ -76,10 +81,10 @@ fn create_set_from_input(app: &mut App) {
 }
 
 fn create_set_from_layer(app: &mut App) {
-    let layer_id = app.editor.session.active();
-    let layer_name = app.editor.session.current_layer().name.clone();
+    let layer_id = app.active_editor().session.active();
+    let layer_name = app.active_editor().session.current_layer().name.clone();
     let colors = app
-        .editor
+        .active_editor()
         .session
         .document
         .extract_layer_colors(layer_id, DEFAULT_LAYER_EXTRACT_COUNT);
@@ -95,9 +100,11 @@ fn create_set_from_layer(app: &mut App) {
     } else {
         app.color.new_set_name.trim().to_owned()
     };
-    match app.editor.session.add_color_set(&name, colors) {
+    match app.drawing_editor().session.add_color_set(&name, colors) {
         Ok(id) => {
-            app.editor.session.bind_layer_color_set(layer_id, Some(id));
+            app.drawing_editor()
+                .session
+                .bind_layer_color_set(layer_id, Some(id));
             app.color.active_set = Some(id);
             app.color.new_set_name.clear();
             app.color.prune_swatch = false;
@@ -145,10 +152,13 @@ fn swatch_chip(
                     return;
                 }
                 if let Some((set_id, index)) = prune_from {
-                    a.editor.session.remove_color_from_set(set_id, index);
+                    a.drawing_editor()
+                        .session
+                        .remove_color_from_set(set_id, index);
                 } else {
-                    let alpha = a.editor.session.brush.ink[3];
-                    a.editor.session.brush.ink = [r, g, b, alpha];
+                    let s = &mut a.drawing_editor().session;
+                    let alpha = s.brush.ink[3];
+                    s.brush.ink = [r, g, b, alpha];
                 }
             },
         )
@@ -181,8 +191,12 @@ fn add_ink_chip(set_id: ColorSetId) -> impl WidgetView<App> + use<> {
             sized_box(icons::tinted(Icon::Add, copy::ADD_INK_TITLE, MUTED)).dims(13.px()),
             move |a: &mut App| {
                 if !locked(a) {
-                    let [r, g, b, _] = a.editor.session.brush.ink;
-                    if let Err(err) = a.editor.session.add_color_to_set(set_id, [r, g, b]) {
+                    let [r, g, b, _] = a.active_editor().session.brush.ink;
+                    if let Err(err) = a
+                        .drawing_editor()
+                        .session
+                        .add_color_to_set(set_id, [r, g, b])
+                    {
                         a.notice = err.into();
                     }
                 }
@@ -237,7 +251,7 @@ fn swatch_grid(
 }
 
 fn used_section(app: &App) -> impl WidgetView<App> + use<> {
-    let current_ink = app.editor.session.brush.ink;
+    let current_ink = app.active_editor().session.brush.ink;
     flex_col((
         flex_row((
             label(copy::USED_IN_PROJECT).text_size(12.).color(FG),
@@ -274,8 +288,9 @@ fn set_card(
     expanded_controls: bool,
 ) -> impl WidgetView<App> + use<> {
     let id = set.id;
-    let current_ink = app.editor.session.brush.ink;
-    let layer = app.editor.session.current_layer();
+    let session = &app.active_editor().session;
+    let current_ink = session.brush.ink;
+    let layer = session.current_layer();
     let directly_bound = layer.color_set == Some(id);
     let inherited = bound_info.is_some_and(|(bid, inh)| bid == id && inh);
     let is_bound = directly_bound || inherited;
@@ -354,10 +369,13 @@ fn set_card(
                 }),
                 pill(common::DELETE, false, move |a| {
                     if !locked(a) {
-                        a.editor.session.delete_color_set(id);
+                        let first = {
+                            let s = &mut a.drawing_editor().session;
+                            s.delete_color_set(id);
+                            s.document.color_sets.first().map(|s| s.id)
+                        };
                         a.color.prune_swatch = false;
-                        a.color.active_set =
-                            a.editor.session.document.color_sets.first().map(|s| s.id);
+                        a.color.active_set = first;
                     }
                 }),
             ))
@@ -383,9 +401,10 @@ pub(super) fn drawer(app: &App) -> Option<(impl WidgetView<App> + use<>, UnitPoi
     if !app.color.sheet_open || app.viewport.focus_mode || locked(app) {
         return None;
     }
-    let doc = &app.editor.session.document;
+    let editor = app.active_editor();
+    let doc = &editor.session.document;
     let bound_info = doc
-        .effective_color_set(app.editor.session.active())
+        .effective_color_set(editor.session.active())
         .map(|(s, inh)| (s.id, inh));
     let focused_id = app.focused_color_set();
     let show_all = app.color.sheet_all;
@@ -503,7 +522,7 @@ pub(super) fn drawer(app: &App) -> Option<(impl WidgetView<App> + use<>, UnitPoi
     sections.push(used_section(app).boxed());
 
     // Sit neatly beside the inspector dock, leaving clearance for the canvas chrome.
-    let view_h = app.editor.canvas.viewport.view_rect().height();
+    let view_h = editor.canvas.viewport.view_rect().height();
     let available = if view_h > 0. {
         view_h - 2. * DRAWER_MARGIN
     } else {

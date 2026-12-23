@@ -468,6 +468,25 @@ impl DrillState {
         }
     }
 
+    /// Returns `true` when the drill has active non-solution construction guides
+    /// (e.g. horizon line and vanishing points) that should draw subtly on the canvas.
+    pub(crate) fn has_canvas_guides(&self) -> bool {
+        match self {
+            Self::Boxes { settings, .. } => settings.vp_guide != boxes::VpGuide::Off,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn paint_canvas_guides<S: PaintSink + ?Sized>(
+        &self,
+        p: &mut Painter<'_, S>,
+        ctx: PaintCtx,
+    ) {
+        if let Self::Boxes { settings, inst } = self {
+            boxes::paint_canvas_guides(p, ctx, inst, *settings);
+        }
+    }
+
     pub(crate) fn paint_reference<S: PaintSink + ?Sized>(
         &self,
         p: &mut Painter<'_, S>,

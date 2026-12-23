@@ -1,5 +1,4 @@
 use std::{
-    collections::{BTreeMap, HashMap},
     io::Error,
     iter,
     sync::{
@@ -69,7 +68,7 @@ use state::{
     ShortcutState, ViewportMetrics,
 };
 use tablet::{PenInput, TouchMode};
-use training::Practice;
+use training::TrainingState;
 use updates::UpdateState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,15 +134,7 @@ pub struct App {
     activity: Activity,
     running: bool,
     window: WindowId,
-    practice: Option<Practice>,
-    training_category: Option<training::DrillCategory>,
-    training_hub_tab: training::HubTab,
-    /// Metadata-only list of saved training sessions (zero decoded pixels).
-    training_sessions: Vec<workspace::TrainingSessionRecord>,
-    /// Lazy-loaded thumbnails present strictly while viewing `HubTab::Sessions`.
-    training_session_thumbs: HashMap<String, BTreeMap<usize, workspace::SessionThumb>>,
-    training_thumbs_requested: bool,
-    training_deleting_id: Option<String>,
+    training: TrainingState,
     editor: EditorScreen,
     config: EditorConfig,
     page: Page,
@@ -199,13 +190,7 @@ impl App {
             activity: Default::default(),
             running: true,
             window: WindowId::next(),
-            practice: None,
-            training_category: None,
-            training_hub_tab: training::HubTab::Drills,
-            training_sessions: Vec::new(),
-            training_session_thumbs: HashMap::new(),
-            training_thumbs_requested: false,
-            training_deleting_id: None,
+            training: TrainingState::default(),
             editor,
             config: EditorConfig::default(),
             page: Page::Canvas,
@@ -389,27 +374,28 @@ impl App {
     /// 1) the manually selected set (if still present), 2) the active layer/folder's bound set,
     /// 3) the first set in the document.
     pub(super) fn focused_color_set(&self) -> Option<crate::document::ColorSetId> {
-        let doc = &self.editor.session.document;
+        let session = &self.active_editor().session;
+        let doc = &session.document;
         if let Some(id) = self.color.active_set
             && doc.color_set(id).is_some()
         {
             return Some(id);
         }
-        if let Some((set, _)) = doc.effective_color_set(self.editor.session.active()) {
+        if let Some((set, _)) = doc.effective_color_set(session.active()) {
             return Some(set.id);
         }
         doc.color_sets.first().map(|set| set.id)
     }
 
     fn select_brush(&mut self, index: usize) {
-        self.brushes
-            .shelf
-            .choose(index, &mut self.editor.session.brush);
+        let mut brush = self.drawing_editor().session.brush;
+        self.brushes.shelf.choose(index, &mut brush);
+        self.drawing_editor().session.brush = brush;
         if self.layer_ui.brushes_open {
             let category = self.brushes.shelf.active().category;
             self.brushes.shelf.browse(Some(category));
         }
-        self.editor.session.tool = Tool::Brush;
+        self.drawing_editor().session.tool = Tool::Brush;
         self.overlay = Overlay::None;
         self.notice.clear();
     }

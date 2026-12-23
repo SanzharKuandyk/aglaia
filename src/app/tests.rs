@@ -392,7 +392,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     app.dispatch(Training);
     let mut practice = training::Practice::with_seed(training::DrillKind::Boxes, 42);
     practice.session.set_sprint_total(Some(3));
-    app.practice = Some(practice);
+    app.training.practice = Some(practice);
     let editor = app.drawing_editor();
     editor
         .session
@@ -449,7 +449,7 @@ fn practice_preserves_the_project_and_only_saves_on_request() {
     app.receive(Reply::Saved(revision, location, None));
     assert!(app.io.target.is_none() && app.dirty());
     assert_eq!(app.editor.session.past().len(), 1);
-    assert!(!app.practice.as_ref().unwrap().unsaved());
+    assert!(!app.training.practice.as_ref().unwrap().unsaved());
 }
 
 #[test]

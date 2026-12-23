@@ -120,12 +120,11 @@ fn item(
 }
 
 fn swatch_row(app: &App) -> impl WidgetView<App> + use<> {
-    let current = app.editor.session.brush.ink;
-    let bound_colors = app
-        .editor
-        .session
+    let session = &app.active_editor().session;
+    let current = session.brush.ink;
+    let bound_colors = session
         .document
-        .effective_color_set(app.editor.session.active())
+        .effective_color_set(session.active())
         .map(|(set, _)| set.colors.as_slice())
         .filter(|colors| !colors.is_empty());
     let colors: Vec<[u8; 3]> = if let Some(bound) = bound_colors {
@@ -140,8 +139,9 @@ fn swatch_row(app: &App) -> impl WidgetView<App> + use<> {
             button(label(" "), move |a: &mut App| {
                 if !locked(a) {
                     a.layer_ui.close_quick_actions();
-                    let alpha = a.editor.session.brush.ink[3];
-                    a.editor.session.brush.ink = [r, g, b, alpha];
+                    let s = &mut a.drawing_editor().session;
+                    let alpha = s.brush.ink[3];
+                    s.brush.ink = [r, g, b, alpha];
                 }
             })
             .height(18.px())
@@ -174,7 +174,8 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
     if !app.layer_ui.quick_actions_open || app.viewport.focus_mode || locked(app) {
         return None;
     }
-    let session = &app.editor.session;
+    let editor = app.active_editor();
+    let session = &editor.session;
     let layer = session.current_layer();
     let trigger = short_key(&app.shortcuts.map.binding(QuickActions).chord);
     let card = flex_col((
@@ -187,12 +188,12 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
         rule(),
         flex_col((
             flex_row((
-                item(app, copy::FLIP_VIEW, Mirror, app.editor.canvas.mirrored).flex(1.),
+                item(app, copy::FLIP_VIEW, Mirror, editor.canvas.mirrored).flex(1.),
                 item(app, copy::ALPHA_LOCK, AlphaLock, layer.alpha_locked).flex(1.),
             ))
             .gap(5.px()),
             flex_row((
-                item(app, copy::VALUE_CHECK, ValueCheck, app.layer_ui.value_check).flex(1.),
+                item(app, copy::VALUE_CHECK, ValueCheck, app.active_value_check()).flex(1.),
                 item(
                     app,
                     copy::LIQUIFY,
@@ -237,7 +238,7 @@ pub(super) fn menu(app: &App) -> Option<(impl WidgetView<App> + use<>, (f64, f64
     .corner_radius(10.px())
     .box_shadow(floating_shadow());
 
-    let view = app.editor.canvas.viewport.view_rect();
+    let view = editor.canvas.viewport.view_rect();
     let positioned = sized_box(Slide(card, Offset::Enter)).dims((Dim::MaxContent, Dim::MaxContent));
     let offset = match app.layer_ui.quick_actions_at {
         Some(anchor) if view.width() > 0. && view.height() > 0. => clamp_anchor(anchor, view),

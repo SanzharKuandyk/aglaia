@@ -141,7 +141,7 @@ impl DrillSession {
             study_secs,
             draw_secs,
             phase: DrillPhase::Draw { remaining_ms: None },
-            paused: false,
+            paused: true,
             peek: false,
             placement,
             compare: CompareOptions::default(),
@@ -150,12 +150,14 @@ impl DrillSession {
             round: 1,
             completed_rounds: 0,
         };
-        session.begin_phase();
+        session.begin_phase(false);
         session
     }
 
-    pub(crate) fn begin_phase(&mut self) {
-        self.paused = false;
+    /// Initialize the starting phase for a round. When `auto_start` is `false`
+    /// (mode switch, settings edit, or fresh drill), timed phases start armed
+    /// and paused so the artist decides when the clock starts.
+    pub(crate) fn begin_phase(&mut self, auto_start: bool) {
         self.peek = false;
         self.compare.mode = CompareMode::Hidden;
         self.phase = if self.mode == DrillMode::Flash && self.study_secs > 0 {
@@ -167,31 +169,77 @@ impl DrillSession {
                 remaining_ms: (self.draw_secs > 0).then(|| u32::from(self.draw_secs) * 1000),
             }
         };
+        self.paused = !auto_start && self.is_timed();
+    }
+
+    pub(crate) fn is_timed(&self) -> bool {
+        matches!(
+            self.phase,
+            DrillPhase::Study { .. }
+                | DrillPhase::Draw {
+                    remaining_ms: Some(_)
+                }
+        )
+    }
+
+    /// True when a timed phase has not started counting down yet.
+    pub(crate) fn is_armed(&self) -> bool {
+        if !self.paused {
+            return false;
+        }
+        match self.phase {
+            DrillPhase::Study { remaining_ms } => remaining_ms == u32::from(self.study_secs) * 1000,
+            DrillPhase::Draw {
+                remaining_ms: Some(ms),
+            } => ms == u32::from(self.draw_secs) * 1000,
+            _ => false,
+        }
     }
 
     pub(crate) fn set_mode(&mut self, mode: DrillMode) {
-        self.mode = mode;
-        if mode == DrillMode::Flash {
-            if self.study_secs == 0 {
-                self.study_secs = 10;
-            }
-            if self.draw_secs == 0 {
-                self.draw_secs = 60;
-            }
+        if self.mode == mode {
+            return;
         }
-        self.begin_phase();
+        if mode == DrillMode::Flash && self.study_secs == 0 {
+            self.study_secs = 10;
+        }
+        self.mode = mode;
+        // Never start counting down automatically on a mode switch.
+        self.begin_phase(false);
     }
 
     pub(crate) fn set_study_secs(&mut self, secs: u16) {
         self.study_secs = secs;
         if self.mode == DrillMode::Flash {
-            self.begin_phase();
+            self.begin_phase(false);
         }
     }
 
     pub(crate) fn set_draw_secs(&mut self, secs: u16) {
         self.draw_secs = secs;
-        self.begin_phase();
+        self.begin_phase(false);
+    }
+
+    pub(crate) fn reset_timer(&mut self) {
+        self.begin_phase(false);
+    }
+
+    /// True while the artist is actively peeking at a hidden Memory reference.
+    pub(crate) fn is_peeking(&self) -> bool {
+        self.mode == DrillMode::Flash
+            && self.peek
+            && matches!(self.phase, DrillPhase::Draw { .. })
+            && self.compare.mode == CompareMode::Hidden
+    }
+
+    /// Hide a temporary Memory peek once the artist resumes drawing.
+    pub(crate) fn dismiss_peek(&mut self) -> bool {
+        if self.peek {
+            self.peek = false;
+            true
+        } else {
+            false
+        }
     }
 
     pub(crate) fn set_sprint_total(&mut self, total: Option<u8>) {
@@ -204,8 +252,9 @@ impl DrillSession {
     }
 
     pub(crate) fn reroll(&mut self, next_seed: u64) {
+        let was_running = self.is_ticking();
         self.seed = next_seed;
-        self.begin_phase();
+        self.begin_phase(was_running);
     }
 
     pub(crate) fn is_ticking(&self) -> bool {
@@ -238,8 +287,15 @@ impl DrillSession {
     }
 
     pub(crate) fn toggle_compare(&mut self) {
+        if matches!(self.phase, DrillPhase::Study { .. }) {
+            // In Study phase, skip straight to Draw instead of jumping into Compare
+            // before the artist has made a single mark.
+            self.skip_study();
+            return;
+        }
         if self.show_solution() {
             self.compare.mode = CompareMode::Hidden;
+            self.peek = false;
             if self.phase == DrillPhase::Compare {
                 self.phase = DrillPhase::Draw {
                     remaining_ms: (self.draw_secs > 0).then(|| u32::from(self.draw_secs) * 1000),
@@ -247,6 +303,7 @@ impl DrillSession {
                 self.paused = true;
             }
         } else {
+            self.peek = false;
             self.compare.mode = self.preferred_compare;
             self.phase = DrillPhase::Compare;
             self.paused = true;
@@ -380,10 +437,15 @@ mod tests {
     fn flash_session_transitions_study_draw_compare() {
         let mut s = DrillSession::new(7, DrillMode::Flash, RefPlacement::Sidebar, 30, Some(2));
         s.set_study_secs(5);
+        // Mode / timer setup arms the clock without auto-starting it.
         assert!(matches!(s.phase, DrillPhase::Study { remaining_ms: 5000 }));
+        assert!(s.is_armed());
+        assert!(!s.is_ticking());
         assert!(s.show_reference());
         assert!(!s.show_solution());
 
+        s.toggle_pause();
+        assert!(s.is_ticking());
         assert!(s.tick_ms(5000));
         assert!(matches!(
             s.phase,

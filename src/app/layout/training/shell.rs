@@ -1,119 +1,49 @@
-//! Active drill shell: single slim top strip, compact left tool rail,
-//! flush flat right inspector sidebar (Reference preview + Drill/Session tabs)
-//! and conditional countdown timer task that unmounts completely when idle.
-
-use std::time::Duration;
+//! Training drill chrome mounted directly inside the real editor workspace:
+//! a slim drill strip above the editor's contextual bar and a flush right
+//! drill panel (fixed-height Reference preview + Drill/Session tabs).
 
 use xilem::{
-    WidgetView,
-    core::fork,
+    Color, WidgetView,
     masonry::{
         layout::{AsUnit, Dim},
         properties::{AutoHideScrollBar, LineBreaking, Padding, types::CrossAxisAlignment},
     },
     style::Style,
-    tokio::time::sleep,
-    view::{FlexExt, FlexSpacer, button, flex_col, flex_row, label, portal, sized_box, task},
+    view::{FlexExt, FlexSpacer, button, flex_col, flex_row, label, portal, sized_box},
 };
 
 use crate::{
     app::{
         App, Overlay,
-        screens::CanvasView,
         training::{
             CompareMode, DRAW_PRESETS_SECS, DrillMode, Practice, RefPlacement, SPRINT_PRESETS,
-            SidebarTab, TIMER_TICK_MS,
+            SidebarTab,
         },
     },
-    config::Command::*,
-    editor::Tool,
+    config::Command::Save,
     text::{self, training as copy},
 };
 
 use super::super::{
-    BASE, FG, Icon, MUTED, accent, bar_bg, hairline, panel_bg, recessed_bg, rule, scrub,
-    selected_bg, tinted,
+    BASE, FG, Icon, MUTED, accent, bar_bg, hairline, panel_bg, recessed_bg, scrub, selected_bg,
+    tinted,
 };
 use super::controls::drill_controls;
 use super::widgets::{
-    labeled_control, phase_timer_pill, rail_btn, segmented, sidebar_header, sidebar_ref_pane,
-    sidebar_shows_ref, swatch_strip, switch_row,
+    STRIP_BTN_HEIGHT, labeled_control, pill_chip, section_card, segmented, sidebar_ref_pane,
+    swatch_strip, switch_row, timer_controls,
 };
 
-const TIMER_TICK: Duration = Duration::from_millis(TIMER_TICK_MS as u64);
-const SIDEBAR_WIDTH: f64 = 264.0;
-const TOOL_RAIL_WIDTH: f64 = 44.0;
-const TOP_BTN_HEIGHT: f64 = 26.0;
+pub(in crate::app::layout) const PANEL_WIDTH: f64 = 276.0;
+const SHOW_TITLE_MIN_WIDTH: f64 = 620.0;
+const SHOW_RATIO_MIN_WIDTH: f64 = 740.0;
 
-pub(super) fn content(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
-    let ticking = p.session.is_ticking() && matches!(app.overlay, Overlay::None);
-    let top = top_strip(app, p);
-    let rail = tool_rail(p);
-    let show_sidebar = p.sidebar_open && !app.viewport.compact;
-
-    let canvas_area = CanvasView::content(
-        &p.editor,
-        app.pen.settings.touch,
-        app.display.current,
-        None,
-        None,
-        p.value_check,
-        app.brushes.size_preview,
-        p.overlay_epoch,
-    );
-
-    let sidebar = show_sidebar.then(|| {
-        flex_row((
-            sized_box(label(""))
-                .width(1.px())
-                .background_color(hairline()),
-            right_sidebar(app, p),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(0.px())
-    });
-
-    let stage = flex_row((
-        rail,
-        sized_box(label(""))
-            .width(1.px())
-            .background_color(hairline()),
-        canvas_area.flex(1.),
-        sidebar,
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(0.px());
-
-    let shell = flex_col((
-        top,
-        sized_box(label(""))
-            .height(1.px())
-            .background_color(hairline()),
-        stage.flex(1.),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(0.px());
-
-    fork(
-        shell,
-        ticking.then(|| {
-            task(
-                |proxy, _: &mut App| async move {
-                    loop {
-                        sleep(TIMER_TICK).await;
-                        if proxy.message(()).is_err() {
-                            break;
-                        }
-                    }
-                },
-                |app: &mut App, ()| app.tick_practice(),
-            )
-        }),
-    )
-}
-
-fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
+pub(in crate::app::layout) fn top_strip(app: &App, available: f64) -> impl WidgetView<App> + use<> {
+    let Some(p) = &app.training.practice else {
+        return flex_row(()).height(0.px()).boxed();
+    };
     let spec = p.spec();
+    let show_title = !app.viewport.compact && available >= SHOW_TITLE_MIN_WIDTH;
     let round_str = p.session.round.to_string();
     let round_text = match p.session.sprint_total {
         Some(total) => {
@@ -126,19 +56,23 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         None => text::fmt(copy::ROUND_SINGLE, &[("round", round_str.as_str())]),
     };
 
-    let value_ratio = p
-        .sheet_dark_pct
-        .zip(p.drill.target_dark_pct())
-        .map(|(actual, target)| {
-            let a_str = actual.to_string();
-            let t_str = target.to_string();
-            label(text::fmt(
-                copy::VALUE_RATIO,
-                &[("actual", a_str.as_str()), ("target", t_str.as_str())],
-            ))
-            .text_size(11.5)
-            .color(accent())
-        });
+    let value_ratio = (available >= SHOW_RATIO_MIN_WIDTH)
+        .then(|| {
+            p.sheet_dark_pct
+                .zip(p.drill.target_dark_pct())
+                .map(|(actual, target)| {
+                    let a_str = actual.to_string();
+                    let t_str = target.to_string();
+                    label(text::fmt(
+                        copy::VALUE_RATIO,
+                        &[("actual", a_str.as_str()), ("target", t_str.as_str())],
+                    ))
+                    .text_size(11.5)
+                    .color(accent())
+                    .line_break_mode(LineBreaking::Clip)
+                })
+        })
+        .flatten();
 
     let comparing = p.session.show_solution();
     let on_last = p
@@ -149,24 +83,29 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     let back_btn = button(
         flex_row((
             sized_box(tinted(Icon::ChevronLeft, copy::DRILLS_BACK, MUTED)).dims(13.px()),
-            (!app.viewport.compact).then(|| label(copy::DRILLS_BACK).text_size(12.0).color(MUTED)),
+            (!app.viewport.compact).then(|| {
+                label(copy::DRILLS_BACK)
+                    .text_size(12.0)
+                    .color(MUTED)
+                    .line_break_mode(LineBreaking::Clip)
+            }),
         ))
         .gap(3.px()),
         |a: &mut App| {
             if a.drawing_editor().busy() {
                 return;
             }
-            if a.practice.as_ref().is_some_and(Practice::unsaved) {
+            if a.training.practice.as_ref().is_some_and(Practice::unsaved) {
                 a.overlay = Overlay::ReviewPractice;
             } else {
                 a.close_practice_to_hub();
             }
         },
     )
-    .height(TOP_BTN_HEIGHT.px())
-    .padding(Padding::from_vh(2.px(), 7.px()))
-    .background_color(xilem::Color::TRANSPARENT)
-    .border_width(0.px())
+    .height(STRIP_BTN_HEIGHT.px())
+    .padding(Padding::from_vh(0.px(), 8.px()))
+    .background_color(Color::TRANSPARENT)
+    .border(Color::TRANSPARENT, 1.px())
     .corner_radius(6.px());
 
     let sep = || {
@@ -199,8 +138,8 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         .gap(5.px()),
         App::toggle_practice_compare,
     )
-    .height(TOP_BTN_HEIGHT.px())
-    .padding(Padding::from_vh(2.px(), 10.px()))
+    .height(STRIP_BTN_HEIGHT.px())
+    .padding(Padding::from_vh(0.px(), 10.px()))
     .background_color(if comparing {
         selected_bg()
     } else {
@@ -227,10 +166,10 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         .line_break_mode(LineBreaking::Clip),
         App::advance_practice,
     )
-    .height(TOP_BTN_HEIGHT.px())
-    .padding(Padding::from_vh(2.px(), 12.px()))
+    .height(STRIP_BTN_HEIGHT.px())
+    .padding(Padding::from_vh(0.px(), 12.px()))
     .background_color(accent())
-    .border_width(0.px())
+    .border(accent(), 1.px())
     .corner_radius(6.px());
 
     let panel_btn = (!app.viewport.compact).then(|| {
@@ -242,18 +181,18 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
             ))
             .dims(14.px()),
             |a: &mut App| {
-                if let Some(p) = &mut a.practice {
+                if let Some(p) = &mut a.training.practice {
                     p.sidebar_open = !p.sidebar_open;
                     a.mark_chrome_dirty();
                 }
             },
         )
-        .dims(TOP_BTN_HEIGHT.px())
+        .dims(STRIP_BTN_HEIGHT.px())
         .padding(5.px())
         .background_color(if p.sidebar_open {
             selected_bg()
         } else {
-            xilem::Color::TRANSPARENT
+            Color::TRANSPARENT
         })
         .border(
             if p.sidebar_open {
@@ -269,15 +208,18 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     flex_row((
         back_btn,
         sep(),
-        (!app.viewport.compact).then(|| {
+        show_title.then(|| {
             label(spec.title)
-                .text_size(13.0)
+                .text_size(12.5)
                 .color(FG)
                 .line_break_mode(LineBreaking::Clip)
         }),
-        label(round_text).text_size(11.5).color(MUTED),
+        label(round_text)
+            .text_size(11.5)
+            .color(MUTED)
+            .line_break_mode(LineBreaking::Clip),
         FlexSpacer::Flex(1.),
-        phase_timer_pill(&p.session),
+        timer_controls(&p.session),
         FlexSpacer::Flex(1.),
         value_ratio,
         compare_btn,
@@ -285,148 +227,23 @@ fn top_strip(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         panel_btn.is_some().then(sep),
         panel_btn,
     ))
-    .gap(8.px())
-    .padding(Padding::from_vh(5.px(), 10.px()))
+    .gap(7.px())
+    .padding(Padding::from_vh(4.px(), 9.px()))
     .background_color(bar_bg())
+    .boxed()
 }
 
-fn tool_rail(p: &Practice) -> impl WidgetView<App> + use<> {
-    let tool = p.editor.tool();
-    let swatches = p
-        .drill
-        .palette()
-        .map(|pal| swatch_strip(pal, p.editor.session.brush.ink));
-    let size_text = format!("{}", p.editor.session.tool_diameter());
-    let size_controls = flex_col((
-        button(label("+").text_size(12.0).color(FG), |a: &mut App| {
-            a.dispatch(Larger)
-        })
-        .dims((28.px(), 20.px()))
-        .padding(0.px())
-        .background_color(recessed_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(5.px()),
-        label(size_text).text_size(10.5).color(MUTED),
-        button(label("−").text_size(12.0).color(FG), |a: &mut App| {
-            a.dispatch(Smaller)
-        })
-        .dims((28.px(), 20.px()))
-        .padding(0.px())
-        .background_color(recessed_bg())
-        .border(hairline(), 1.px())
-        .corner_radius(5.px()),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Center)
-    .gap(2.px());
-
-    let rail = flex_col((
-        rail_btn(
-            Icon::Brush,
-            copy::TOOL_BRUSH,
-            "B",
-            tool == Tool::Brush,
-            false,
-            |a| a.dispatch(Brush),
-        ),
-        rail_btn(
-            Icon::Eraser,
-            copy::TOOL_ERASER,
-            "E",
-            tool == Tool::Eraser,
-            false,
-            |a| a.dispatch(Eraser),
-        ),
-        size_controls,
-        rail_btn(
-            Icon::Pressure,
-            copy::TOOL_STABILIZE,
-            "Z",
-            p.editor.session.brush.smoothing > 0,
-            false,
-            |a| a.dispatch(Stabilize),
-        ),
-        swatches,
-        rule(),
-        rail_btn(
-            Icon::Swap,
-            copy::TOOL_FLIP,
-            "F",
-            p.editor.canvas.mirrored,
-            false,
-            |a| a.dispatch(Mirror),
-        ),
-        rail_btn(
-            Icon::Value,
-            copy::TOOL_VALUE,
-            ", U",
-            p.value_check,
-            false,
-            |a| a.dispatch(ValueCheck),
-        ),
-        rail_btn(Icon::Undo, copy::TOOL_UNDO, "Ctrl+Z", false, false, |a| {
-            a.dispatch(Undo)
-        }),
-        rail_btn(
-            Icon::Redo,
-            copy::TOOL_REDO,
-            "Ctrl+Shift+Z",
-            false,
-            false,
-            |a| a.dispatch(Redo),
-        ),
-        rail_btn(Icon::Fit, copy::TOOL_FIT, "0", false, false, |a| {
-            a.dispatch(Fit)
-        }),
-        rail_btn(
-            Icon::Clear,
-            copy::CLEAR_SHEET,
-            "Backspace",
-            false,
-            false,
-            App::clear_practice_sheet,
-        ),
-        FlexSpacer::Flex(1.),
-        rail_btn(Icon::Save, copy::SAVE_COPY, "Ctrl+S", false, false, |a| {
-            a.dispatch(Save)
-        }),
-        rail_btn(
-            Icon::MoveProject,
-            copy::CONTINUE_CANVAS,
-            copy::CONTINUE_CANVAS_DETAIL,
-            false,
-            true,
-            App::request_promote_practice,
-        ),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Center)
-    .gap(5.px())
-    .padding(Padding::from_vh(8.px(), 5.px()));
-
-    sized_box(rail)
-        .dims((Dim::Fixed(TOOL_RAIL_WIDTH.px()), Dim::Stretch))
-        .background_color(panel_bg())
-}
-
-/// Flush flat right sidebar matching Aglaia's Canvas dock: compact square
-/// Reference pane on top (when active), followed by a crisp 2-tab (`Drill` /
-/// `Session`) inspector using full-width segmented controls, native `scrub`
-/// sliders and right-aligned toggle switches.
-fn right_sidebar(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
-    let has_ref = sidebar_shows_ref(p);
-    let ref_height = (app.viewport.height * 0.24).clamp(112.0, 192.0);
-    let top_pane = if has_ref {
-        sidebar_ref_pane(p, ref_height).boxed()
-    } else {
-        flex_col((
-            sidebar_header(copy::TAB_DRILL, false, p.session.seed_hex()),
-            sized_box(label(""))
-                .height(1.px())
-                .background_color(hairline()),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(0.px())
-        .boxed()
+/// Flush flat right Training panel mounted alongside the real editor canvas:
+/// fixed-height Reference pane on top (zero vertical jump across all modes),
+/// followed by a crisp 2-tab (`Drill` / `Session`) inspector.
+pub(in crate::app::layout) fn panel(app: &App) -> impl WidgetView<App> + use<> {
+    let Some(p) = &app.training.practice else {
+        return sized_box(label("")).width(0.px()).boxed();
     };
+    // Keep the Reference container mounted at the exact same height across
+    // Copy, Memory, Solve and On-canvas states so controls below never jump.
+    let ref_height = ((app.viewport.height - 340.0) * 0.55).clamp(108.0, 252.0);
+    let top_pane = sidebar_ref_pane(p, ref_height);
 
     let tabs = sized_box(segmented(
         vec![
@@ -435,7 +252,7 @@ fn right_sidebar(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
         ],
         p.sidebar_tab,
         |a, tab| {
-            if let Some(p) = &mut a.practice {
+            if let Some(p) = &mut a.training.practice {
                 p.sidebar_tab = tab;
                 a.mark_chrome_dirty();
             }
@@ -454,8 +271,8 @@ fn right_sidebar(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
     };
 
     let scrollable = portal(sized_box(body).padding(Padding {
-        top: 4.px(),
-        bottom: 10.px(),
+        top: 6.px(),
+        bottom: 12.px(),
         left: 10.px(),
         right: 10.px(),
     }))
@@ -468,8 +285,9 @@ fn right_sidebar(app: &App, p: &Practice) -> impl WidgetView<App> + use<> {
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(0.px()),
     )
-    .dims((Dim::Fixed(SIDEBAR_WIDTH.px()), Dim::Stretch))
+    .dims((Dim::Fixed(PANEL_WIDTH.px()), Dim::Stretch))
     .background_color(panel_bg())
+    .boxed()
 }
 
 fn drill_tab(p: &Practice) -> impl WidgetView<App> + use<> {
@@ -481,23 +299,43 @@ fn drill_tab(p: &Practice) -> impl WidgetView<App> + use<> {
     if spec.supports_solve {
         modes.push((copy::MODE_SOLVE, DrillMode::Solve));
     }
+    let mode_hint = match p.session.mode {
+        DrillMode::Copy => copy::MODE_COPY_HINT,
+        DrillMode::Flash => copy::MODE_FLASH_HINT,
+        DrillMode::Solve => copy::MODE_SOLVE_HINT,
+    };
 
-    flex_col((
-        labeled_control(
-            copy::MODE_LABEL,
+    let palette_card = p.drill.palette().map(|pal| {
+        section_card(
+            copy::SECTION_PALETTE,
+            swatch_strip(pal, p.editor.session.brush.ink),
+        )
+    });
+
+    let mode_card = section_card(
+        copy::MODE_LABEL,
+        flex_col((
             segmented(modes, p.session.mode, |a, m| {
-                if let Some(p) = &mut a.practice {
+                if let Some(p) = &mut a.training.practice {
                     p.session.set_mode(m);
                     p.bump_overlay();
                     a.mark_chrome_dirty();
                 }
             }),
-        ),
-        rule(),
-        drill_controls(p),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(7.px())
+            label(mode_hint)
+                .text_size(11.0)
+                .color(MUTED)
+                .line_break_mode(LineBreaking::WordWrap),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(6.px()),
+    );
+
+    let settings_card = section_card(copy::SECTION_SETTINGS, drill_controls(p));
+
+    flex_col((palette_card, mode_card, settings_card))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(10.px())
 }
 
 fn session_tab(p: &Practice) -> impl WidgetView<App> + use<> {
@@ -531,98 +369,126 @@ fn session_tab(p: &Practice) -> impl WidgetView<App> + use<> {
         .clamp(15.0, 100.0) as u32;
     let study_secs = u32::from(p.session.study_secs).clamp(5, 30);
 
-    flex_col((
-        (p.session.mode == DrillMode::Flash).then(|| {
-            scrub(copy::STUDY_LABEL, study_secs, 5..=30, " s", |a, secs| {
-                if let Some(p) = &mut a.practice {
-                    p.session.set_study_secs(secs as u16);
-                    p.bump_overlay();
-                    a.mark_chrome_dirty();
-                }
-            })
-        }),
-        labeled_control(
-            copy::DRAW_LABEL,
-            segmented(draw_items, p.session.draw_secs, |a, s| {
-                if let Some(p) = &mut a.practice {
-                    p.session.set_draw_secs(s);
-                    p.bump_overlay();
-                    a.mark_chrome_dirty();
-                }
+    let timing_card = section_card(
+        copy::SECTION_TIMING,
+        flex_col((
+            (p.session.mode == DrillMode::Flash).then(|| {
+                scrub(copy::STUDY_LABEL, study_secs, 5..=30, " s", |a, secs| {
+                    if let Some(p) = &mut a.training.practice {
+                        p.session.set_study_secs(secs as u16);
+                        p.bump_overlay();
+                        a.mark_chrome_dirty();
+                    }
+                })
             }),
-        ),
-        labeled_control(
-            copy::SPRINT_LABEL,
-            segmented(sprint_items, p.session.sprint_total, |a, total| {
-                if let Some(p) = &mut a.practice {
-                    p.session.set_sprint_total(total);
-                    a.mark_chrome_dirty();
-                }
-            }),
-        ),
-        rule(),
-        labeled_control(
-            copy::COMPARE_MODE_LABEL,
-            segmented(
-                vec![
-                    (copy::COMPARE_GHOST, CompareMode::GhostOverlay),
-                    (copy::COMPARE_SPLIT, CompareMode::SideBySide),
-                ],
-                p.session.preferred_compare,
-                |a, cm| {
-                    if let Some(p) = &mut a.practice {
-                        p.session.preferred_compare = cm;
-                        if p.session.show_solution() {
-                            p.session.set_compare_mode(cm);
+            labeled_control(
+                copy::DRAW_LABEL,
+                segmented(draw_items, p.session.draw_secs, |a, s| {
+                    if let Some(p) = &mut a.training.practice {
+                        p.session.set_draw_secs(s);
+                        p.bump_overlay();
+                        a.mark_chrome_dirty();
+                    }
+                }),
+            ),
+            labeled_control(
+                copy::SPRINT_LABEL,
+                segmented(sprint_items, p.session.sprint_total, |a, total| {
+                    if let Some(p) = &mut a.training.practice {
+                        p.session.set_sprint_total(total);
+                        a.mark_chrome_dirty();
+                    }
+                }),
+            ),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(7.px()),
+    );
+
+    let compare_card = section_card(
+        copy::SECTION_COMPARE,
+        flex_col((
+            labeled_control(
+                copy::COMPARE_MODE_LABEL,
+                segmented(
+                    vec![
+                        (copy::COMPARE_GHOST, CompareMode::GhostOverlay),
+                        (copy::COMPARE_SPLIT, CompareMode::SideBySide),
+                    ],
+                    p.session.preferred_compare,
+                    |a, cm| {
+                        if let Some(p) = &mut a.training.practice {
+                            p.session.preferred_compare = cm;
+                            if p.session.show_solution() {
+                                p.session.set_compare_mode(cm);
+                            }
+                            p.bump_overlay();
+                            a.mark_chrome_dirty();
                         }
+                    },
+                ),
+            ),
+            scrub(
+                copy::COMPARE_OPACITY,
+                opacity_pct,
+                15..=100,
+                "%",
+                |a, pct| {
+                    if let Some(p) = &mut a.training.practice {
+                        p.session.compare.opacity = (pct as f32) / 100.0;
                         p.bump_overlay();
                         a.mark_chrome_dirty();
                     }
                 },
             ),
-        ),
-        scrub(
-            copy::COMPARE_OPACITY,
-            opacity_pct,
-            15..=100,
-            "%",
-            |a, pct| {
-                if let Some(p) = &mut a.practice {
-                    p.session.compare.opacity = (pct as f32) / 100.0;
-                    p.bump_overlay();
-                    a.mark_chrome_dirty();
-                }
-            },
-        ),
-        switch_row(
-            copy::CONSTRUCTION_GUIDES,
-            p.session.compare.show_construction,
-            |a| {
-                if let Some(p) = &mut a.practice {
-                    p.session.compare.show_construction = !p.session.compare.show_construction;
-                    p.bump_overlay();
-                    a.mark_chrome_dirty();
-                }
-            },
-        ),
-        (p.session.mode != DrillMode::Solve).then(|| {
             switch_row(
-                copy::REF_ON_CANVAS,
-                p.session.placement == RefPlacement::OnCanvas,
+                copy::CONSTRUCTION_GUIDES,
+                p.session.compare.show_construction,
                 |a| {
-                    if let Some(p) = &mut a.practice {
-                        p.session.placement = if p.session.placement == RefPlacement::OnCanvas {
-                            RefPlacement::Sidebar
-                        } else {
-                            RefPlacement::OnCanvas
-                        };
+                    if let Some(p) = &mut a.training.practice {
+                        p.session.compare.show_construction = !p.session.compare.show_construction;
                         p.bump_overlay();
                         a.mark_chrome_dirty();
                     }
                 },
-            )
-        }),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(7.px())
+            ),
+            (p.session.mode != DrillMode::Solve).then(|| {
+                switch_row(
+                    copy::REF_ON_CANVAS,
+                    p.session.placement == RefPlacement::OnCanvas,
+                    |a| {
+                        if let Some(p) = &mut a.training.practice {
+                            p.session.placement = if p.session.placement == RefPlacement::OnCanvas {
+                                RefPlacement::Sidebar
+                            } else {
+                                RefPlacement::OnCanvas
+                            };
+                            p.bump_overlay();
+                            a.mark_chrome_dirty();
+                        }
+                    },
+                )
+            }),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(7.px()),
+    );
+
+    let sheet_card = section_card(
+        copy::SECTION_SHEET,
+        flex_col((
+            flex_row((
+                pill_chip(copy::CLEAR_SHEET, false, App::clear_practice_sheet).flex(1.),
+                pill_chip(copy::SAVE_COPY, false, |a| a.dispatch(Save)).flex(1.),
+            ))
+            .gap(6.px()),
+            pill_chip(copy::CONTINUE_CANVAS, true, App::request_promote_practice),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(6.px()),
+    );
+
+    flex_col((timing_card, compare_card, sheet_card))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(10.px())
 }

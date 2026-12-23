@@ -1,7 +1,11 @@
 //! Main drawing workspace: tool rail, top contextual strip, canvas stack,
-//! floating panels, inspector dock and status footer.
+//! floating panels, inspector dock, optional training drill panel and footer.
 
-use crate::app::reference;
+use std::time::Duration;
+
+use xilem::{core::fork, tokio::time::sleep, view::task};
+
+use crate::app::{reference, training::TIMER_TICK_MS};
 
 use super::*;
 
@@ -21,13 +25,40 @@ const SLIDER_HEIGHT: f64 = 28.;
 const TOOL_BUTTON_PX: f64 = 32.;
 const TOOL_ICON_PX: f64 = 18.;
 const SWATCH_CHIP_PX: f64 = 20.;
+const TIMER_TICK: Duration = Duration::from_millis(TIMER_TICK_MS as u64);
+
+pub(super) fn shows_training_panel(app: &App) -> bool {
+    app.training
+        .practice
+        .as_ref()
+        .filter(|_| app.page == Page::Training)
+        .is_some_and(|p| p.sidebar_open)
+        && !app.viewport.focus_mode
+        && !app.viewport.compact
+}
+
+pub(super) fn is_dock_docked(app: &App) -> bool {
+    !app.is_practicing()
+        && app.viewport.show_inspector
+        && !app.viewport.focus_mode
+        && !app.viewport.compact
+}
 
 pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let epoch = app.chrome_epoch();
     let layout = app.layout_spec();
     let dock_width = f64::from(layout.width);
-    let visible = app.viewport.show_inspector && !app.viewport.focus_mode;
-    let docked = visible && !app.viewport.compact;
+    let practice = app
+        .training
+        .practice
+        .as_ref()
+        .filter(|_| app.page == Page::Training);
+    let practicing = practice.is_some();
+    let visible = !practicing && app.viewport.show_inspector && !app.viewport.focus_mode;
+    let show_training_panel = shows_training_panel(app);
+    let docked = is_dock_docked(app);
+    let ticking =
+        practice.is_some_and(|p| p.session.is_ticking()) && matches!(app.overlay, Overlay::None);
     let reference = (app.reference.visible
         && !app.viewport.focus_mode
         && app.reference.image.is_some())
@@ -80,6 +111,16 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .alignment(UnitPoint::TOP_LEFT)
     });
     let center = flex_col((
+        (practicing && !app.viewport.focus_mode).then(|| {
+            chrome_memo(epoch, |a| {
+                training::shell::top_strip(a, context::strip_width(a))
+            })
+        }),
+        (practicing && !app.viewport.focus_mode).then(|| {
+            sized_box(label(""))
+                .height(1.px())
+                .background_color(hairline())
+        }),
         (!app.viewport.focus_mode).then(|| chrome_memo(epoch, context::bar)),
         (!app.viewport.focus_mode).then(|| {
             sized_box(label(""))
@@ -88,14 +129,18 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
         }),
         zstack((
             CanvasView::content(
-                &app.editor,
+                app.active_editor(),
                 app.pen.settings.touch,
                 app.display.current,
-                Some(app.io.generation),
+                if practicing {
+                    None
+                } else {
+                    Some(app.io.generation)
+                },
                 app.layer_ui.blend_preview,
-                app.layer_ui.value_check,
+                app.active_value_check(),
                 app.brushes.size_preview,
-                0,
+                practice.map_or(0, |p| p.overlay_epoch),
             ),
             reference,
             brushes,
@@ -114,12 +159,18 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             .width(1.px())
             .background_color(hairline())
     };
+    let training_panel = show_training_panel.then(|| {
+        flex_row((rail_edge(), chrome_memo(epoch, training::shell::panel)))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(0.px())
+    });
     let area = flex_row((
         (!app.viewport.focus_mode && !layout.left).then(|| chrome_memo(epoch, tools)),
         (!app.viewport.focus_mode && !layout.left).then(rail_edge),
         (docked && layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
         center.flex(1.),
         (docked && !layout.left).then(|| FlexSpacer::Fixed(dock_width.px())),
+        training_panel,
         (!app.viewport.focus_mode && layout.left).then(rail_edge),
         (!app.viewport.focus_mode && layout.left).then(|| chrome_memo(epoch, tools)),
     ))
@@ -136,7 +187,22 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             UnitPoint::TOP_RIGHT
         })
     });
-    zstack((area, dock))
+    fork(
+        zstack((area, dock)),
+        ticking.then(|| {
+            task(
+                |proxy, _: &mut App| async move {
+                    loop {
+                        sleep(TIMER_TICK).await;
+                        if proxy.message(()).is_err() {
+                            break;
+                        }
+                    }
+                },
+                |app: &mut App, ()| app.tick_practice(),
+            )
+        }),
+    )
 }
 
 fn divider() -> impl WidgetView<App> {
@@ -146,10 +212,11 @@ fn divider() -> impl WidgetView<App> {
 }
 
 fn tools(app: &App) -> impl WidgetView<App> + use<> {
+    let editor = app.active_editor();
     let key = |cmd: Command| app.shortcuts.map.binding(cmd).chord.clone();
     let tool = |cmd: Command, tool, glyph, desc: &'static str| {
-        let on = app.editor.tool() == tool
-            || (tool == Tool::Line && matches!(app.editor.tool(), Tool::Rectangle | Tool::Ellipse));
+        let on = editor.tool() == tool
+            || (tool == Tool::Line && matches!(editor.tool(), Tool::Rectangle | Tool::Ellipse));
         let chord = key(cmd);
         let detail = if chord.is_empty() {
             desc.to_owned()
@@ -182,7 +249,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
         button(
             sized_box(zstack((
                 swatch(app.color.secondary, UnitPoint::BOTTOM_RIGHT),
-                swatch(app.editor.session.brush.ink, UnitPoint::TOP_LEFT),
+                swatch(editor.session.brush.ink, UnitPoint::TOP_LEFT),
             )))
             .dims(TOOL_BUTTON_PX.px()),
             |a: &mut App| a.dispatch(Colors),
@@ -193,6 +260,7 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
         "Color mixer",
         format!("{} · Pick shades and light variants", key(Colors)),
     );
+    let liquify_active = editor.session.liquify_draft().is_some();
     flex_col((
         vec![
             tool(Brush, Tool::Brush, Icon::Brush, "Paint with active brush"),
@@ -227,14 +295,14 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
                 sized_box(icons::symbol(
                     Icon::Liquify,
                     Liquify.tool_label(),
-                    app.editor.session.liquify_draft().is_some(),
+                    liquify_active,
                 ))
                 .dims(TOOL_ICON_PX.px()),
                 |a: &mut App| a.dispatch(Liquify),
             )
             .dims(TOOL_BUTTON_PX.px())
             .padding(7.px())
-            .background_color(if app.editor.session.liquify_draft().is_some() {
+            .background_color(if liquify_active {
                 selected_bg()
             } else {
                 panel_bg()
@@ -281,5 +349,5 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn locked(app: &App) -> bool {
-    !matches!(app.overlay, Overlay::None) || app.document_pending() || app.editor.busy()
+    !matches!(app.overlay, Overlay::None) || app.document_pending() || app.active_editor().busy()
 }

@@ -93,7 +93,7 @@ impl Preview {
 
 impl App {
     pub(super) fn show_replay(&mut self) {
-        let replay = self.editor.session.replay();
+        let replay = self.active_editor().session.replay();
         self.overlay = Overlay::Timelapse(Box::new(Preview {
             timeline: Timeline::new(replay.len()),
             canvas: CanvasView::new(&replay.document),

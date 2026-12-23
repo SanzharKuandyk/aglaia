@@ -1210,3 +1210,87 @@ fn color_sheet_switches_tabs_consistently_and_keeps_space_in_input() {
     assert!(app.color.hex_edit.is_none());
     assert!(!app.color.hex_error);
 }
+
+#[test]
+fn training_uses_full_editor_with_stable_reference_and_equal_buttons() {
+    use crate::app::training::{DrillKind, DrillMode};
+
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    // Start Boxes in Space drill inside the real editor workspace.
+    app.dispatch(Command::Training);
+    app.start_drill(DrillKind::Boxes);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+
+    // Full editor tools (Lasso, Liquify) are mounted directly in Training, while
+    // the Color/Layers dock is omitted so the Reference & Drill panel owns the right side.
+    assert!(find_named(tree, "Lasso").is_some());
+    assert!(find_named(tree, "Liquify warp").is_some());
+    assert!(find_named(tree, "Layers").is_none());
+
+    // Equal button heights in both the top drill strip and Reference header.
+    let compare_box = action_bounds(tree, "Compare");
+    let next_box = action_bounds(tree, "Next");
+    assert!(
+        (compare_box.height() - next_box.height()).abs() < 0.01,
+        "Compare ({}) and Next ({}) must have identical height",
+        compare_box.height(),
+        next_box.height()
+    );
+    let on_canvas_box = action_bounds(tree, "On canvas");
+    let reroll_box = action_bounds(tree, "Reroll");
+    assert!(
+        (on_canvas_box.height() - reroll_box.height()).abs() < 0.01,
+        "On canvas ({}) and Reroll ({}) must have identical height",
+        on_canvas_box.height(),
+        reroll_box.height()
+    );
+
+    // Switching Copy -> Memory -> Solve never shifts the Drill/Session tabs vertically,
+    // and Memory arms the timer paused rather than auto-starting countdown.
+    let tabs_y_copy = action_bounds(tree, "Drill").y0;
+    let memory_btn = action_bounds(tree, "Memory").center();
+    drag(&mut root, memory_btn, memory_btn);
+    pump(&mut root, &mut app, true);
+    {
+        let p = app.training.practice.as_ref().unwrap();
+        assert_eq!(p.session.mode, DrillMode::Flash);
+        assert!(p.session.is_armed(), "Memory mode must start armed/paused");
+        assert!(!p.session.is_ticking());
+    }
+    let tabs_y_memory = action_bounds(root.get_subwindow_root(0), "Drill").y0;
+    assert!(
+        (tabs_y_copy - tabs_y_memory).abs() < 0.01,
+        "Memory switch must not shift sidebar vertically ({tabs_y_copy} vs {tabs_y_memory})"
+    );
+
+    let solve_btn = action_bounds(root.get_subwindow_root(0), "Solve").center();
+    drag(&mut root, solve_btn, solve_btn);
+    pump(&mut root, &mut app, true);
+    assert_eq!(
+        app.training.practice.as_ref().unwrap().session.mode,
+        DrillMode::Solve
+    );
+    let tabs_y_solve = action_bounds(root.get_subwindow_root(0), "Drill").y0;
+    assert!(
+        (tabs_y_copy - tabs_y_solve).abs() < 0.01,
+        "Solve switch must keep fixed Reference height ({tabs_y_copy} vs {tabs_y_solve})"
+    );
+
+    // Real editor commands mutate only the practice sheet, leaving main Canvas untouched.
+    let main_layers = app.editor.session.document.layers.len();
+    app.dispatch(Command::NewLayer);
+    app.dispatch(Command::Lasso);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.active_editor().tool(), Tool::Lasso);
+    assert_eq!(
+        app.active_editor().session.document.layers.len(),
+        main_layers + 1
+    );
+    assert_eq!(app.editor.tool(), Tool::Brush);
+    assert_eq!(app.editor.session.document.layers.len(), main_layers);
+}

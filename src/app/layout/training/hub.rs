@@ -25,8 +25,8 @@ use crate::{
 };
 
 use super::super::{
-    ERROR_RED, FG, Icon, MUTED, SCROLLBAR_GUTTER, accent, base_bg, hairline, hinted, panel_bg,
-    selected_bg, tinted,
+    BASE, ERROR_RED, FG, Icon, MUTED, SCROLLBAR_GUTTER, accent, base_bg, hairline, hinted,
+    panel_bg, selected_bg, tinted,
 };
 use super::widgets::{drill_thumb, pill_chip, segmented};
 
@@ -43,9 +43,9 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
             (copy::HUB_TAB_DRILLS, HubTab::Drills),
             (copy::HUB_TAB_SESSIONS, HubTab::Sessions),
         ],
-        app.training_hub_tab,
+        app.training.hub_tab,
         |a, tab| {
-            a.training_hub_tab = tab;
+            a.training.hub_tab = tab;
             if tab == HubTab::Sessions {
                 a.request_training_thumbs();
             } else {
@@ -71,7 +71,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     ))
     .gap(12.px());
 
-    let body = match app.training_hub_tab {
+    let body = match app.training.hub_tab {
         HubTab::Drills => drills_body(app, width).boxed(),
         HubTab::Sessions => sessions_body(app).boxed(),
     };
@@ -94,7 +94,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 fn drills_body(app: &App, width: f64) -> impl WidgetView<App> + use<> {
-    let selected_cat = app.training_category;
+    let selected_cat = app.training.category;
     let cols = if width >= 960.0 {
         3
     } else if width >= 620.0 {
@@ -106,7 +106,7 @@ fn drills_body(app: &App, width: f64) -> impl WidgetView<App> + use<> {
     let mut filter_chips = Vec::with_capacity(DrillCategory::ALL.len() + 1);
     filter_chips.push(
         pill_chip(copy::CAT_ALL, selected_cat.is_none(), |a| {
-            a.training_category = None;
+            a.training.category = None;
             a.mark_chrome_dirty();
         })
         .boxed(),
@@ -117,7 +117,7 @@ fn drills_body(app: &App, width: f64) -> impl WidgetView<App> + use<> {
                 cat.label(),
                 selected_cat == Some(cat),
                 move |a: &mut App| {
-                    a.training_category = Some(cat);
+                    a.training.category = Some(cat);
                     a.mark_chrome_dirty();
                 },
             )
@@ -169,36 +169,64 @@ fn drills_body(app: &App, width: f64) -> impl WidgetView<App> + use<> {
 }
 
 fn sessions_body(app: &App) -> impl WidgetView<App> + use<> {
-    if app.training_sessions.is_empty() {
-        return flex_col((
-            FlexSpacer::Flex(1.),
+    if app.training.sessions.is_empty() {
+        let icon_badge = sized_box(tinted(Icon::History, copy::HUB_TAB_SESSIONS, accent()))
+            .dims(36.px())
+            .padding(9.px())
+            .background_color(selected_bg())
+            .border(accent().with_alpha(0.38), 1.px())
+            .corner_radius(10.px());
+
+        let browse_btn = button(
+            label(copy::SESSIONS_BROWSE_DRILLS)
+                .text_size(12.0)
+                .color(BASE)
+                .line_break_mode(LineBreaking::Clip),
+            |a: &mut App| {
+                a.training.hub_tab = HubTab::Drills;
+                a.release_training_thumbs();
+                a.mark_chrome_dirty();
+            },
+        )
+        .height(28.px())
+        .padding(Padding::from_vh(3.px(), 14.px()))
+        .background_color(accent())
+        .border_width(0.px())
+        .corner_radius(6.px());
+
+        let card = sized_box(
             flex_col((
+                icon_badge,
+                FlexSpacer::Fixed(2.px()),
                 label(copy::SESSIONS_EMPTY_TITLE).text_size(15.5).color(FG),
                 label(copy::SESSIONS_EMPTY_BODY)
                     .text_size(12.5)
                     .color(MUTED)
                     .line_break_mode(LineBreaking::WordWrap),
-                FlexSpacer::Fixed(4.px()),
-                pill_chip(copy::HUB_TAB_DRILLS, true, |a| {
-                    a.training_hub_tab = HubTab::Drills;
-                    a.release_training_thumbs();
-                    a.mark_chrome_dirty();
-                }),
+                FlexSpacer::Fixed(6.px()),
+                browse_btn,
             ))
             .cross_axis_alignment(CrossAxisAlignment::Center)
             .gap(6.px())
-            .padding(24.px())
+            .padding(Padding::from_vh(28.px(), 26.px()))
             .background_color(panel_bg())
             .border(hairline(), 1.px())
             .corner_radius(10.px()),
+        )
+        .dims((Dim::Fixed(440.px()), Dim::MaxContent));
+
+        return flex_col((
+            FlexSpacer::Fixed(28.px()),
+            flex_row((FlexSpacer::Flex(1.), card, FlexSpacer::Flex(1.))),
             FlexSpacer::Flex(1.),
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Center)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .boxed();
     }
 
     let cards: Vec<_> = app
-        .training_sessions
+        .training
+        .sessions
         .iter()
         .map(|record| session_card(app, record))
         .collect();
@@ -244,7 +272,7 @@ fn session_card(app: &App, record: &TrainingSessionRecord) -> impl WidgetView<Ap
     let date = record.date.clone();
     let first_seed = record.entries.first().map(|e| e.seed);
     let session_id = record.id.clone();
-    let confirming_delete = app.training_deleting_id.as_deref() == Some(record.id.as_str());
+    let confirming_delete = app.training.deleting_id.as_deref() == Some(record.id.as_str());
 
     let mode_badge = sized_box(
         label(mode_label)
@@ -291,7 +319,7 @@ fn session_card(app: &App, record: &TrainingSessionRecord) -> impl WidgetView<Ap
             button(
                 sized_box(tinted(Icon::Bin, copy::SESSION_DELETE, MUTED)).dims(14.px()),
                 move |a: &mut App| {
-                    a.training_deleting_id = Some(arm_id.clone());
+                    a.training.deleting_id = Some(arm_id.clone());
                     a.mark_chrome_dirty();
                 },
             )
@@ -306,7 +334,7 @@ fn session_card(app: &App, record: &TrainingSessionRecord) -> impl WidgetView<Ap
         .boxed()
     };
 
-    let thumb_map = app.training_session_thumbs.get(&record.id);
+    let thumb_map = app.training.session_thumbs.get(&record.id);
     let thumb_items: Vec<_> = record
         .entries
         .iter()

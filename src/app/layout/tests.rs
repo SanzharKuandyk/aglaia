@@ -443,7 +443,7 @@ fn exercise_ui(timed: bool) {
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
             }
             if command == Training {
-                app.practice = Some(Practice::with_seed(DrillKind::Boxes, 99));
+                app.training.practice = Some(Practice::with_seed(DrillKind::Boxes, 99));
                 for overlay in [
                     Overlay::None,
                     Overlay::PracticeRef,
@@ -454,13 +454,13 @@ fn exercise_ui(timed: bool) {
                     pump(&mut root, &mut app);
                     inspect(root.get_subwindow_root(0), bounds, &mut controls);
                 }
-                if let Some(p) = &mut app.practice {
+                if let Some(p) = &mut app.training.practice {
                     p.sidebar_tab = crate::app::training::SidebarTab::Session;
                 }
                 app.overlay = Overlay::None;
                 pump(&mut root, &mut app);
                 inspect(root.get_subwindow_root(0), bounds, &mut controls);
-                app.practice = None;
+                app.training.practice = None;
             }
             if command == Brushes {
                 let samples = controls

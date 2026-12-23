@@ -28,7 +28,7 @@ pub(in crate::app) struct LayerDrag {
 /// behind the next row during its slide. Paint a read-only copy last.
 pub(super) fn foreground(app: &App, stride: f64) -> Option<(usize, f64)> {
     let drag = app.layer_ui.drag?;
-    let layers = &app.editor.session.document.layers;
+    let layers = &app.active_editor().session.document.layers;
     if drag.offset <= 0. || layers.get(drag.from)?.id != drag.source {
         return None;
     }
@@ -56,7 +56,10 @@ pub(super) fn offset(app: &App, index: usize, stride: f64) -> (Offset, bool) {
 
 pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
     PointerAreaView::new(move |app: &mut App, event| {
-        if !matches!(app.overlay, Overlay::None) || app.document_pending() || app.editor.busy() {
+        if !matches!(app.overlay, Overlay::None)
+            || app.document_pending()
+            || app.active_editor().busy()
+        {
             app.layer_ui.drag = None;
             return;
         }
@@ -64,7 +67,7 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
             PointerAreaAction::Pressed { point, .. } => {
                 app.layer_ui.close_blend();
                 let Some(from) = app
-                    .editor
+                    .active_editor()
                     .session
                     .document
                     .layers
@@ -85,17 +88,22 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                 let Some(mut drag) = app.layer_ui.drag.filter(|drag| drag.source == id) else {
                     return;
                 };
-                let session = &mut app.editor.session;
-                let layers = &session.document.layers;
+                let (len, valid) = {
+                    let layers = &app.active_editor().session.document.layers;
+                    (
+                        layers.len(),
+                        layers.get(drag.from).is_some_and(|layer| layer.id == id),
+                    )
+                };
                 let from = drag.from;
-                if layers.get(from).is_none_or(|layer| layer.id != id) {
+                if !valid {
                     app.layer_ui.drag = None;
                     return;
                 }
                 // The inspector lists the highest document index first.
                 const DRAG_THRESHOLD: f64 = 3.;
                 let offset = point.y - drag.start.y;
-                let min = -((layers.len() - 1 - from) as f64) * stride;
+                let min = -((len - 1 - from) as f64) * stride;
                 let max = from as f64 * stride;
                 drag.offset = if offset.abs() < DRAG_THRESHOLD {
                     0.
@@ -105,7 +113,7 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                 drag.delta = (-drag.offset / stride).round() as isize;
                 if matches!(event, PointerAreaAction::Released { .. }) {
                     app.layer_ui.drag = None;
-                    session.select(id);
+                    app.drawing_editor().session.select(id);
                     if drag.offset == 0. {
                         let now = Instant::now();
                         let double_tap = app.layer_ui.last_click.is_some_and(|(prev, at)| {
@@ -119,7 +127,7 @@ pub(super) fn handle(id: LayerId, stride: f64) -> impl WidgetView<App> {
                         }
                     } else {
                         app.layer_ui.last_click = None;
-                        session.move_layer(drag.delta);
+                        app.drawing_editor().session.move_layer(drag.delta);
                     }
                 } else {
                     app.layer_ui.drag = Some(drag);

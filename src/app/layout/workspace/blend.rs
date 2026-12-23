@@ -27,7 +27,7 @@ use super::{
 };
 
 pub(super) fn controls(app: &App) -> impl WidgetView<App> + use<> {
-    let session = &app.editor.session;
+    let session = &app.active_editor().session;
     let layer = session.current_layer();
     let open = app.layer_ui.blend_open;
     let locked_layer = layer.locked;
@@ -133,7 +133,7 @@ fn mode_chip(choice: Blend, mode: Blend, preview: Option<Blend>) -> impl WidgetV
             .line_break_mode(LineBreaking::Clip),
         move |a: &mut App| {
             if a.layer_ui.blend_open && !locked(a) {
-                a.editor.session.set_blend(choice);
+                a.drawing_editor().session.set_blend(choice);
                 a.layer_ui.close_blend();
             }
         },
@@ -161,7 +161,7 @@ fn mode_chip(choice: Blend, mode: Blend, preview: Option<Blend>) -> impl WidgetV
             if !a.layer_ui.blend_open {
                 return false;
             }
-            let next = if is_hovered && a.editor.session.current_layer().blend != choice {
+            let next = if is_hovered && a.active_editor().session.current_layer().blend != choice {
                 Some(choice)
             } else if !is_hovered && a.layer_ui.blend_preview == Some(choice) {
                 None
@@ -215,7 +215,7 @@ fn layer_toggle(
 }
 
 pub(super) fn menu(app: &App) -> impl WidgetView<App> + use<> {
-    let layer = app.editor.session.current_layer();
+    let layer = app.active_editor().session.current_layer();
     let mode = layer.blend;
     let preview = app.layer_ui.blend_preview;
     let clipped = layer.clipped;
@@ -272,21 +272,24 @@ pub(super) fn menu(app: &App) -> impl WidgetView<App> + use<> {
         flex_row((
             layer_toggle("Clip to below", clipped, |a| {
                 if !locked(a) {
-                    a.editor.session.toggle_clip().unwrap_or_else(|e| {
-                        a.notice = e.into();
-                    });
+                    a.drawing_editor()
+                        .session
+                        .toggle_clip()
+                        .unwrap_or_else(|e| {
+                            a.notice = e.into();
+                        });
                 }
             })
             .flex(1.),
             layer_toggle("Fill ref", fill_ref, |a| {
                 if !locked(a) {
-                    a.editor.session.toggle_fill_reference();
+                    a.drawing_editor().session.toggle_fill_reference();
                 }
             }),
             is_raster.then(|| {
                 layer_toggle("Alpha lock", alpha_locked, |a| {
                     if !locked(a)
-                        && let Err(e) = a.editor.session.toggle_alpha_lock()
+                        && let Err(e) = a.drawing_editor().session.toggle_alpha_lock()
                     {
                         a.notice = e.into();
                     }

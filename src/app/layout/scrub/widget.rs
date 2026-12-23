@@ -8,7 +8,7 @@ use xilem::{
             LayoutCtx, MeasureCtx, PaintCtx, PointerEvent, PropertiesMut, PropertiesRef, QueryCtx,
             RegisterCtx, StyleProperty, TextEvent, Update, UpdateCtx, Widget, WidgetId, WidgetPod,
             keyboard::{Key, NamedKey},
-            pointer::PointerButton,
+            pointer::{PointerButton, PointerType},
         },
         imaging::Painter,
         layout::{LenReq, Length, SizeDef},
@@ -134,6 +134,9 @@ impl Widget for Scrubber {
     }
 
     fn get_cursor(&self, ctx: &QueryCtx<'_>, pos: Point) -> Option<CursorIcon> {
+        if self.drag.is_none() && !ctx.is_hovered() {
+            return Some(CursorIcon::Default);
+        }
         Some(if self.geometry.field.contains(ctx.to_local(pos)) {
             CursorIcon::Text
         } else {
@@ -170,13 +173,24 @@ impl Widget for Scrubber {
                 }
             }
             PointerEvent::Move(e) if ctx.is_active() => {
-                self.slide(ctx, ctx.local_position(e.current.position).x)
+                if e.pointer.pointer_type == PointerType::Mouse
+                    && !e.current.buttons.contains(PointerButton::Primary)
+                {
+                    self.drag = None;
+                    ctx.request_cursor_icon_change();
+                } else {
+                    self.slide(ctx, ctx.local_position(e.current.position).x);
+                }
             }
             PointerEvent::Up(e) if ctx.is_active() => {
                 self.slide(ctx, ctx.local_position(e.state.position).x);
                 self.drag = None;
+                ctx.request_cursor_icon_change();
             }
-            PointerEvent::Cancel(_) => self.drag = None,
+            PointerEvent::Cancel(_) => {
+                self.drag = None;
+                ctx.request_cursor_icon_change();
+            }
             _ => return,
         }
         ctx.set_handled();

@@ -34,7 +34,7 @@ use crate::{
 use super::widgets::{labeled_control, segmented, switch_row};
 
 fn edit_drill(app: &mut App, f: impl FnOnce(&mut DrillState)) {
-    if let Some(p) = &mut app.practice {
+    if let Some(p) = &mut app.training.practice {
         p.edit_drill(f);
         app.mark_chrome_dirty();
     }

@@ -5,9 +5,12 @@ use crate::editor::RecordingState;
 use super::*;
 
 pub(super) fn rename(app: &App) -> impl WidgetView<App> + use<> {
-    let apply = |a: &mut App| match a.editor.session.rename(&a.layer_ui.rename_text) {
-        Ok(()) => cancel(a),
-        Err(msg) => a.notice = msg.into(),
+    let apply = |a: &mut App| {
+        let name = a.layer_ui.rename_text.clone();
+        match a.drawing_editor().session.rename(&name) {
+            Ok(()) => cancel(a),
+            Err(msg) => a.notice = msg.into(),
+        }
     };
     dialog(
         flex_col((
@@ -108,7 +111,7 @@ fn timeline_row(
             .corner_radius(7.px())
             .boxed(),
         TimelineKind::Future(steps) => button(row, move |a: &mut App| {
-            a.editor.travel(true, steps);
+            a.drawing_editor().travel(true, steps);
         })
         .height(31.px())
         .padding(Padding::from_vh(4.px(), 10.px()))
@@ -117,7 +120,7 @@ fn timeline_row(
         .corner_radius(6.px())
         .boxed(),
         TimelineKind::Past(steps) => button(row, move |a: &mut App| {
-            a.editor.travel(false, steps);
+            a.drawing_editor().travel(false, steps);
         })
         .height(31.px())
         .padding(Padding::from_vh(4.px(), 10.px()))
@@ -129,7 +132,7 @@ fn timeline_row(
 }
 
 fn recording_footer(app: &App) -> impl WidgetView<App> + use<> {
-    let session = &app.editor.session;
+    let session = &app.active_editor().session;
     let edits = session.recorded_edits();
     let state = session.recording_state();
     let dot_color = match state {
@@ -172,8 +175,8 @@ fn recording_footer(app: &App) -> impl WidgetView<App> + use<> {
                 }),
             move |a: &mut App| {
                 match state {
-                    RecordingState::Off => a.editor.session.start_recording(),
-                    RecordingState::Recording => a.editor.session.stop_recording(),
+                    RecordingState::Off => a.drawing_editor().session.start_recording(),
+                    RecordingState::Recording => a.drawing_editor().session.stop_recording(),
                     _ => {
                         a.overlay = Overlay::ClearRecording;
                         return;
@@ -211,7 +214,7 @@ fn recording_footer(app: &App) -> impl WidgetView<App> + use<> {
 }
 
 pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
-    let s = &app.editor.session;
+    let s = &app.active_editor().session;
     let past: Vec<&'static str> = s.past().collect();
     let future: Vec<&'static str> = s.future().collect();
     let past_count = past.len();
@@ -331,7 +334,7 @@ pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
                     ))
                     .dims(15.px()),
                     |a: &mut App| {
-                        a.editor.travel(false, 1);
+                        a.drawing_editor().travel(false, 1);
                     },
                 )
                 .disabled(past_count == 0)
@@ -352,7 +355,7 @@ pub(super) fn timeline(app: &App) -> impl WidgetView<App> + use<> {
                     ))
                     .dims(15.px()),
                     |a: &mut App| {
-                        a.editor.travel(true, 1);
+                        a.drawing_editor().travel(true, 1);
                     },
                 )
                 .disabled(future_count == 0)
@@ -419,7 +422,7 @@ pub(super) fn layers() -> impl WidgetView<App> {
 fn close_detail(app: &App) -> &'static str {
     match (
         app.dirty(),
-        app.practice.as_ref().is_some_and(|p| p.unsaved()),
+        app.training.practice.as_ref().is_some_and(|p| p.unsaved()),
     ) {
         (true, true) => "Your canvas edits and unsaved practice sheet will be lost.",
         (false, true) => "Your unsaved practice sheet will be lost.",

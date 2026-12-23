@@ -5,7 +5,11 @@
 //! zero bytes. Exiting Training drops the sheet immediately; `Continue on Canvas`
 //! moves ownership into `App::editor` with zero pixel copying.
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Instant,
+};
 
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -21,7 +25,6 @@ use xilem::{
 use crate::{
     app::preferences::Palette,
     document::{Document, LayerContent, MAX_USED_COLORS, Tile},
-    editor::Tool,
     text::training as copy,
     workspace::{
         MAX_SESSION_THUMBS, RoundMeta, SessionThumb, TrainingSessionRecord, capture_session_thumb,
@@ -57,11 +60,57 @@ pub(crate) enum SidebarTab {
     Session,
 }
 
+/// Self-contained owner for all Training Hub & active drill state so `App`
+/// stays a thin coordinator instead of accumulating flat `training_*` fields.
+#[derive(Default)]
+pub(crate) struct TrainingState {
+    pub practice: Option<Practice>,
+    pub category: Option<DrillCategory>,
+    pub hub_tab: HubTab,
+    /// Metadata-only list of saved training sessions (zero decoded pixels).
+    pub sessions: Vec<TrainingSessionRecord>,
+    /// Lazy-loaded thumbnails present strictly while viewing `HubTab::Sessions`.
+    pub session_thumbs: HashMap<String, BTreeMap<usize, SessionThumb>>,
+    pub thumbs_requested: bool,
+    pub deleting_id: Option<String>,
+}
+
+impl TrainingState {
+    pub(crate) fn release_thumbs(&mut self) {
+        self.session_thumbs.clear();
+        self.session_thumbs.shrink_to_fit();
+        self.thumbs_requested = false;
+        self.deleting_id = None;
+    }
+
+    pub(crate) fn pending_thumb_ids(&mut self) -> Option<Vec<String>> {
+        if self.thumbs_requested {
+            return None;
+        }
+        let ids: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|r| {
+                r.entries.iter().any(|e| e.has_thumb) && !self.session_thumbs.contains_key(&r.id)
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        self.thumbs_requested = true;
+        (!ids.is_empty()).then_some(ids)
+    }
+
+    pub(crate) fn remove_session(&mut self, id: &str) {
+        self.sessions.retain(|s| s.id != id);
+        self.session_thumbs.remove(id);
+        if self.deleting_id.as_deref() == Some(id) {
+            self.deleting_id = None;
+        }
+    }
+}
+
 pub(crate) const TIMER_TICK_MS: u32 = 250;
 const PRACTICE_WIDTH: u32 = 1600;
 const PRACTICE_HEIGHT: u32 = 1136;
-const ZOOM_IN_FACTOR: f64 = 1.25;
-const ZOOM_OUT_FACTOR: f64 = 0.8;
 
 #[derive(Clone, Debug)]
 pub(crate) struct RoundRecord {
@@ -187,12 +236,18 @@ impl Practice {
             && !self.session.show_solution();
         let show_ghost_solution =
             self.session.show_solution() && self.session.compare.mode == CompareMode::GhostOverlay;
+        // Draw active perspective/construction guides directly on the canvas so
+        // Horizon & VPs aid actual drawing instead of living only in a tiny ref box.
+        let show_canvas_guides =
+            !show_ghost_solution && !show_on_canvas_ref && self.drill.has_canvas_guides();
 
-        if !show_solve_prompt && !show_on_canvas_ref && !show_ghost_solution {
+        if !show_solve_prompt && !show_on_canvas_ref && !show_ghost_solution && !show_canvas_guides
+        {
             return None;
         }
         Some(PracticeOverlay {
             drill: Arc::clone(&self.drill),
+            show_canvas_guides,
             show_solve_prompt,
             show_on_canvas_ref,
             show_ghost_solution,
@@ -228,6 +283,7 @@ impl Practice {
 #[derive(Clone)]
 pub(crate) struct PracticeOverlay {
     drill: Arc<DrillState>,
+    show_canvas_guides: bool,
     show_solve_prompt: bool,
     show_on_canvas_ref: bool,
     show_ghost_solution: bool,
@@ -257,6 +313,9 @@ impl PracticeOverlay {
                 },
                 on_paper: true,
             };
+            if self.show_canvas_guides {
+                self.drill.paint_canvas_guides(&mut p, ctx);
+            }
             if self.show_solve_prompt {
                 self.drill.paint_solve_prompt(&mut p, ctx);
             } else if self.show_on_canvas_ref {
@@ -312,9 +371,35 @@ fn luminance(r: u8, g: u8, b: u8) -> u16 {
 }
 
 impl App {
+    pub(super) fn is_practicing(&self) -> bool {
+        self.page == Page::Training && self.training.practice.is_some()
+    }
+
+    pub(super) fn is_drawing_surface(&self) -> bool {
+        self.page == Page::Canvas || self.is_practicing()
+    }
+
+    pub(super) fn active_editor(&self) -> &EditorScreen {
+        if self.page == Page::Training
+            && let Some(sheet) = &self.training.practice
+        {
+            return &sheet.editor;
+        }
+        &self.editor
+    }
+
+    pub(super) fn active_value_check(&self) -> bool {
+        if self.page == Page::Training
+            && let Some(sheet) = &self.training.practice
+        {
+            return sheet.value_check;
+        }
+        self.layer_ui.value_check
+    }
+
     pub(super) fn drawing_editor(&mut self) -> &mut EditorScreen {
         if self.page == Page::Training
-            && let Some(sheet) = &mut self.practice
+            && let Some(sheet) = &mut self.training.practice
         {
             return &mut sheet.editor;
         }
@@ -322,41 +407,25 @@ impl App {
     }
 
     pub(crate) fn start_drill(&mut self, kind: DrillKind) {
-        if self.practice.is_some() {
+        if self.training.practice.is_some() {
             return;
         }
         self.start_practice_instance(Practice::new(kind));
     }
 
     pub(crate) fn start_drill_with_seed(&mut self, kind: DrillKind, seed: u64) {
-        if self.practice.is_some() {
+        if self.training.practice.is_some() {
             return;
         }
         self.start_practice_instance(Practice::with_seed(kind, seed));
     }
 
     pub(crate) fn release_training_thumbs(&mut self) {
-        self.training_session_thumbs.clear();
-        self.training_session_thumbs.shrink_to_fit();
-        self.training_thumbs_requested = false;
-        self.training_deleting_id = None;
+        self.training.release_thumbs();
     }
 
     pub(crate) fn request_training_thumbs(&mut self) {
-        if self.training_thumbs_requested {
-            return;
-        }
-        let ids: Vec<String> = self
-            .training_sessions
-            .iter()
-            .filter(|r| {
-                r.entries.iter().any(|e| e.has_thumb)
-                    && !self.training_session_thumbs.contains_key(&r.id)
-            })
-            .map(|r| r.id.clone())
-            .collect();
-        self.training_thumbs_requested = true;
-        if !ids.is_empty()
+        if let Some(ids) = self.training.pending_thumb_ids()
             && let Some(jobs) = &self.io.jobs
         {
             let _ = jobs.send(Request::LoadTrainingSessionThumbs(ids));
@@ -364,16 +433,26 @@ impl App {
     }
 
     fn start_practice_instance(&mut self, mut practice: Practice) {
-        self.release_training_thumbs();
+        self.training.release_thumbs();
+        // Start with the artist's actual editor brush & size so Training feels
+        // identical to the main canvas; keep the drill's locked swatch ink if any.
+        let mut brush = self.editor.session.brush;
+        if let Some(swatches) = practice.drill.palette()
+            && let Some(&first) = swatches.first()
+        {
+            brush.ink = first;
+        }
+        practice.editor.session.brush = brush;
+        practice.editor.session.secondary_ink = self.color.secondary;
         practice.editor.session.configure(self.config);
         practice.editor.session.eraser_override_px = self.editor.session.eraser_override_px;
-        self.practice = Some(practice);
+        self.training.practice = Some(practice);
         self.notice.clear();
         self.mark_chrome_dirty();
     }
 
     pub(crate) fn restart_sprint(&mut self) {
-        let Some(prev) = self.practice.as_ref() else {
+        let Some(prev) = self.training.practice.as_ref() else {
             return;
         };
         let kind = prev.kind();
@@ -406,14 +485,16 @@ impl App {
         next.editor.session.brush = brush;
         next.editor.session.configure(self.config);
         next.editor.session.eraser_override_px = self.editor.session.eraser_override_px;
-        self.practice = Some(next);
+        self.training.practice = Some(next);
         self.overlay = Overlay::None;
         self.notice.clear();
         self.mark_chrome_dirty();
     }
 
     pub(crate) fn save_training_session(&mut self) {
-        let Some(p) = &mut self.practice else { return };
+        let Some(p) = &mut self.training.practice else {
+            return;
+        };
         if p.saved_session_id.is_some() {
             return;
         }
@@ -448,10 +529,10 @@ impl App {
             entries,
         };
         p.saved_session_id = Some(id);
-        self.training_sessions.insert(0, record.clone());
+        self.training.sessions.insert(0, record.clone());
         // Don't retain decoded thumbs in RAM while still inside a drill; the
         // Sessions tab loads them lazily on demand.
-        self.training_thumbs_requested = false;
+        self.training.thumbs_requested = false;
         if let Some(jobs) = &self.io.jobs {
             let _ = jobs.send(Request::SaveTrainingSession(record, thumbs_to_write));
         }
@@ -460,10 +541,10 @@ impl App {
     }
 
     pub(crate) fn close_practice_to_hub(&mut self) {
-        self.practice = None;
+        self.training.practice = None;
         self.flush_activity(false);
-        if self.training_hub_tab == HubTab::Sessions {
-            self.training_thumbs_requested = false;
+        if self.training.hub_tab == HubTab::Sessions {
+            self.training.thumbs_requested = false;
             self.request_training_thumbs();
         }
         self.mark_chrome_dirty();
@@ -473,15 +554,15 @@ impl App {
         if let Some(jobs) = &self.io.jobs {
             let _ = jobs.send(Request::DeleteTrainingSession(id.to_owned()));
         } else {
-            self.training_sessions.retain(|s| s.id != id);
-            self.training_session_thumbs.remove(id);
-            self.training_deleting_id = None;
+            self.training.remove_session(id);
         }
         self.mark_chrome_dirty();
     }
 
     pub(crate) fn reroll_practice(&mut self) {
-        let Some(p) = &mut self.practice else { return };
+        let Some(p) = &mut self.training.practice else {
+            return;
+        };
         if p.editor.busy() {
             return;
         }
@@ -498,7 +579,9 @@ impl App {
     }
 
     pub(crate) fn toggle_practice_compare(&mut self) {
-        let Some(p) = &mut self.practice else { return };
+        let Some(p) = &mut self.training.practice else {
+            return;
+        };
         if p.editor.busy() {
             return;
         }
@@ -509,7 +592,9 @@ impl App {
     }
 
     pub(crate) fn advance_practice(&mut self) {
-        let Some(p) = &mut self.practice else { return };
+        let Some(p) = &mut self.training.practice else {
+            return;
+        };
         if p.editor.busy() {
             return;
         }
@@ -542,7 +627,9 @@ impl App {
     }
 
     pub(crate) fn clear_practice_sheet(&mut self) {
-        let Some(p) = &mut self.practice else { return };
+        let Some(p) = &mut self.training.practice else {
+            return;
+        };
         if p.editor.busy() {
             return;
         }
@@ -557,7 +644,9 @@ impl App {
         if self.page != Page::Training || !matches!(self.overlay, Overlay::None) {
             return;
         }
-        let Some(p) = &mut self.practice else { return };
+        let Some(p) = &mut self.training.practice else {
+            return;
+        };
         let prev_phase = p.session.phase;
         if p.session.tick_ms(TIMER_TICK_MS) {
             // Only rebuild the canvas scene when phase actually changes (e.g. Study->Draw or Draw->Compare).
@@ -572,7 +661,7 @@ impl App {
     }
 
     pub(crate) fn request_promote_practice(&mut self) {
-        if self.practice.is_none() || self.drawing_editor().busy() {
+        if self.training.practice.is_none() || self.drawing_editor().busy() {
             return;
         }
         self.request(Intent::PromotePractice);
@@ -580,7 +669,7 @@ impl App {
 
     /// Move the active practice sheet directly into `App::editor` with zero pixel copying.
     pub(super) fn promote_practice_to_canvas(&mut self) {
-        let Some(mut practice) = self.practice.take() else {
+        let Some(mut practice) = self.training.practice.take() else {
             return;
         };
         let size = self.editor.canvas.viewport.view_rect().size();
@@ -630,58 +719,11 @@ impl App {
         self.mark_chrome_dirty();
     }
 
-    pub(super) fn training_command(&mut self, command: Command) {
-        use Command::*;
-        let Some(p) = self.practice.as_mut() else {
-            return;
-        };
-        let s = &mut p.editor.session;
-        match command {
-            Brush => s.tool = Tool::Brush,
-            Eraser => s.tool = Tool::Eraser,
-            Hand => s.tool = Tool::Hand,
-            Rotate => s.tool = Tool::Rotate,
-            Stabilize => {
-                s.brush.cycle_stabilization();
-                self.notice = s.brush.stabilization_label();
-            }
-            Smaller | Larger => s.step_tool_diameter(command == Larger),
-            ResetSize => {
-                let default_size = s.default_tool_diameter(&self.brushes.shelf.active().brush);
-                s.set_tool_diameter(default_size);
-            }
-            Swap => std::mem::swap(&mut s.brush.ink, &mut s.secondary_ink),
-            Mirror => p.editor.canvas.mirrored = !p.editor.canvas.mirrored,
-            Straighten => p.editor.canvas.angle = 0.0,
-            ZoomIn | ZoomOut => {
-                let factor = if command == ZoomIn {
-                    ZOOM_IN_FACTOR
-                } else {
-                    ZOOM_OUT_FACTOR
-                };
-                let c = &mut p.editor.canvas;
-                c.zoom(c.viewport.view_rect().center(), factor);
-            }
-            Fit => p.editor.canvas.fit(),
-            ValueCheck => {
-                p.value_check = !p.value_check;
-                self.mark_chrome_dirty();
-            }
-            Clear => self.clear_practice_sheet(),
-            Undo | Redo => {
-                p.editor.travel(command == Redo, 1);
-                p.refresh_value_ratio();
-            }
-            Save if self.io.pending.is_none() => self.overlay = Overlay::SavePractice,
-            _ => self.notice = copy::NOTICE_SWITCH_CANVAS.into(),
-        }
-    }
-
     pub(super) fn save_practice(&mut self) {
         if self.io.pending.is_some() {
             return;
         }
-        let Some(sheet) = &mut self.practice else {
+        let Some(sheet) = &mut self.training.practice else {
             return;
         };
         let location = match Location::named("Training", &sheet.name, true, false) {
@@ -731,15 +773,15 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Training);
         app.start_drill(DrillKind::Boxes);
-        assert!(app.practice.is_some());
+        assert!(app.training.practice.is_some());
         {
-            let p = app.practice.as_mut().unwrap();
+            let p = app.training.practice.as_mut().unwrap();
             p.marks = 2;
             p.editor.session.document.name = "Hero Cube".into();
         }
         app.request_promote_practice();
         assert_eq!(app.page, Page::Canvas);
-        assert!(app.practice.is_none());
+        assert!(app.training.practice.is_none());
         assert_eq!(app.editor.session.document.name, "Hero Cube");
         assert!(app.io.target.is_none());
         assert!(app.dirty());
@@ -757,9 +799,9 @@ mod tests {
             app.overlay,
             Overlay::Confirm(Intent::PromotePractice)
         ));
-        assert!(app.practice.is_some());
+        assert!(app.training.practice.is_some());
         app.proceed(Intent::PromotePractice);
-        assert!(app.practice.is_none());
+        assert!(app.training.practice.is_none());
         assert_eq!(app.page, Page::Canvas);
     }
 
@@ -768,19 +810,19 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Training);
         app.start_drill_with_seed(DrillKind::Boxes, 0xAABB_CCDD);
-        app.practice.as_mut().unwrap().marks = 5;
+        app.training.practice.as_mut().unwrap().marks = 5;
         app.save_training_session();
-        assert_eq!(app.training_sessions.len(), 1);
-        let saved = &app.training_sessions[0];
+        assert_eq!(app.training.sessions.len(), 1);
+        let saved = &app.training.sessions[0];
         assert_eq!(saved.drill_id, "boxes");
         assert_eq!(saved.marks, 5);
         assert_eq!(saved.entries.len(), 1);
         assert_eq!(saved.entries[0].seed, 0xAABB_CCDD);
-        assert!(app.practice.as_ref().unwrap().session_saved());
+        assert!(app.training.practice.as_ref().unwrap().session_saved());
 
         let id = saved.id.clone();
         app.delete_training_session(&id);
-        assert!(app.training_sessions.is_empty());
+        assert!(app.training.sessions.is_empty());
     }
 
     #[test]
@@ -790,7 +832,7 @@ mod tests {
         app.dispatch(Command::Training);
         app.start_drill_with_seed(DrillKind::Boxes, 7);
         {
-            let p = app.practice.as_mut().unwrap();
+            let p = app.training.practice.as_mut().unwrap();
             p.edit_drill(|d| {
                 if let DrillState::Boxes { settings, .. } = d {
                     settings.preset = BoxPreset::TorsoPair;
@@ -804,14 +846,40 @@ mod tests {
                 .session
                 .create_layer(false, crate::document::Blend::Normal);
         }
-        let rev_before_clear = app.practice.as_ref().unwrap().editor.session.revision();
+        let rev_before_clear = app
+            .training
+            .practice
+            .as_ref()
+            .unwrap()
+            .editor
+            .session
+            .revision();
         app.clear_practice_sheet();
         // Undo history stays intact after Clear.
-        assert!(app.practice.as_ref().unwrap().editor.session.revision() >= rev_before_clear);
-        assert!(app.practice.as_ref().unwrap().editor.session.past().len() > 0);
+        assert!(
+            app.training
+                .practice
+                .as_ref()
+                .unwrap()
+                .editor
+                .session
+                .revision()
+                >= rev_before_clear
+        );
+        assert!(
+            app.training
+                .practice
+                .as_ref()
+                .unwrap()
+                .editor
+                .session
+                .past()
+                .len()
+                > 0
+        );
 
         app.restart_sprint();
-        let p = app.practice.as_ref().unwrap();
+        let p = app.training.practice.as_ref().unwrap();
         assert!(p.value_check);
         assert_eq!(p.sidebar_tab, SidebarTab::Session);
         let DrillState::Boxes { settings, .. } = p.drill.as_ref() else {
@@ -827,12 +895,39 @@ mod tests {
         app.dispatch(Command::Training);
         app.start_drill_with_seed(DrillKind::Boxes, 9);
         app.save_training_session();
-        let id = app.training_sessions[0].id.clone();
+        let id = app.training.sessions[0].id.clone();
         app.receive(crate::workspace::Reply::TrainingSessionSaved {
             id,
             result: Err(std::io::Error::other("disk full")),
         });
-        assert!(app.training_sessions.is_empty());
-        assert!(!app.practice.as_ref().unwrap().session_saved());
+        assert!(app.training.sessions.is_empty());
+        assert!(!app.training.practice.as_ref().unwrap().session_saved());
+    }
+
+    #[test]
+    fn memory_mode_arms_timer_without_auto_starting_and_peek_dismisses() {
+        let mut p = Practice::with_seed(DrillKind::Boxes, 77);
+        assert_eq!(p.session.draw_secs, 0);
+        // Boxes horizon guide renders on canvas by default.
+        assert!(p.canvas_overlay().is_some_and(|o| o.show_canvas_guides));
+
+        // Switching to Memory arms Study timer without auto-starting or forcing draw_secs.
+        p.session.set_mode(DrillMode::Flash);
+        assert_eq!(p.session.draw_secs, 0);
+        assert!(p.session.is_armed());
+        assert!(!p.session.is_ticking());
+        p.session.skip_study();
+        assert!(!p.session.show_reference());
+
+        // Peeking reveals the reference and can be dismissed cleanly.
+        p.session.peek = true;
+        assert!(p.session.is_peeking());
+        assert!(p.session.show_reference());
+        assert!(p.session.dismiss_peek());
+        assert!(!p.session.is_peeking());
+        assert!(!p.session.show_reference());
+
+        p.session.set_mode(DrillMode::Copy);
+        assert_eq!(p.session.draw_secs, 0);
     }
 }
