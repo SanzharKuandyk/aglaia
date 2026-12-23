@@ -1,30 +1,28 @@
-name: Release
+name: CI & Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
+
+concurrency:
+  group: ci-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: write
 
 jobs:
-  windows-release:
-    name: Windows x64 Release
+  windows:
+    name: Windows x64 CI & Release
     runs-on: windows-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
 
       - name: Verify tag matches Cargo.toml version
         shell: pwsh
@@ -39,11 +37,54 @@ jobs:
             throw "Tag $($env:GITHUB_REF_NAME) does not match Cargo.toml version v$version"
           }
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Enable fast linker if available
+        shell: pwsh
+        run: |
+          if (Get-Command lld-link -ErrorAction SilentlyContinue) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
+      - name: Cache Cargo registry and git checkouts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-src-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-src-
+
+      - name: Setup Kache build cache
+        uses: kunobi-ninja/kache-action@v1
+        with:
+          cache-dir: ${{ runner.temp }}/kache
+          cache-executables: true
+          save-cache: ${{ github.ref_type != 'tag' }}
+
       - name: Fetch locked dependencies
         shell: pwsh
         run: cargo fetch --locked
 
+      - name: Format, lint, and test
+        shell: pwsh
+        run: |
+          cargo fmt --check
+          cargo clippy --frozen --all-targets --all-features -- -D warnings
+          cargo test --frozen --release
+
+      - name: Warm release binary on main
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
+        shell: pwsh
+        run: cargo build --frozen --release
+
       - name: Ensure Inno Setup is installed
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $found = (Get-Command iscc -ErrorAction SilentlyContinue) -or
@@ -53,19 +94,14 @@ jobs:
             choco install innosetup -y --no-progress
           }
 
-      - name: Format, lint, and test
-        shell: pwsh
-        run: |
-          cargo fmt --check
-          cargo clippy --frozen --all-targets --all-features -- -D warnings
-          cargo test --frozen
-
       - name: Build Windows installer, portable archive, and SHA-256 manifest
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           .\packaging\windows\build-release.ps1 -RequireInstaller
 
       - name: Upload workflow artifacts
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: aglaia-windows-x64-${{ env.APP_VERSION }}

@@ -28,6 +28,11 @@ opt-level = 2
 opt-level = 2
 debug = 1
 
+# Keep local `cargo test` rebuilds fast while dependencies stay optimized.
+[profile.test.package.aglaia]
+opt-level = 0
+debug = 1
+
 [lints.clippy]
 new_without_default = "allow"
 collapsible_if = "allow"
