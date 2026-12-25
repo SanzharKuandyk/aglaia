@@ -591,7 +591,7 @@ impl App {
                         self.notice = error.into();
                     }
                 } else {
-                    s.selection = None;
+                    s.set_selection("Deselect", None);
                 }
             }
             Clear => {

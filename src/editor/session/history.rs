@@ -12,6 +12,7 @@ use crate::{
         Blend, ColorSet, ColorSetId, Document, Frame, Layer, LayerContent, LayerId, Placement,
         Resolution, TILE_BYTES, Tile, TileKey,
     },
+    editor::Selection,
 };
 
 use super::paths::PathEdit;
@@ -59,6 +60,7 @@ pub(super) enum Change {
     Reparent(LayerId, Option<LayerId>),
     ColorSets(Vec<ColorSet>, Vec<(LayerId, Option<ColorSetId>)>),
     LayerColorSet(LayerId, Option<ColorSetId>),
+    Selection(Option<Selection>),
 }
 
 impl Change {
@@ -202,6 +204,8 @@ impl Change {
                 }
             }
             Self::LayerColorSet(id, binding) => swap(binding, &mut doc.layer_mut(*id).color_set),
+            // Selection lives on Session rather than Document; handled in History::exchange.
+            Self::Selection(_) => {}
         }
     }
 
@@ -319,6 +323,20 @@ impl History {
         for entry in self.redo.drain(..) {
             self.retained_bytes -= entry.change.bytes();
         }
+        // Selection changes are undoable without advancing the document revision,
+        // so creating or clearing a marquee never marks an unmodified file dirty
+        // or appends blank frames to timelapse recordings.
+        if matches!(change, Change::Selection(_)) {
+            self.seal();
+            self.undo.push_back(Entry {
+                label,
+                change,
+                before: self.current,
+                after: self.current,
+            });
+            self.trim();
+            return;
+        }
         self.next += 1;
         // Slider changes close in time share one inverse. A snapshot or history
         // traversal always seals that entry so a saved revision cannot be lost.
@@ -353,7 +371,17 @@ impl History {
         self.opacity_drag = None;
     }
 
-    fn exchange(&mut self, entry: &mut Entry, doc: &mut Document, active: &mut LayerId) {
+    fn exchange(
+        &mut self,
+        entry: &mut Entry,
+        doc: &mut Document,
+        active: &mut LayerId,
+        selection: &mut Option<Selection>,
+    ) {
+        if let Change::Selection(prev) = &mut entry.change {
+            swap(prev, selection);
+            return;
+        }
         // For example, undoing a layer insertion detaches its entire image.
         // Only this entry needs to be remeasured, even in a long session.
         self.retained_bytes -= entry.change.bytes();
@@ -385,25 +413,39 @@ impl History {
         self.redo.iter().rev().map(|e| e.label)
     }
 
-    pub fn undo(&mut self, doc: &mut Document, active: &mut LayerId) {
+    pub fn undo(
+        &mut self,
+        doc: &mut Document,
+        active: &mut LayerId,
+        selection: &mut Option<Selection>,
+    ) {
         self.seal();
         if let Some(mut entry) = self.undo.pop_back() {
-            self.exchange(&mut entry, doc, active);
-            // After exchange the patch points back to the pre-undo artwork.
-            self.recorder
-                .capture("Undo", &entry.change, doc, self.policy.timelapse_bytes);
+            self.exchange(&mut entry, doc, active, selection);
+            if !matches!(entry.change, Change::Selection(_)) {
+                // After exchange the patch points back to the pre-undo artwork.
+                self.recorder
+                    .capture("Undo", &entry.change, doc, self.policy.timelapse_bytes);
+            }
             self.current = entry.before;
             self.redo.push_back(entry);
             self.trim();
         }
     }
 
-    pub fn redo(&mut self, doc: &mut Document, active: &mut LayerId) {
+    pub fn redo(
+        &mut self,
+        doc: &mut Document,
+        active: &mut LayerId,
+        selection: &mut Option<Selection>,
+    ) {
         self.seal();
         if let Some(mut entry) = self.redo.pop_back() {
-            self.exchange(&mut entry, doc, active);
-            self.recorder
-                .capture("Redo", &entry.change, doc, self.policy.timelapse_bytes);
+            self.exchange(&mut entry, doc, active, selection);
+            if !matches!(entry.change, Change::Selection(_)) {
+                self.recorder
+                    .capture("Redo", &entry.change, doc, self.policy.timelapse_bytes);
+            }
             self.current = entry.after;
             self.undo.push_back(entry);
             self.trim();
@@ -462,4 +504,54 @@ fn retained_bytes_follow_detached_layers_branching_and_eviction() {
     session.history.trim();
     check(&session.history);
     assert_eq!(session.history.retained_bytes, 0);
+}
+
+#[test]
+fn selection_history_undoes_and_redoes_without_dirtying_revision_or_recording() {
+    use crate::editor::Session;
+    use xilem::kurbo::Rect;
+
+    let mut session = Session::new(Document::new("Sel".into(), 64, 64).unwrap());
+    session.start_recording();
+    let initial_rev = session.revision();
+    let rect_a = Rect::new(4., 4., 24., 24.);
+    let rect_b = Rect::new(10., 10., 40., 40.);
+
+    // Deselecting with no active selection is a no-op.
+    session.set_selection("Deselect", None);
+    assert_eq!(session.past().len(), 0);
+    assert_eq!(session.revision(), initial_rev);
+
+    // Selecting pushes a non-dirty entry skipped by timelapse recording.
+    session.set_selection("Select", Some(rect_a.into()));
+    assert_eq!(session.revision(), initial_rev);
+    assert_eq!(session.past().next(), Some("Select"));
+    assert_eq!(session.history.retained_bytes, 0);
+    assert!(session.replay().is_empty());
+
+    // Replacing selection, then drawing a stroke inside it.
+    session.set_selection("Select", Some(rect_b.into()));
+    assert_eq!(session.revision(), initial_rev);
+    session.begin(Point::new(16., 16.)).unwrap();
+    session.finish();
+    let stroke_rev = session.revision();
+    assert_ne!(stroke_rev, initial_rev);
+
+    // First undo reverts only the stroke, keeping the active selection.
+    session.undo();
+    assert_eq!(session.revision(), initial_rev);
+    assert_eq!(session.selection.as_ref().map(|s| s.bounds), Some(rect_b));
+
+    // Next undos walk back through the selection changes without changing revision.
+    session.undo();
+    assert_eq!(session.revision(), initial_rev);
+    assert_eq!(session.selection.as_ref().map(|s| s.bounds), Some(rect_a));
+    session.undo();
+    assert_eq!(session.revision(), initial_rev);
+    assert!(session.selection.is_none());
+
+    // Redo brings selection back without changing revision.
+    session.redo();
+    assert_eq!(session.revision(), initial_rev);
+    assert_eq!(session.selection.as_ref().map(|s| s.bounds), Some(rect_a));
 }

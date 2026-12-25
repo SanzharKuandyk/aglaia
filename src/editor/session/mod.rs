@@ -420,7 +420,8 @@ impl Session {
         }
         if !self.drawing() {
             self.selected_path = None;
-            self.history.undo(&mut self.document, &mut self.active)
+            self.history
+                .undo(&mut self.document, &mut self.active, &mut self.selection)
         }
     }
 
@@ -430,8 +431,20 @@ impl Session {
         }
         if !self.drawing() {
             self.selected_path = None;
-            self.history.redo(&mut self.document, &mut self.active)
+            self.history
+                .redo(&mut self.document, &mut self.active, &mut self.selection)
         }
+    }
+
+    /// Replace the active selection and record a non-dirty history entry so
+    /// undo/redo steps through selection changes without prompting to save.
+    pub fn set_selection(&mut self, label: &'static str, next: Option<Selection>) {
+        if self.selection.is_none() && next.is_none() {
+            return;
+        }
+        let prev = std::mem::replace(&mut self.selection, next);
+        self.history
+            .record(label, Change::Selection(prev), &self.document);
     }
 
     pub fn select(&mut self, id: LayerId) {

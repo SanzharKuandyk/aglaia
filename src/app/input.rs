@@ -275,7 +275,10 @@ impl App {
                 && self.drawing_editor().session.finish_draft().is_none()
                 && self.drawing_editor().session.liquify_draft().is_none()
             {
-                if self.drawing_editor().session.selection.take().is_some() {
+                if self.drawing_editor().session.selection.is_some() {
+                    self.drawing_editor()
+                        .session
+                        .set_selection("Deselect", None);
                     return true;
                 }
                 if self.page == Page::Settings {

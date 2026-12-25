@@ -347,9 +347,10 @@ impl EditorScreen {
                 trace.extend(at, zoom)?;
                 if end {
                     if trace.points.len() < 3 && self.session.selection.is_some() {
-                        self.session.selection = None;
+                        self.session.set_selection("Deselect", None);
                     } else {
-                        self.session.selection = Some(Selection::lasso(&trace.points, bounds)?);
+                        let selection = Selection::lasso(&trace.points, bounds)?;
+                        self.session.set_selection("Select", Some(selection));
                     }
                 }
             }
@@ -363,7 +364,9 @@ impl EditorScreen {
                 *p = at;
                 if end {
                     let region = Rect::from_points(*start, at).expand().intersect(bounds);
-                    self.session.selection = (region.area() > 0.).then(|| region.into());
+                    let next = (region.area() > 0.).then(|| region.into());
+                    let label = if next.is_some() { "Select" } else { "Deselect" };
+                    self.session.set_selection(label, next);
                 }
             }
             Ink(points) => {

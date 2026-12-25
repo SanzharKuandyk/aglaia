@@ -110,7 +110,7 @@ impl Session {
             frame.y0 + bottom as f64,
         );
         let rows = rows.into_iter().skip(top).take(bottom - top).collect();
-        self.selection = Some(Selection::from_pixel_runs(bounds, rows));
+        self.set_selection("Select", Some(Selection::from_pixel_runs(bounds, rows)));
         Ok(())
     }
 }
