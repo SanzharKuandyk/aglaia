@@ -124,16 +124,37 @@ fn keycap(text: String) -> impl WidgetView<App> + use<> {
     .corner_radius(4.px())
 }
 
-fn badge(text: &'static str) -> impl WidgetView<App> + use<> {
+fn category_color(cat: Category) -> Color {
+    match cat {
+        Category::Pencils => Color::from_rgb8(230, 193, 122), // warm graphite amber
+        Category::Ink => Color::from_rgb8(95, 211, 232),      // crisp cyan
+        Category::Paint => Color::from_rgb8(240, 138, 115),   // coral / vermilion
+        Category::Tone => Color::from_rgb8(181, 156, 255),    // soft violet
+        Category::Hair => Color::from_rgb8(242, 139, 178),    // rose magenta
+        Category::Dry => Color::from_rgb8(221, 165, 110),     // sandy ochre
+        Category::Custom => Color::from_rgb8(123, 224, 168),  // lime mint
+    }
+}
+
+fn section_color(section: CookbookSection) -> Color {
+    match section {
+        CookbookSection::Brushes => accent(),
+        CookbookSection::Tools => Color::from_rgb8(110, 181, 255), // electric sky
+        CookbookSection::Layers => Color::from_rgb8(92, 214, 184), // teal mint
+        CookbookSection::Workflow => Color::from_rgb8(245, 198, 92), // gold
+    }
+}
+
+fn badge(text: &'static str, tint: Color) -> impl WidgetView<App> + use<> {
     sized_box(
         label(text)
             .text_size(10.5)
-            .color(accent())
+            .color(tint)
             .line_break_mode(LineBreaking::Clip),
     )
     .padding(Padding::from_vh(2.px(), 7.px()))
-    .background_color(selected_bg())
-    .border(accent().with_alpha(0.35), 1.px())
+    .background_color(tint.with_alpha(0.14))
+    .border(tint.with_alpha(0.40), 1.px())
     .corner_radius(4.px())
 }
 
@@ -178,36 +199,44 @@ fn resolved_item(app: &App) -> CookbookItem {
     CookbookItem::Brush(app.brushes.shelf.active().name.clone())
 }
 
-fn section_heading(title: &'static str) -> impl WidgetView<App> + use<> {
-    label(title)
-        .text_size(10.5)
-        .color(MUTED)
-        .padding(Padding {
-            left: 8.px(),
-            right: 4.px(),
-            top: 8.px(),
-            bottom: 2.px(),
-        })
-        .line_break_mode(LineBreaking::Clip)
+fn section_heading(title: &'static str, tint: Color) -> impl WidgetView<App> + use<> {
+    flex_row((
+        sized_box(label(""))
+            .dims(5.px())
+            .background_color(tint)
+            .corner_radius(2.5.px()),
+        label(title)
+            .text_size(10.5)
+            .color(tint)
+            .line_break_mode(LineBreaking::Clip),
+    ))
+    .gap(6.px())
+    .padding(Padding {
+        left: 8.px(),
+        right: 4.px(),
+        top: 9.px(),
+        bottom: 2.px(),
+    })
 }
 
 fn nav_row(
     title: String,
     active: bool,
-    dot: Option<Color>,
+    tint: Color,
+    is_current_brush: bool,
     target: CookbookItem,
 ) -> impl WidgetView<App> + use<> {
     button(
         flex_row((
-            dot.map(|c| {
+            is_current_brush.then(|| {
                 sized_box(label(""))
                     .dims(6.px())
-                    .background_color(c)
+                    .background_color(tint)
                     .corner_radius(3.px())
             }),
             label(title)
                 .text_size(12.)
-                .color(if active { accent() } else { FG })
+                .color(if active { tint } else { FG })
                 .line_break_mode(LineBreaking::Clip)
                 .flex(1.),
         ))
@@ -217,13 +246,13 @@ fn nav_row(
     .height(23.px())
     .padding(Padding::from_vh(2.px(), 8.px()))
     .background_color(if active {
-        selected_bg()
+        tint.with_alpha(0.14)
     } else {
         Color::TRANSPARENT
     })
     .border(
         if active {
-            accent().with_alpha(0.45)
+            tint.with_alpha(0.48)
         } else {
             Color::TRANSPARENT
         },
@@ -246,6 +275,7 @@ fn sidebar_tree(app: &App, current: &CookbookItem) -> impl WidgetView<App> + use
 
     if show_brushes {
         for (cat, cat_label) in BRUSH_CATEGORIES {
+            let tint = category_color(cat);
             let mut rows = Vec::new();
             for (i, recipe) in entries.iter().enumerate() {
                 if recipe.category != cat {
@@ -263,12 +293,17 @@ fn sidebar_tree(app: &App, current: &CookbookItem) -> impl WidgetView<App> + use
                 }
                 let target = CookbookItem::Brush(recipe.name.clone());
                 let selected = current == &target;
-                let dot = (i == active_brush).then_some(accent());
-                rows.push(nav_row(recipe.name.clone(), selected, dot, target));
+                rows.push(nav_row(
+                    recipe.name.clone(),
+                    selected,
+                    tint,
+                    i == active_brush,
+                    target,
+                ));
             }
             if !rows.is_empty() {
                 any_match = true;
-                items.push(section_heading(cat_label).boxed());
+                items.push(section_heading(cat_label, tint).boxed());
                 items.push(
                     flex_col(rows)
                         .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -285,6 +320,7 @@ fn sidebar_tree(app: &App, current: &CookbookItem) -> impl WidgetView<App> + use
             (CookbookSection::Layers, copy::SECTION_LAYERS),
             (CookbookSection::Workflow, copy::SECTION_WORKFLOW),
         ] {
+            let tint = section_color(section);
             let mut rows = Vec::new();
             for (idx, entry) in ENTRIES.iter().enumerate() {
                 if entry.section != section {
@@ -300,11 +336,17 @@ fn sidebar_tree(app: &App, current: &CookbookItem) -> impl WidgetView<App> + use
                 }
                 let target = CookbookItem::Guide(idx);
                 let selected = current == &target;
-                rows.push(nav_row(entry.title.to_owned(), selected, None, target));
+                rows.push(nav_row(
+                    entry.title.to_owned(),
+                    selected,
+                    tint,
+                    false,
+                    target,
+                ));
             }
             if !rows.is_empty() {
                 any_match = true;
-                items.push(section_heading(heading).boxed());
+                items.push(section_heading(heading, tint).boxed());
                 items.push(
                     flex_col(rows)
                         .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -599,32 +641,43 @@ fn brush_page(app: &App, name: &str) -> impl WidgetView<App> + use<> {
     let active = index == app.brushes.shelf.active;
     let doc = brush_doc(&recipe.name);
     let cat_label = category_name(recipe.category);
+    let cat_tint = category_color(recipe.category);
 
     let compare_chips: Vec<_> = doc
         .compare
         .iter()
-        .filter(|target| entries.iter().any(|r| r.name == **target))
-        .map(|&target| {
+        .filter_map(|&target| {
+            let entry = entries.iter().find(|r| r.name == target)?;
+            let chip_tint = category_color(entry.category);
             let owned = target.to_owned();
-            button(
-                label(target)
-                    .text_size(12.)
-                    .color(FG)
-                    .line_break_mode(LineBreaking::Clip),
-                move |a: &mut App| select_item(a, CookbookItem::Brush(owned.clone())),
+            Some(
+                button(
+                    flex_row((
+                        sized_box(label(""))
+                            .dims(5.px())
+                            .background_color(chip_tint)
+                            .corner_radius(2.5.px()),
+                        label(target)
+                            .text_size(12.)
+                            .color(chip_tint)
+                            .line_break_mode(LineBreaking::Clip),
+                    ))
+                    .gap(6.px()),
+                    move |a: &mut App| select_item(a, CookbookItem::Brush(owned.clone())),
+                )
+                .height(27.px())
+                .padding(Padding::from_vh(3.px(), 10.px()))
+                .background_color(chip_tint.with_alpha(0.11))
+                .border(chip_tint.with_alpha(0.36), 1.px())
+                .corner_radius(6.px()),
             )
-            .height(27.px())
-            .padding(Padding::from_vh(3.px(), 10.px()))
-            .background_color(raised_bg())
-            .border(hairline(), 1.px())
-            .corner_radius(6.px())
         })
         .collect();
 
     let header = flex_row((
         flex_col((
             flex_row((
-                badge(cat_label),
+                badge(cat_label, cat_tint),
                 label(format!("{:?}", brush.tip))
                     .text_size(11.)
                     .color(MUTED),
@@ -779,7 +832,7 @@ fn guide_page(app: &App, entry: &'static GuideEntry) -> impl WidgetView<App> + u
     flex_col((
         flex_row((
             flex_col((
-                badge(section_label),
+                badge(section_label, section_color(entry.section)),
                 label(entry.title)
                     .text_size(24.)
                     .color(FG)

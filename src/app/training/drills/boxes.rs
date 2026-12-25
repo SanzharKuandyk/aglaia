@@ -22,6 +22,10 @@ pub(crate) enum BoxPreset {
     SingleCube,
     TorsoPair,
     HeadBlock,
+    Bust,
+    BoxLimb,
+    RotatedStack,
+    Cluster,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,6 +154,117 @@ pub(crate) fn generate(seed: u64, settings: Settings) -> Instance {
                     Vec3::new(0.0, 0.16, 0.0) + jaw_offset,
                 );
                 vec![cranium, jaw]
+            }
+            BoxPreset::Bust => {
+                // Linked pelvis -> ribcage -> neck -> head block with natural twist & tilt.
+                let base_yaw = rng.range(-0.95, 0.95);
+                let base_pitch = rng.range(-0.24, 0.24);
+                let pel_tilt = rng.range(-0.20, 0.20);
+                let rib_tilt = -pel_tilt * rng.range(0.6, 1.1);
+                let twist = rng.range(-0.34, 0.34);
+                let head_yaw = base_yaw + twist + rng.range(-0.45, 0.45);
+                let head_pitch = base_pitch + rng.range(-0.32, 0.28);
+                let pel_rot = Mat3::from_euler(base_yaw - twist * 0.4, base_pitch, pel_tilt);
+                let rib_rot = Mat3::from_euler(base_yaw + twist * 0.5, base_pitch + 0.08, rib_tilt);
+                let neck_rot =
+                    Mat3::from_euler(base_yaw + twist * 0.75, base_pitch + 0.04, rib_tilt * 0.4);
+                let head_rot = Mat3::from_euler(head_yaw, head_pitch, rib_tilt * 0.25);
+
+                let pelvis = BoxGeom::new(
+                    Vec3::new(0.50, 0.28, 0.34),
+                    pel_rot,
+                    Vec3::new(0.0, -0.82, 0.0),
+                );
+                let rib = BoxGeom::new(
+                    Vec3::new(0.58, 0.44, 0.38),
+                    rib_rot,
+                    Vec3::new(0.0, -0.02, 0.0),
+                );
+                let neck_pos = rib.center + rib_rot.mul_vec(Vec3::new(0.0, 0.56, -0.04));
+                let neck = BoxGeom::new(Vec3::new(0.18, 0.16, 0.18), neck_rot, neck_pos);
+                let head_pos = neck_pos + neck_rot.mul_vec(Vec3::new(0.0, 0.46, 0.08));
+                let head = BoxGeom::new(Vec3::new(0.36, 0.42, 0.40), head_rot, head_pos);
+                vec![pelvis, rib, neck, head]
+            }
+            BoxPreset::BoxLimb => {
+                // Two hinged elongated boxes (upper limb + forearm/shin) bent in 3D.
+                let yaw = rng.range(-1.1, 1.1);
+                let pitch = rng.range(-0.52, 0.52);
+                let upper_rot = Mat3::from_euler(yaw, pitch, rng.range(-0.35, 0.35));
+                let bend = rng.range(0.45, 1.55) * rng.sign();
+                let lower_rot = upper_rot.mul_mat(Mat3::from_euler(
+                    rng.range(-0.28, 0.28),
+                    bend,
+                    rng.range(-0.18, 0.18),
+                ));
+                let upper_half = Vec3::new(0.28, 0.62, 0.26);
+                let lower_half = Vec3::new(0.22, 0.58, 0.22);
+                let upper_center = upper_rot.mul_vec(Vec3::new(0.0, 0.42, 0.0));
+                let elbow = upper_center + upper_rot.mul_vec(Vec3::new(0.0, -upper_half.y, 0.0));
+                let lower_center =
+                    elbow + lower_rot.mul_vec(Vec3::new(0.0, -(lower_half.y + 0.08), 0.0));
+                vec![
+                    BoxGeom::new(upper_half, upper_rot, upper_center),
+                    BoxGeom::new(lower_half, lower_rot, lower_center),
+                ]
+            }
+            BoxPreset::RotatedStack => {
+                // Three boxes stacked along a shared axis with distinct yaws in one camera.
+                let base_yaw = rng.range(-0.9, 0.9);
+                let tilt = if settings.level_horizon {
+                    0.0
+                } else {
+                    rng.range(-0.24, 0.24)
+                };
+                let bot = BoxGeom::new(
+                    Vec3::new(0.76, 0.28, 0.66),
+                    Mat3::from_euler(base_yaw, rng.range(-0.10, 0.10), tilt),
+                    Vec3::new(0.0, -0.66, 0.0),
+                );
+                let mid = BoxGeom::new(
+                    Vec3::new(0.56, 0.30, 0.52),
+                    Mat3::from_euler(
+                        base_yaw + rng.range(0.38, 0.95),
+                        rng.range(-0.08, 0.08),
+                        tilt,
+                    ),
+                    Vec3::new(rng.range(-0.08, 0.08), -0.04, rng.range(-0.08, 0.08)),
+                );
+                let top = BoxGeom::new(
+                    Vec3::new(0.42, 0.32, 0.42),
+                    Mat3::from_euler(
+                        base_yaw - rng.range(0.42, 1.05),
+                        rng.range(-0.08, 0.08),
+                        tilt,
+                    ),
+                    Vec3::new(rng.range(-0.10, 0.10), 0.60, rng.range(-0.10, 0.10)),
+                );
+                vec![bot, mid, top]
+            }
+            BoxPreset::Cluster => {
+                // Three overlapping/intersecting boxes at contrasting angles for depth reading.
+                let main_rot = Mat3::from_euler(yaw, pitch * 0.65, roll);
+                let main = BoxGeom::new(Vec3::new(0.72, 0.52, 0.54), main_rot, Vec3::ZERO);
+                let side_x = rng.sign();
+                let cross = BoxGeom::new(
+                    Vec3::new(0.38, 0.66, 0.40),
+                    Mat3::from_euler(yaw + side_x * rng.range(0.45, 0.95), pitch * 0.4, roll),
+                    Vec3::new(
+                        side_x * 0.52,
+                        rng.range(-0.22, 0.24),
+                        rng.range(-0.22, 0.28),
+                    ),
+                );
+                let accent = BoxGeom::new(
+                    Vec3::new(0.48, 0.28, 0.36),
+                    Mat3::from_euler(
+                        yaw - side_x * rng.range(0.55, 1.05),
+                        rng.range(-0.28, 0.28),
+                        roll,
+                    ),
+                    Vec3::new(-side_x * 0.42, rng.range(0.18, 0.42), rng.range(0.16, 0.44)),
+                );
+                vec![main, cross, accent]
             }
         };
 
@@ -322,6 +437,10 @@ fn unit_scale(preset: BoxPreset) -> f64 {
         BoxPreset::SingleCube => 0.82,
         BoxPreset::TorsoPair => 0.72,
         BoxPreset::HeadBlock => 0.78,
+        BoxPreset::Bust => 0.64,
+        BoxPreset::BoxLimb => 0.66,
+        BoxPreset::RotatedStack => 0.68,
+        BoxPreset::Cluster => 0.70,
     }
 }
 
@@ -512,6 +631,10 @@ mod tests {
             BoxPreset::SingleCube,
             BoxPreset::TorsoPair,
             BoxPreset::HeadBlock,
+            BoxPreset::Bust,
+            BoxPreset::BoxLimb,
+            BoxPreset::RotatedStack,
+            BoxPreset::Cluster,
         ] {
             for persp in [
                 Perspective::Mild,

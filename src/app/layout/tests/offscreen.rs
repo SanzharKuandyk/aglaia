@@ -304,14 +304,16 @@ fn render_workspace_offscreen() {
                 }
                 "training-head" => {
                     app.training.practice = None;
+                    app.reference.visible = false;
                     app.dispatch(super::Training);
                     app.training.practice = Some(crate::app::training::Practice::with_seed(
                         crate::app::training::DrillKind::HeadLandmarks,
                         0x004A_91E2,
                     ));
                     if let Some(p) = &mut app.training.practice {
-                        p.sidebar_tab = crate::app::training::SidebarTab::Session;
-                        p.session.set_mode(crate::app::training::DrillMode::Flash);
+                        p.session.placement = crate::app::training::RefPlacement::Sidebar;
+                        p.session.set_mode(crate::app::training::DrillMode::Copy);
+                        p.session.toggle_compare();
                         p.bump_overlay();
                     }
                 }

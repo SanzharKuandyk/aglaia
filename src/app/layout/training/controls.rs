@@ -20,7 +20,7 @@ use crate::{
                 contours::{ContourShape, ContourType},
                 ellipses::{EllipsePreset, Foreshortening},
                 gesture::{GestureStyle, PoseEnergy},
-                head_landmarks::{HeadDetail, HeadStyle, TiltRange},
+                head_landmarks::{HeadDetail, HeadStyle, LoomisStep, TiltRange},
                 lines::{LineDensity, LinePattern},
                 negative_space::{GridHint, NegSubject},
                 shadows::{LightRig, ShadowStyle, ShadowSubject},
@@ -47,21 +47,41 @@ pub(super) fn drill_controls(p: &Practice) -> impl WidgetView<App> + use<> {
             flex_col((
                 labeled_control(
                     copy::DRILL_BOXES_PRESET,
-                    segmented(
-                        vec![
-                            (copy::DRILL_BOXES_CUBE, BoxPreset::SingleCube),
-                            (copy::DRILL_BOXES_TORSO, BoxPreset::TorsoPair),
-                            (copy::DRILL_BOXES_HEAD, BoxPreset::HeadBlock),
-                        ],
-                        s.preset,
-                        |a, preset| {
-                            edit_drill(a, |d| {
-                                if let DrillState::Boxes { settings, .. } = d {
-                                    settings.preset = preset;
-                                }
-                            });
-                        },
-                    ),
+                    flex_col((
+                        segmented(
+                            vec![
+                                (copy::DRILL_BOXES_CUBE, BoxPreset::SingleCube),
+                                (copy::DRILL_BOXES_TORSO, BoxPreset::TorsoPair),
+                                (copy::DRILL_BOXES_HEAD, BoxPreset::HeadBlock),
+                            ],
+                            s.preset,
+                            |a, preset| {
+                                edit_drill(a, |d| {
+                                    if let DrillState::Boxes { settings, .. } = d {
+                                        settings.preset = preset;
+                                    }
+                                });
+                            },
+                        ),
+                        segmented(
+                            vec![
+                                (copy::DRILL_BOXES_BUST, BoxPreset::Bust),
+                                (copy::DRILL_BOXES_LIMB, BoxPreset::BoxLimb),
+                                (copy::DRILL_BOXES_STACK, BoxPreset::RotatedStack),
+                                (copy::DRILL_BOXES_CLUSTER, BoxPreset::Cluster),
+                            ],
+                            s.preset,
+                            |a, preset| {
+                                edit_drill(a, |d| {
+                                    if let DrillState::Boxes { settings, .. } = d {
+                                        settings.preset = preset;
+                                    }
+                                });
+                            },
+                        ),
+                    ))
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .gap(4.px()),
                 ),
                 labeled_control(
                     copy::DRILL_BOXES_PERSP,
@@ -173,6 +193,33 @@ pub(super) fn drill_controls(p: &Practice) -> impl WidgetView<App> + use<> {
                         },
                     ),
                 ),
+                labeled_control(
+                    copy::DRILL_HEAD_STEP,
+                    segmented(
+                        vec![
+                            (copy::DRILL_HEAD_STEP_SPHERE, LoomisStep::Sphere),
+                            (copy::DRILL_HEAD_STEP_SLICE, LoomisStep::Slice),
+                            (copy::DRILL_HEAD_STEP_BROW, LoomisStep::Brow),
+                            (copy::DRILL_HEAD_STEP_JAW, LoomisStep::Jaw),
+                            (copy::DRILL_HEAD_STEP_FULL, LoomisStep::Full),
+                        ],
+                        s.step,
+                        |a, step| {
+                            edit_drill(a, |d| {
+                                if let DrillState::HeadLandmarks { settings, .. } = d {
+                                    settings.step = step;
+                                }
+                            });
+                        },
+                    ),
+                ),
+                switch_row(copy::DRILL_HEAD_NECK, s.show_neck, |a| {
+                    edit_drill(a, |d| {
+                        if let DrillState::HeadLandmarks { settings, .. } = d {
+                            settings.show_neck = !settings.show_neck;
+                        }
+                    });
+                }),
             ))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(7.px())
