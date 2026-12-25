@@ -214,6 +214,9 @@ impl CanvasView {
                             })
                             .flatten();
                         let editor = app.drawing_editor();
+                        // Swapping a drill or document while the canvas widget keeps the
+                        // same bounds won't trigger ResizeObserver, so fit here on frame 1.
+                        editor.canvas.resize(size);
                         editor.canvas.scene_builds += 1;
                         if let Gesture::Image(drag) = &editor.gesture {
                             editor.canvas.images.placement_preview =

@@ -474,3 +474,105 @@ fn render_workspace_offscreen() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn floating_selection_renders_before_drag() {
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut renderer = new_headless_renderer();
+    let count_dark = |img: &xilem::masonry::imaging::RgbaImage, paper: Rect| -> usize {
+        let mut n = 0;
+        let x0 = (paper.x0.ceil() as i32).max(0);
+        let y0 = (paper.y0.ceil() as i32).max(0);
+        let x1 = (paper.x1.floor() as i32).min(img.width as i32);
+        let y1 = (paper.y1.floor() as i32).min(img.height as i32);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y as usize * img.width as usize + x as usize) * 4;
+                if img.data[i] < 120 && img.data[i + 1] < 120 && img.data[i + 2] < 120 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let render = |root: &mut xilem::masonry::app::RenderRoot,
+                  renderer: &mut imaging_vello::VelloRenderer| {
+        let (layers, _) = root.redraw();
+        let VisualLayerKind::Scene(scene) = &layers.root_layer().unwrap().kind else {
+            unreachable!()
+        };
+        let overlays = layers
+            .overlay_layers()
+            .map(|layer| {
+                let VisualLayerKind::Scene(scene) = &layer.kind else {
+                    unreachable!()
+                };
+                (scene, layer.transform)
+            })
+            .collect::<Vec<_>>();
+        render_frame(renderer, 1280, 800, 1., BASE, scene, &overlays)
+    };
+
+    for (label, p0, p1) in [
+        ("small", Point::new(500., 350.), Point::new(820., 560.)),
+        ("large", Point::new(60., 60.), Point::new(1500., 940.)),
+    ] {
+        let mut app = App::new();
+        app.editor.session.brush.ink = [20, 20, 25, 255];
+        app.editor.session.brush.diameter = 40;
+        let (mut root, mut pump) =
+            mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime.clone());
+        pump(&mut root, &mut app, true);
+        app.editor.session.begin(p0).unwrap();
+        app.editor.session.extend(p1).unwrap();
+        app.editor.session.finish();
+        pump(&mut root, &mut app, true);
+        let area = geometry::bounds(
+            geometry::find_named(root.get_subwindow_root(0), "Drawing surface").unwrap(),
+        );
+        let paper = app
+            .editor
+            .canvas
+            .transform()
+            .transform_rect_bbox(Rect::new(0., 0., 1600., 1000.))
+            .inflate(-4., -4.)
+            + area.origin().to_vec2();
+        let baseline = count_dark(&render(&mut root, &mut renderer), paper);
+        assert!(
+            baseline > 50,
+            "{label}: baseline had only {baseline} dark pixels"
+        );
+
+        // Select the entire stroke and click inside it without dragging.
+        app.editor.session.tool = crate::editor::Tool::Select;
+        let sel = Rect::from_points(p0, p1)
+            .inflate(40., 40.)
+            .intersect(Rect::new(0., 0., 1600., 1000.));
+        app.editor.session.selection = Some(sel.into());
+        pump(&mut root, &mut app, true);
+        let hit_doc = sel.center();
+        let hit_view = app.editor.canvas.transform() * hit_doc;
+        let press_at = Point::new(area.x0 + hit_view.x, area.y0 + hit_view.y);
+        root.handle_pointer_event(replay::event(press_at, Some(true)));
+        pump(&mut root, &mut app, true);
+        assert!(
+            app.editor.session.floating().is_some(),
+            "{label}: should lift to floating"
+        );
+        let before_drag = count_dark(&render(&mut root, &mut renderer), paper);
+        assert!(
+            before_drag > baseline / 2,
+            "{label}: floating vanished before drag (baseline={baseline}, before_drag={before_drag})"
+        );
+
+        // Drag and confirm pixels stay visible.
+        root.handle_pointer_event(replay::event(press_at + (40., 25.), None));
+        pump(&mut root, &mut app, true);
+        let during_drag = count_dark(&render(&mut root, &mut renderer), paper);
+        assert!(
+            during_drag > baseline / 2,
+            "{label}: floating vanished during drag (baseline={baseline}, during_drag={during_drag})"
+        );
+    }
+}

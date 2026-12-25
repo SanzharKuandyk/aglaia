@@ -352,7 +352,7 @@ fn overlay_cards_fit_their_content_at_native_window_sizes() {
     }
 }
 
-fn bounds(widget: WidgetRef<'_, dyn Widget>) -> Rect {
+pub(super) fn bounds(widget: WidgetRef<'_, dyn Widget>) -> Rect {
     widget
         .ctx()
         .window_transform()
@@ -376,7 +376,7 @@ pub(super) fn action_bounds(card: WidgetRef<'_, dyn Widget>, caption: &str) -> R
     bounds(button)
 }
 
-fn find_named<'w>(
+pub(super) fn find_named<'w>(
     widget: WidgetRef<'w, dyn Widget>,
     name: &str,
 ) -> Option<WidgetRef<'w, dyn Widget>> {
@@ -1304,4 +1304,26 @@ fn training_uses_full_editor_with_stable_reference_and_equal_buttons() {
     );
     assert_eq!(app.editor.tool(), Tool::Brush);
     assert_eq!(app.editor.session.document.layers.len(), main_layers);
+
+    // Switching drills or restarting a sprint keeps the canvas fitted even when
+    // the canvas widget bounds don't change (so ResizeObserver does not fire).
+    let boxes_zoom = app.active_editor().canvas.viewport.zoom();
+    assert!(
+        boxes_zoom < 0.9,
+        "expected fitted boxes zoom, got {boxes_zoom}"
+    );
+    app.start_drill(DrillKind::HeadLandmarks);
+    pump(&mut root, &mut app, true);
+    let head_zoom = app.active_editor().canvas.viewport.zoom();
+    assert!(
+        (head_zoom - boxes_zoom).abs() < 1e-6,
+        "expected fitted head zoom ({boxes_zoom}), got {head_zoom}"
+    );
+    app.restart_sprint();
+    pump(&mut root, &mut app, true);
+    let restart_zoom = app.active_editor().canvas.viewport.zoom();
+    assert!(
+        (restart_zoom - boxes_zoom).abs() < 1e-6,
+        "expected fitted restart zoom ({boxes_zoom}), got {restart_zoom}"
+    );
 }

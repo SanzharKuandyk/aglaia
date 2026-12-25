@@ -446,6 +446,16 @@ impl App {
         practice.editor.session.secondary_ink = self.color.secondary;
         practice.editor.session.configure(self.config);
         practice.editor.session.eraser_override_px = self.editor.session.eraser_override_px;
+        let size = self
+            .training
+            .practice
+            .as_ref()
+            .map(|p| p.editor.canvas.viewport.view_rect().size())
+            .filter(|s| s.width > 0. && s.height > 0.)
+            .unwrap_or_else(|| self.editor.canvas.viewport.view_rect().size());
+        if size.width > 0. && size.height > 0. {
+            practice.editor.canvas.resize(size);
+        }
         self.training.practice = Some(practice);
         self.notice.clear();
         self.mark_chrome_dirty();
@@ -485,6 +495,10 @@ impl App {
         next.editor.session.brush = brush;
         next.editor.session.configure(self.config);
         next.editor.session.eraser_override_px = self.editor.session.eraser_override_px;
+        let size = prev.editor.canvas.viewport.view_rect().size();
+        if size.width > 0. && size.height > 0. {
+            next.editor.canvas.resize(size);
+        }
         self.training.practice = Some(next);
         self.overlay = Overlay::None;
         self.notice.clear();
