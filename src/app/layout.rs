@@ -58,8 +58,7 @@ mod try_brush;
 mod workspace;
 
 use chrome_memo::chrome_memo;
-#[cfg(test)]
-pub(super) use cookbook::CookbookSection;
+pub(super) use cookbook::CookbookItem;
 pub(super) use cookbook::CookbookState;
 pub(super) use frame::FrameForm;
 use icons::{Icon, icon, tinted};
@@ -268,7 +267,6 @@ fn overlay_click_outside_dismissible(app: &App) -> bool {
         Overlay::Colors
         | Overlay::Timeline
         | Overlay::LayerMenu
-        | Overlay::Cookbook(_)
         | Overlay::Timelapse(_)
         | Overlay::Reference
         | Overlay::PracticeRef
@@ -337,7 +335,6 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         Overlay::Library => Some(library::content(app).boxed()),
         Overlay::New => Some(new_document(app).boxed()),
         Overlay::Keys(keys) => Some(quick_keys::content(app, keys)),
-        Overlay::Cookbook(state) => Some(cookbook::content(app, state).boxed()),
         Overlay::Confirm(intent) => Some(dialogs::confirm(app, *intent).boxed()),
     };
     let drawing = app.is_drawing_surface();
@@ -351,6 +348,8 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
         settings::content(app).boxed()
     } else if app.page == Page::Training {
         training::hub(app).boxed()
+    } else if app.page == Page::Cookbook {
+        cookbook::content(app).boxed()
     } else {
         home::content(app).boxed()
     };
@@ -612,7 +611,7 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 hdr::ACTIONS_DETAIL,
             )
         }),
-        (!drawing && !app.viewport.narrow).then(|| {
+        (!app.viewport.narrow).then(|| {
             let chord = &app.shortcuts.map.binding(Cookbook).chord;
             let detail = if chord.is_empty() {
                 hdr::COOKBOOK_DETAIL.to_owned()
@@ -620,9 +619,12 @@ fn header(app: &App) -> impl WidgetView<App> + use<> {
                 text::fmt(hdr::COOKBOOK_DETAIL_CHORD, &[("chord", chord)])
             };
             hinted(
-                icon(Icon::Book, hdr::COOKBOOK_ICON, false, |a| {
-                    a.dispatch(Cookbook)
-                }),
+                icon(
+                    Icon::Book,
+                    hdr::COOKBOOK_ICON,
+                    app.page == Page::Cookbook,
+                    |a| a.dispatch(Cookbook),
+                ),
                 hdr::COOKBOOK,
                 detail,
             )

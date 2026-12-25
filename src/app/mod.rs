@@ -89,6 +89,7 @@ enum Page {
     Settings,
     Home,
     Training,
+    Cookbook,
     Canvas,
 }
 
@@ -116,7 +117,6 @@ enum Overlay {
     RemoveProject(Option<Location>),
     Export,
     Keys(QuickKeys),
-    Cookbook(CookbookState),
     Confirm(Intent),
 }
 
@@ -139,6 +139,7 @@ pub struct App {
     config: EditorConfig,
     page: Page,
     previous_page: Page,
+    cookbook: CookbookState,
     form: NewDocumentForm,
     frame: FrameForm,
     overlay: Overlay,
@@ -195,6 +196,7 @@ impl App {
             config: EditorConfig::default(),
             page: Page::Canvas,
             previous_page: Page::Canvas,
+            cookbook: CookbookState::default(),
             display: DisplaySettings::default(),
             frame: Default::default(),
             form: NewDocumentForm::default(),

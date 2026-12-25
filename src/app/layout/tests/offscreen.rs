@@ -92,6 +92,12 @@ fn render_workspace_offscreen() {
                 app.editor.canvas.viewport.view_rect().center().x - 36.,
                 app.editor.canvas.viewport.view_rect().center().y,
             ));
+            if app.page == crate::app::Page::Cookbook
+                && name != "cookbook"
+                && name != "cookbook-tools"
+            {
+                app.dispatch(super::Command::Canvas);
+            }
             if name != "finish" {
                 app.editor.session.cancel_finish();
             }
@@ -147,12 +153,16 @@ fn render_workspace_offscreen() {
                     app.color.sheet_all = false;
                 }
                 "cookbook" => {
-                    app.dispatch(super::Command::Cookbook);
+                    app.cookbook.item =
+                        Some(crate::app::layout::CookbookItem::Brush("G-Pen".to_owned()));
+                    if app.page != crate::app::Page::Cookbook {
+                        app.dispatch(super::Command::Cookbook);
+                    }
                 }
                 "cookbook-tools" => {
-                    app.dispatch(super::Command::Cookbook);
-                    if let Overlay::Cookbook(state) = &mut app.overlay {
-                        state.section = crate::app::layout::CookbookSection::Tools;
+                    app.cookbook.item = Some(crate::app::layout::CookbookItem::Guide(0));
+                    if app.page != crate::app::Page::Cookbook {
+                        app.dispatch(super::Command::Cookbook);
                     }
                 }
                 "selection" => {

@@ -10,8 +10,7 @@ use crate::{
 
 use super::FrameForm;
 use super::{
-    App, CookbookState, Intent, Overlay, Page, QuickKeys as QuickKeysState,
-    widgets::last_canvas_pointer,
+    App, Intent, Overlay, Page, QuickKeys as QuickKeysState, widgets::last_canvas_pointer,
 };
 
 const ZOOM_IN_FACTOR: f64 = 1.25;
@@ -218,8 +217,27 @@ impl App {
             QuickKeys if self.shortcuts.loading => self.notice = "Loading shortcuts…".into(),
             QuickKeys => self.overlay = Overlay::Keys(QuickKeysState::default()),
             Cookbook => {
-                self.brushes.previews.prepare(&self.brushes.shelf);
-                self.overlay = Overlay::Cookbook(CookbookState::default());
+                if self.page == Page::Cookbook {
+                    self.brushes.test_pad.clear();
+                    self.cookbook.clear_cache();
+                    self.page = if self.previous_page == Page::Cookbook {
+                        Page::Canvas
+                    } else {
+                        self.previous_page
+                    };
+                } else {
+                    self.release_training_thumbs();
+                    self.flush_activity(false);
+                    self.previous_page = self.page;
+                    self.brushes.previews.prepare(&self.brushes.shelf);
+                    self.brushes.test_pad.clear();
+                    if self.cookbook.item.is_none() {
+                        let active_name = self.brushes.shelf.active().name.clone();
+                        self.cookbook.item =
+                            Some(crate::app::layout::CookbookItem::Brush(active_name));
+                    }
+                    self.page = Page::Cookbook;
+                }
             }
             Undo | Redo => {
                 self.drawing_editor().travel(command == Redo, 1);

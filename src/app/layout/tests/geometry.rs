@@ -17,7 +17,7 @@ use xilem::{
 };
 
 use crate::{
-    app::{HexEditTarget, layouts::Panel, preferences::Scheme, widgets::PointerArea},
+    app::{HexEditTarget, Page, layouts::Panel, preferences::Scheme, widgets::PointerArea},
     config::DOCK_WIDTH,
     document::Blend,
     editor::{Selection, Tool},
@@ -926,40 +926,51 @@ fn context_footer_updates_keycaps_across_tools_modes_and_rebindings() {
 }
 
 #[test]
-fn cookbook_modal_opens_switches_tabs_and_launches_tools_without_dirtying_art() {
+fn cookbook_page_opens_switches_topics_compares_brushes_and_launches_tools_without_dirtying_art() {
     let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
     let mut app = App::new();
     let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
     pump(&mut root, &mut app, true);
 
-    // Open Cookbook via F1.
+    // Open Cookbook page via F1.
     root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::F1)));
     pump(&mut root, &mut app, true);
-    assert!(matches!(app.overlay, Overlay::Cookbook(_)));
+    assert_eq!(app.page, Page::Cookbook);
+    assert!(find_named(root.get_subwindow_root(0), "When to use it").is_some());
+    assert!(find_named(root.get_subwindow_root(0), "How it differs").is_some());
 
-    // Switch to Tools & Modes tab and launch Fill directly from the card.
-    let tools_tab = action_bounds(root.get_subwindow_root(0), "Tools & Modes").center();
-    drag(&mut root, tools_tab, tools_tab);
+    // Select a guide topic (Tools & Modes sits below the brush list in the scrollable sidebar) and launch Fill directly.
+    app.cookbook.item = Some(crate::app::layout::CookbookItem::Guide(0));
     pump(&mut root, &mut app, true);
     let tree = root.get_subwindow_root(0);
-    assert!(find_named(tree, "Smart Fill & Reference Layers").is_some());
     let use_fill = action_bounds(tree, "Use Fill").center();
     drag(&mut root, use_fill, use_fill);
     pump(&mut root, &mut app, true);
-    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.page, Page::Canvas);
     assert_eq!(app.editor.tool(), Tool::Fill);
     assert!(!app.dirty());
 
-    // Reopen Cookbook and filter brush category, then dismiss with Esc.
+    // Reopen Cookbook, open Outlined lock via sidebar, click a sibling comparison chip, then exit with Esc.
     app.dispatch(Command::Cookbook);
     pump(&mut root, &mut app, true);
-    let hair_chip = action_bounds(root.get_subwindow_root(0), "Hair").center();
-    drag(&mut root, hair_chip, hair_chip);
+    assert_eq!(app.page, Page::Cookbook);
+    app.cookbook.item = Some(crate::app::layout::CookbookItem::Brush(
+        "Outlined lock".to_owned(),
+    ));
     pump(&mut root, &mut app, true);
-    assert!(find_named(root.get_subwindow_root(0), "Outlined lock").is_some());
+    assert!(find_named(root.get_subwindow_root(0), "Hair lock").is_some());
+    let compare_chip = action_bounds(root.get_subwindow_root(0), "Shade ribbon").center();
+    drag(&mut root, compare_chip, compare_chip);
+    pump(&mut root, &mut app, true);
+    assert_eq!(
+        app.cookbook.item,
+        Some(crate::app::layout::CookbookItem::Brush(
+            "Shade ribbon".to_owned()
+        ))
+    );
     root.handle_text_event(TextEvent::key_down(Key::Named(NamedKey::Escape)));
     pump(&mut root, &mut app, true);
-    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.page, Page::Canvas);
 }
 
 #[test]
@@ -984,10 +995,10 @@ fn modal_click_outside_dismisses_safe_overlays_and_guards_decisions() {
     pump(&mut root, &mut app, true);
     assert!(matches!(app.overlay, Overlay::None));
 
-    // Safe modal (Cookbook): clicking outside dismisses it.
-    app.dispatch(Command::Cookbook);
+    // Safe modal (Library): clicking outside dismisses it.
+    app.dispatch(Command::Library);
     pump(&mut root, &mut app, true);
-    assert!(matches!(app.overlay, Overlay::Cookbook(_)));
+    assert!(matches!(app.overlay, Overlay::Library));
     drag(&mut root, outside, outside);
     pump(&mut root, &mut app, true);
     assert!(matches!(app.overlay, Overlay::None));

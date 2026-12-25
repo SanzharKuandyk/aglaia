@@ -280,6 +280,14 @@ impl App {
                 }
                 if self.page == Page::Settings {
                     self.page = Page::Canvas;
+                } else if self.page == Page::Cookbook {
+                    self.brushes.test_pad.clear();
+                    self.cookbook.clear_cache();
+                    self.page = if self.previous_page == Page::Cookbook {
+                        Page::Canvas
+                    } else {
+                        self.previous_page
+                    };
                 } else if self.viewport.focus_mode {
                     self.viewport.focus_mode = false
                 } else if self.viewport.compact {

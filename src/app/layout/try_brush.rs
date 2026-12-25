@@ -177,7 +177,7 @@ impl TestPad {
 }
 
 pub(super) fn pad(brush: Brush, touch: TouchMode) -> impl WidgetView<App> + use<> {
-    drawing_pad(brush, 80., false, touch)
+    drawing_pad_on(brush, 80., false, touch, BASE)
 }
 
 pub(super) fn drawing_pad(
@@ -186,12 +186,22 @@ pub(super) fn drawing_pad(
     empty: bool,
     touch: TouchMode,
 ) -> impl WidgetView<App> + use<> {
+    drawing_pad_on(brush, height, empty, touch, BASE)
+}
+
+pub(super) fn drawing_pad_on(
+    brush: Brush,
+    height: f64,
+    empty: bool,
+    touch: TouchMode,
+    paper: Color,
+) -> impl WidgetView<App> + use<> {
     sized_box(resize_observer(
         |app: &mut App, size| app.brushes.test_pad.size = size,
         zstack((
-            canvas(|app: &mut App, ctx, scene, size| {
+            canvas(move |app: &mut App, ctx, scene, size| {
                 let mut painter = Painter::new(scene);
-                painter.fill_rect(size.to_rect(), BASE);
+                painter.fill_rect(size.to_rect(), paper);
                 if size.width <= 0. || size.height <= 0. {
                     return;
                 }

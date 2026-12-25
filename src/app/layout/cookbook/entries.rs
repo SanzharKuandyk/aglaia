@@ -8,7 +8,7 @@ use crate::{
         MarkReference, Mirror, NewFolder, Object, PasteLayer, QuickActions, QuickKeys, Select,
         Smaller, Stabilize, ToggleReference, Transform, ValueCheck, VectorLayer,
     },
-    text::{brush_tip as tips, cookbook as copy},
+    text::{brush_diff as diff, brush_tip as tips, brush_use as uses, cookbook as copy},
 };
 
 use super::CookbookSection;
@@ -173,38 +173,196 @@ pub(super) const ENTRIES: &[GuideEntry] = &[
     },
 ];
 
-/// Practical painting tip tailored to each curated starter brush.
-pub(super) fn brush_tip(name: &str) -> &'static str {
+pub(super) struct BrushDoc {
+    pub tip: &'static str,
+    pub use_cases: &'static str,
+    pub difference: &'static str,
+    pub compare: &'static [&'static str],
+}
+
+/// Practical painting notes, use cases, differences vs sibling brushes, and
+/// quick-jump comparison links for each curated starter brush.
+pub(super) fn brush_doc(name: &str) -> BrushDoc {
     match name {
-        "Pencil" => tips::PENCIL,
-        "Round" => tips::ROUND,
-        "Soft lead" => tips::SOFT_LEAD,
-        "G-Pen" => tips::G_PEN,
-        "Maru Pen" => tips::MARU_PEN,
-        "Smooth liner" => tips::SMOOTH_LINER,
-        "Fine liner" => tips::FINE_LINER,
-        "Brush pen" => tips::BRUSH_PEN,
-        "Lash flick" => tips::LASH_FLICK,
-        "Water blend" => tips::WATER_BLEND,
-        "Wet watercolor" => tips::WET_WATERCOLOR,
-        "Watercolor edge" => tips::WATERCOLOR_EDGE,
-        "Shade ribbon" => tips::SHADE_RIBBON,
-        "Opaque paint" => tips::OPAQUE_PAINT,
-        "Oil impasto" => tips::OIL_IMPASTO,
-        "Gouache flat" => tips::GOUACHE_FLAT,
-        "Soft blender" => tips::SOFT_BLENDER,
-        "Soft airbrush" => tips::SOFT_AIRBRUSH,
-        "Cel shadow" => tips::CEL_SHADOW,
-        "Cut light" => tips::CUT_LIGHT,
-        "Fold wedge" => tips::FOLD_WEDGE,
-        "Charcoal" => tips::CHARCOAL,
-        "Pastel" => tips::PASTEL,
-        "Dry brush" => tips::DRY_BRUSH,
-        "Hair lock" => tips::HAIR_LOCK,
-        "Outlined lock" => tips::OUTLINED_LOCK,
-        "Hair strands" => tips::HAIR_STRANDS,
-        "Silk threads" => tips::SILK_THREADS,
-        "Broken shine" => tips::BROKEN_SHINE,
-        _ => tips::CUSTOM,
+        "Pencil" => BrushDoc {
+            tip: tips::PENCIL,
+            use_cases: uses::PENCIL,
+            difference: diff::PENCIL,
+            compare: &["Soft lead", "Charcoal", "Smooth liner"],
+        },
+        "Round" => BrushDoc {
+            tip: tips::ROUND,
+            use_cases: uses::ROUND,
+            difference: diff::ROUND,
+            compare: &["Cel shadow", "Opaque paint", "Gouache flat"],
+        },
+        "Soft lead" => BrushDoc {
+            tip: tips::SOFT_LEAD,
+            use_cases: uses::SOFT_LEAD,
+            difference: diff::SOFT_LEAD,
+            compare: &["Pencil", "Charcoal", "Pastel"],
+        },
+        "G-Pen" => BrushDoc {
+            tip: tips::G_PEN,
+            use_cases: uses::G_PEN,
+            difference: diff::G_PEN,
+            compare: &["Maru Pen", "Smooth liner", "Fine liner", "Brush pen"],
+        },
+        "Maru Pen" => BrushDoc {
+            tip: tips::MARU_PEN,
+            use_cases: uses::MARU_PEN,
+            difference: diff::MARU_PEN,
+            compare: &["G-Pen", "Fine liner", "Lash flick"],
+        },
+        "Smooth liner" => BrushDoc {
+            tip: tips::SMOOTH_LINER,
+            use_cases: uses::SMOOTH_LINER,
+            difference: diff::SMOOTH_LINER,
+            compare: &["G-Pen", "Fine liner", "Brush pen"],
+        },
+        "Fine liner" => BrushDoc {
+            tip: tips::FINE_LINER,
+            use_cases: uses::FINE_LINER,
+            difference: diff::FINE_LINER,
+            compare: &["G-Pen", "Maru Pen", "Smooth liner"],
+        },
+        "Brush pen" => BrushDoc {
+            tip: tips::BRUSH_PEN,
+            use_cases: uses::BRUSH_PEN,
+            difference: diff::BRUSH_PEN,
+            compare: &["G-Pen", "Lash flick", "Dry brush"],
+        },
+        "Lash flick" => BrushDoc {
+            tip: tips::LASH_FLICK,
+            use_cases: uses::LASH_FLICK,
+            difference: diff::LASH_FLICK,
+            compare: &["Maru Pen", "G-Pen", "Cut light"],
+        },
+        "Water blend" => BrushDoc {
+            tip: tips::WATER_BLEND,
+            use_cases: uses::WATER_BLEND,
+            difference: diff::WATER_BLEND,
+            compare: &["Wet watercolor", "Watercolor edge", "Soft blender"],
+        },
+        "Wet watercolor" => BrushDoc {
+            tip: tips::WET_WATERCOLOR,
+            use_cases: uses::WET_WATERCOLOR,
+            difference: diff::WET_WATERCOLOR,
+            compare: &["Water blend", "Watercolor edge", "Soft airbrush"],
+        },
+        "Watercolor edge" => BrushDoc {
+            tip: tips::WATERCOLOR_EDGE,
+            use_cases: uses::WATERCOLOR_EDGE,
+            difference: diff::WATERCOLOR_EDGE,
+            compare: &["Wet watercolor", "Water blend", "Round"],
+        },
+        "Shade ribbon" => BrushDoc {
+            tip: tips::SHADE_RIBBON,
+            use_cases: uses::SHADE_RIBBON,
+            difference: diff::SHADE_RIBBON,
+            compare: &["Outlined lock", "Hair lock", "Fold wedge"],
+        },
+        "Opaque paint" => BrushDoc {
+            tip: tips::OPAQUE_PAINT,
+            use_cases: uses::OPAQUE_PAINT,
+            difference: diff::OPAQUE_PAINT,
+            compare: &["Oil impasto", "Gouache flat", "Round"],
+        },
+        "Oil impasto" => BrushDoc {
+            tip: tips::OIL_IMPASTO,
+            use_cases: uses::OIL_IMPASTO,
+            difference: diff::OIL_IMPASTO,
+            compare: &["Opaque paint", "Gouache flat", "Dry brush"],
+        },
+        "Gouache flat" => BrushDoc {
+            tip: tips::GOUACHE_FLAT,
+            use_cases: uses::GOUACHE_FLAT,
+            difference: diff::GOUACHE_FLAT,
+            compare: &["Opaque paint", "Oil impasto", "Fold wedge"],
+        },
+        "Soft blender" => BrushDoc {
+            tip: tips::SOFT_BLENDER,
+            use_cases: uses::SOFT_BLENDER,
+            difference: diff::SOFT_BLENDER,
+            compare: &["Water blend", "Soft airbrush"],
+        },
+        "Soft airbrush" => BrushDoc {
+            tip: tips::SOFT_AIRBRUSH,
+            use_cases: uses::SOFT_AIRBRUSH,
+            difference: diff::SOFT_AIRBRUSH,
+            compare: &["Cel shadow", "Fold wedge", "Wet watercolor"],
+        },
+        "Cel shadow" => BrushDoc {
+            tip: tips::CEL_SHADOW,
+            use_cases: uses::CEL_SHADOW,
+            difference: diff::CEL_SHADOW,
+            compare: &["Round", "Soft airbrush", "Fold wedge"],
+        },
+        "Cut light" => BrushDoc {
+            tip: tips::CUT_LIGHT,
+            use_cases: uses::CUT_LIGHT,
+            difference: diff::CUT_LIGHT,
+            compare: &["Broken shine", "Lash flick", "Cel shadow"],
+        },
+        "Fold wedge" => BrushDoc {
+            tip: tips::FOLD_WEDGE,
+            use_cases: uses::FOLD_WEDGE,
+            difference: diff::FOLD_WEDGE,
+            compare: &["Soft airbrush", "Cel shadow", "Gouache flat"],
+        },
+        "Charcoal" => BrushDoc {
+            tip: tips::CHARCOAL,
+            use_cases: uses::CHARCOAL,
+            difference: diff::CHARCOAL,
+            compare: &["Soft lead", "Pastel", "Dry brush"],
+        },
+        "Pastel" => BrushDoc {
+            tip: tips::PASTEL,
+            use_cases: uses::PASTEL,
+            difference: diff::PASTEL,
+            compare: &["Charcoal", "Dry brush", "Soft lead"],
+        },
+        "Dry brush" => BrushDoc {
+            tip: tips::DRY_BRUSH,
+            use_cases: uses::DRY_BRUSH,
+            difference: diff::DRY_BRUSH,
+            compare: &["Charcoal", "Pastel", "Oil impasto"],
+        },
+        "Hair lock" => BrushDoc {
+            tip: tips::HAIR_LOCK,
+            use_cases: uses::HAIR_LOCK,
+            difference: diff::HAIR_LOCK,
+            compare: &["Outlined lock", "Hair strands", "Silk threads"],
+        },
+        "Outlined lock" => BrushDoc {
+            tip: tips::OUTLINED_LOCK,
+            use_cases: uses::OUTLINED_LOCK,
+            difference: diff::OUTLINED_LOCK,
+            compare: &["Hair lock", "Shade ribbon", "Hair strands"],
+        },
+        "Hair strands" => BrushDoc {
+            tip: tips::HAIR_STRANDS,
+            use_cases: uses::HAIR_STRANDS,
+            difference: diff::HAIR_STRANDS,
+            compare: &["Hair lock", "Silk threads", "Outlined lock"],
+        },
+        "Silk threads" => BrushDoc {
+            tip: tips::SILK_THREADS,
+            use_cases: uses::SILK_THREADS,
+            difference: diff::SILK_THREADS,
+            compare: &["Hair strands", "Hair lock", "Broken shine"],
+        },
+        "Broken shine" => BrushDoc {
+            tip: tips::BROKEN_SHINE,
+            use_cases: uses::BROKEN_SHINE,
+            difference: diff::BROKEN_SHINE,
+            compare: &["Cut light", "Silk threads", "Hair lock"],
+        },
+        _ => BrushDoc {
+            tip: tips::CUSTOM,
+            use_cases: uses::CUSTOM,
+            difference: diff::CUSTOM,
+            compare: &[],
+        },
     }
 }

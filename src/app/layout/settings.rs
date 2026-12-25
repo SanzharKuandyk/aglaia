@@ -210,6 +210,7 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let back_target = match app.previous_page {
         Page::Home => "← Back to Home",
         Page::Training => "← Back to Training",
+        Page::Cookbook => "← Back to Cookbook",
         Page::Canvas | Page::Settings => "← Back",
     };
 
