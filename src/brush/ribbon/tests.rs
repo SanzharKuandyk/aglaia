@@ -118,3 +118,54 @@ fn smooth_bends_curve_outside_straight_chord() {
         "expected Hermite curve to bow toward incoming tangent: top={straight_top}, bottom={straight_bottom}"
     );
 }
+
+#[test]
+fn hair_lock_merges_at_heavy_pressure_and_splits_at_light_pressure() {
+    let brush = Brush {
+        tip: Tip::Lock,
+        diameter: 80,
+        sensitivity: 0,
+        opacity: 100,
+        opacity_pressure: 0,
+        hardness: 96,
+        grain: 0,
+        ..Brush::default()
+    };
+    let bounds = Rect::new(0., 0., 256., 256.);
+    let render_cross_section = |pressure: f64| -> Vec<u8> {
+        let mut ribbon = Ribbon::default();
+        let mut grid = vec![0u8; 256 * 256];
+        let mut paint = |y: i32, x: i32, row: &[u8]| {
+            for (i, &v) in row.iter().enumerate() {
+                let idx = y as usize * 256 + (x as usize + i);
+                grid[idx] = grid[idx].max(v);
+            }
+        };
+        for x in [20., 80., 140., 200.] {
+            ribbon
+                .extend(
+                    brush,
+                    Sample::at((x, 128.).into(), pressure),
+                    bounds,
+                    &mut paint,
+                )
+                .unwrap();
+        }
+        (80..176).map(|y| grid[y * 256 + 110]).collect()
+    };
+
+    let heavy = render_cross_section(1.0);
+    let light = render_cross_section(0.05);
+    // Count separated opaque fiber peaks along the cross-section.
+    let count_bands = |slice: &[u8]| slice.windows(2).filter(|w| w[0] < 64 && w[1] >= 64).count();
+    let heavy_solid = heavy.iter().filter(|&&v| v >= 200).count();
+    let light_solid = light.iter().filter(|&&v| v >= 200).count();
+    assert!(
+        count_bands(&light) > count_bands(&heavy),
+        "light pressure should split into more separated wisps than heavy pressure"
+    );
+    assert!(
+        heavy_solid > light_solid,
+        "heavy pressure should fill a fuller unified clump ({heavy_solid} vs {light_solid})"
+    );
+}

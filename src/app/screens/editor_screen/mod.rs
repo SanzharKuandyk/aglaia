@@ -4,7 +4,7 @@ use xilem::kurbo::{BezPath, Point, Rect, Shape};
 
 use crate::{
     document::{Document, LayerId},
-    editor::{Selection, Session, Tool},
+    editor::{LassoFillMode, Selection, Session, Tool},
 };
 
 mod canvas_view;
@@ -122,6 +122,19 @@ impl EditorScreen {
             (rect.area() > 0.).then_some(rect)
         } else {
             self.session.selection.as_ref().map(|s| s.bounds)
+        }
+    }
+
+    fn lasso_fill_preview(&self) -> Option<(&BezPath, Point, Point, LassoFillMode)> {
+        if let Gesture::LassoFill(trace) = &self.gesture {
+            Some((
+                &trace.path,
+                trace.origin,
+                trace.farthest,
+                self.session.fill_options.lasso_mode,
+            ))
+        } else {
+            None
         }
     }
 

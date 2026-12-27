@@ -13,8 +13,10 @@ use super::{
     stroke::paint_pixel,
 };
 
+mod lasso_fill;
 mod morph;
 
+pub use lasso_fill::LassoFillMode;
 use morph::MorphScratch;
 
 /// Sampling defines the boundary mask. Paint always goes to the active raster layer.
@@ -30,6 +32,7 @@ pub enum FillMode {
     #[default]
     Bucket,
     Enclose,
+    Lasso,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,6 +41,7 @@ pub struct FillOptions {
     pub tolerance: u8,
     pub gap: u8,
     pub expand: u8,
+    pub lasso_mode: LassoFillMode,
 }
 
 pub struct FillJob {
@@ -61,6 +65,10 @@ pub struct FillResult {
 
 impl Session {
     pub fn cycle_fill_source(&mut self) {
+        if self.fill_options.mode == FillMode::Lasso {
+            self.fill_options.lasso_mode = self.fill_options.lasso_mode.next();
+            return;
+        }
         self.fill_sampling = match self.fill_sampling {
             Sampling::Current => Sampling::Visible,
             Sampling::Visible if self.document.layers.iter().any(|l| l.fill_reference) => {

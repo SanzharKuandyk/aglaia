@@ -1,7 +1,11 @@
 //! Paint into straight RGBA8 pixels, respecting transparent-pixel locking.
 use crate::brush::over;
 
-pub(super) fn mix_rgb(primary: [u8; 4], secondary: [u8; 4], mix: u8) -> [u8; 3] {
+pub(in crate::editor::session) fn mix_rgb(
+    primary: [u8; 4],
+    secondary: [u8; 4],
+    mix: u8,
+) -> [u8; 3] {
     let m = u32::from(mix);
     let inv = 255 - m;
     [

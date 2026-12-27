@@ -17,7 +17,7 @@ use crate::config::Command::{
 use crate::config::TOOL_DIAMETER;
 use crate::editor::{
     FillMode, LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX,
-    LIQUIFY_STRENGTH_MIN, LiquifyMode, LiquifyScope, RecordingState, Sampling, Tool,
+    LIQUIFY_STRENGTH_MIN, LassoFillMode, LiquifyMode, LiquifyScope, RecordingState, Sampling, Tool,
 };
 
 use super::{
@@ -322,6 +322,7 @@ fn image_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
 fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
     let s = &app.active_editor().session;
     let opts = s.fill_options;
+    let lasso = opts.mode == FillMode::Lasso;
     flex_row((
         hinted(
             pill("Bucket".into(), opts.mode == FillMode::Bucket, |a| {
@@ -337,16 +338,61 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
             "Enclose & fill",
             "Circle an area to fill closed lineart pockets inside",
         ),
-        tab(
-            match s.fill_sampling {
-                Sampling::Current => "Current layer",
-                Sampling::Visible => "Visible layers",
-                Sampling::References => "Reference layers",
-            },
-            s.fill_sampling != Sampling::Current,
-            FillSource,
+        hinted(
+            pill("Lasso fill".into(), lasso, |a| {
+                a.drawing_editor().session.fill_options.mode = FillMode::Lasso;
+            }),
+            "Lasso fill",
+            "Draw a freehand shape to fill or cut in one gesture",
         ),
-        (available >= WIDTH_FILL_GAP).then(|| {
+        lasso.then(|| {
+            flex_row((
+                hinted(
+                    pill(
+                        "Paint".into(),
+                        opts.lasso_mode == LassoFillMode::Paint,
+                        |a| {
+                            a.drawing_editor().session.fill_options.lasso_mode =
+                                LassoFillMode::Paint;
+                        },
+                    ),
+                    "Lasso paint",
+                    ", G · Fill drawn silhouette with primary color & opacity",
+                ),
+                hinted(
+                    pill(
+                        "Gradient".into(),
+                        opts.lasso_mode == LassoFillMode::Gradient,
+                        |a| {
+                            a.drawing_editor().session.fill_options.lasso_mode =
+                                LassoFillMode::Gradient;
+                        },
+                    ),
+                    "Directional gradient",
+                    ", G · Shade primary → secondary from stroke root to farthest tip",
+                ),
+                hinted(
+                    pill("Cut".into(), opts.lasso_mode == LassoFillMode::Cut, |a| {
+                        a.drawing_editor().session.fill_options.lasso_mode = LassoFillMode::Cut;
+                    }),
+                    "Lasso cut",
+                    ", G · Carve drawn silhouette out of the active layer",
+                ),
+            ))
+            .gap(2.px())
+        }),
+        (!lasso).then(|| {
+            tab(
+                match s.fill_sampling {
+                    Sampling::Current => "Current layer",
+                    Sampling::Visible => "Visible layers",
+                    Sampling::References => "Reference layers",
+                },
+                s.fill_sampling != Sampling::Current,
+                FillSource,
+            )
+        }),
+        (!lasso && available >= WIDTH_FILL_GAP).then(|| {
             hinted(
                 pill(format!("Gap {} px", opts.gap), opts.gap > 0, |a| {
                     let s = &mut a.drawing_editor().session;
@@ -356,7 +402,7 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
                 "Click to cycle gap closure (0–6 px) for broken outlines",
             )
         }),
-        (available >= WIDTH_FILL_EXPAND).then(|| {
+        (!lasso && available >= WIDTH_FILL_EXPAND).then(|| {
             hinted(
                 pill(format!("Expand {} px", opts.expand), opts.expand > 0, |a| {
                     let s = &mut a.drawing_editor().session;
@@ -366,7 +412,7 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
                 "Click to cycle 0–3 px expansion to prevent white halos",
             )
         }),
-        (available >= WIDTH_FILL_TOLERANCE).then(|| {
+        (!lasso && available >= WIDTH_FILL_TOLERANCE).then(|| {
             let caption = if available >= WIDTH_FILL_TOLERANCE_FULL_LABEL {
                 "Tolerance"
             } else {
@@ -387,7 +433,7 @@ fn fill_controls(app: &App, available: f64) -> impl WidgetView<App> + use<> {
             )
         }),
     ))
-    .gap(5.px())
+    .gap(4.px())
 }
 
 fn brush_and_fill_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {

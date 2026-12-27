@@ -5,7 +5,7 @@ use xilem::masonry::core::keyboard::{Code, Key, KeyState, KeyboardEvent, NamedKe
 use crate::workspace::Request;
 use crate::{
     config::{Command, chord},
-    editor::{FillMode, Tool},
+    editor::{FillMode, LassoFillMode, Tool},
 };
 
 use super::{App, Overlay, Page, root::AppEvents, widgets::PointerAreaAction};
@@ -93,10 +93,14 @@ impl App {
         let editor = self.drawing_editor();
         editor.session.secondary_ink = secondary_ink;
         let before = editor.session.revision();
-        let marking = matches!(
-            editor.tool(),
-            Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
-        );
+        let lasso_fill =
+            editor.tool() == Tool::Fill && editor.session.fill_options.mode == FillMode::Lasso;
+        let lasso_cut = lasso_fill && editor.session.fill_options.lasso_mode == LassoFillMode::Cut;
+        let marking = lasso_fill
+            || matches!(
+                editor.tool(),
+                Tool::Brush | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse
+            );
         let result = editor.handle_with_stylus(action, stylus);
         let enclose = editor.pending_enclose.take();
         if let Err(error) = result {
@@ -118,7 +122,7 @@ impl App {
                 }
             }
         } else if marking && self.drawing_editor().session.revision() != before {
-            if !practice && self.editor.tool() != Tool::Eraser {
+            if !practice && self.editor.tool() != Tool::Eraser && !lasso_cut {
                 let [r, g, b, _] = self.editor.session.brush.ink;
                 self.record_used_color([r, g, b]);
             }

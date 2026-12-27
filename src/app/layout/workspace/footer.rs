@@ -184,7 +184,17 @@ fn context_hints(app: &App) -> Vec<HintItem> {
             push_cmd(&mut items, app, QuickActions, "Quick");
         }
         Tool::Fill => {
-            push_cmd(&mut items, app, FillSource, "Source");
+            if s.fill_options.mode == crate::editor::FillMode::Lasso {
+                let caption = match s.fill_options.lasso_mode {
+                    crate::editor::LassoFillMode::Paint => "Fill",
+                    crate::editor::LassoFillMode::Gradient => "Gradient",
+                    crate::editor::LassoFillMode::Cut => "Cut",
+                };
+                push_fixed(&mut items, &["Drag"], caption, false);
+                push_cmd(&mut items, app, FillSource, "Mode");
+            } else {
+                push_cmd(&mut items, app, FillSource, "Source");
+            }
             push_cmd(&mut items, app, HoldPick, "Pick");
             push_cmd(&mut items, app, HoldPan, "Pan");
             push_cmd(&mut items, app, QuickActions, "Quick");

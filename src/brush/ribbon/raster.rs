@@ -4,12 +4,16 @@ use xilem::kurbo::{Point, Rect, Vec2};
 use crate::config::TOOL_DIAMETER;
 
 use super::super::{Brush, Quality, Tip, texture::paper_height};
-use super::{Knot, fade_length};
+use super::{
+    Knot,
+    dynamics::{ribbon_twist, strand_profile},
+    fade_length,
+};
 
 // Each entry describes a whole continuous line in the bundle.
 type Fiber = (f64, f64, f64);
 
-fn fibers(tip: Tip) -> &'static [Fiber] {
+pub(super) fn fibers(tip: Tip) -> &'static [Fiber] {
     match tip {
         Tip::Flick => &[(0., 1., 1.)],
         Tip::Lock => &[
@@ -110,6 +114,7 @@ pub(super) fn draw_link(
         let pressure =
             (a.sample.pressure + (b.sample.pressure - a.sample.pressure) * t).clamp(0., 1.);
         let velocity = (a.sample.velocity + (b.sample.velocity - a.sample.velocity) * t).max(0.);
+        let turn = a.turn + (b.turn - a.turn) * t;
         let radius = brush.radius(pressure, velocity);
         let center = if prev.is_some() && bend > 0.2 {
             hermite(a.sample.position, m0, b.sample.position, chord, t)
@@ -117,17 +122,25 @@ pub(super) fn draw_link(
             a.sample.position.lerp(b.sample.position, t)
         };
         let axis = a.axis + (b.axis - a.axis) * t;
-        (center, axis, radius, pressure)
+        let profile = strand_profile(brush.tip, pressure, turn);
+        (center, axis, radius, pressure, profile)
     };
     let mut start = envelope(0.);
     for step in 1..=steps {
         let t = step as f64 / steps as f64;
         let end = envelope(t);
         for &(offset, width, opacity) in fibers(brush.tip) {
-            let point = |(center, axis, radius, _): (Point, Vec2, f64, f64)| {
+            let point = |(center, axis, radius, _, prof): (
+                Point,
+                Vec2,
+                f64,
+                f64,
+                super::dynamics::StrandProfile,
+            )| {
+                let effective = radius * prof.twist;
                 (
-                    center + axis * (radius * offset),
-                    (radius * width).max(0.37),
+                    center + axis * (effective * offset * prof.spread),
+                    (effective * width * prof.swell).max(0.37),
                 )
             };
             let segment = Segment {
@@ -278,7 +291,9 @@ pub(super) fn draw_link_dual(
         let pressure =
             (a.sample.pressure + (b.sample.pressure - a.sample.pressure) * t).clamp(0., 1.);
         let velocity = (a.sample.velocity + (b.sample.velocity - a.sample.velocity) * t).max(0.);
-        let radius = brush.radius(pressure, velocity).max(0.5);
+        let turn = a.turn + (b.turn - a.turn) * t;
+        let twist = ribbon_twist(brush.tip, turn);
+        let radius = (brush.radius(pressure, velocity) * twist).max(0.5);
         let center = if prev.is_some() && bend > 0.2 {
             hermite(a.sample.position, m0, b.sample.position, chord, t)
         } else {

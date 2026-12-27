@@ -20,8 +20,7 @@ mod tests;
 mod wet;
 
 use edge::apply_watercolor_edge;
-use pixels::mix_rgb;
-pub(super) use pixels::paint_pixel;
+pub(super) use pixels::{mix_rgb, paint_pixel};
 pub(super) use pool::CoveragePool;
 
 pub(super) struct Stroke {

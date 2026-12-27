@@ -8,7 +8,7 @@ use xilem::{
     core::memoize,
     kurbo::{Affine, Point, Rect, Size, Stroke, Vec2},
     masonry::imaging::{Composite, GroupRef, Painter, record::Scene},
-    peniko::{ImageBrush, ImageQuality, Mix},
+    peniko::{Fill, Gradient, ImageBrush, ImageQuality, Mix},
     view::{canvas, resize_observer, zstack},
 };
 
@@ -17,7 +17,7 @@ use crate::app::TouchMode;
 use crate::app::preferences::{CursorStyle, Preferences};
 use crate::app::widgets::{PointerAreaView, PointerCursor, TipOutline, handles::Handles};
 use crate::document::{Blend, Document};
-use crate::editor::Tool;
+use crate::editor::{LassoFillMode, Tool};
 use crate::render::{Images, draw_ink};
 
 use super::{
@@ -247,6 +247,13 @@ impl CanvasView {
                                 prefs.scheme.palette(),
                             );
                         }
+                        draw_lasso_fill_preview(
+                            editor,
+                            &mut painter,
+                            transform,
+                            scale,
+                            prefs.light_selection,
+                        );
                         if let Some(path) = editor.outline() {
                             let color = if prefs.light_selection {
                                 Color::WHITE
@@ -541,6 +548,84 @@ impl EditorScreen {
                 .draw();
         }
     }
+}
+
+fn draw_lasso_fill_preview(
+    editor: &EditorScreen,
+    painter: &mut Painter<'_, Scene>,
+    transform: Affine,
+    scale: f64,
+    light_selection: bool,
+) {
+    let Some((path, origin, farthest, mode)) = editor.lasso_fill_preview() else {
+        return;
+    };
+    let mut closed = path.clone();
+    closed.close_path();
+    let clip = editor
+        .session
+        .selection
+        .as_ref()
+        .map_or_else(|| editor.session.document.paint_bounds(), |s| s.bounds)
+        .intersect(editor.session.document.paint_bounds());
+    painter.push_fill_clip_transformed(clip, transform);
+    let sel_poly = editor.session.selection.as_ref().and_then(|s| s.polygon());
+    if let Some(poly) = sel_poly {
+        painter.push_fill_clip_transformed(poly, transform);
+    }
+    let alpha = (u32::from(editor.session.brush.opacity) * 255 / 100).clamp(24, 255) as u8;
+    let rim = if mode == LassoFillMode::Cut {
+        Color::from_rgba8(235, 102, 92, 220)
+    } else if light_selection {
+        Color::WHITE.with_alpha(0.7)
+    } else {
+        Color::BLACK.with_alpha(0.65)
+    };
+    match mode {
+        LassoFillMode::Cut => {
+            painter
+                .fill(&closed, Color::from_rgba8(235, 102, 92, 68))
+                .fill_rule(Fill::EvenOdd)
+                .transform(transform)
+                .draw();
+        }
+        LassoFillMode::Paint => {
+            let [r, g, b, _] = editor.session.brush.ink;
+            painter
+                .fill(&closed, Color::from_rgba8(r, g, b, alpha))
+                .fill_rule(Fill::EvenOdd)
+                .transform(transform)
+                .draw();
+        }
+        LassoFillMode::Gradient => {
+            let [r0, g0, b0, _] = editor.session.brush.ink;
+            let [r1, g1, b1, _] = editor.session.secondary_ink;
+            let c0 = Color::from_rgba8(r0, g0, b0, alpha);
+            let c1 = Color::from_rgba8(r1, g1, b1, alpha);
+            if (farthest - origin).hypot2() > 1. {
+                let grad = Gradient::new_linear(origin, farthest).with_stops([(0., c0), (1., c1)]);
+                painter
+                    .fill(&closed, &grad)
+                    .fill_rule(Fill::EvenOdd)
+                    .transform(transform)
+                    .draw();
+            } else {
+                painter
+                    .fill(&closed, c0)
+                    .fill_rule(Fill::EvenOdd)
+                    .transform(transform)
+                    .draw();
+            }
+        }
+    }
+    painter
+        .stroke(&closed, &Stroke::new(1. / scale), rim)
+        .transform(transform)
+        .draw();
+    if sel_poly.is_some() {
+        painter.pop_clip();
+    }
+    painter.pop_clip();
 }
 
 #[cfg(test)]

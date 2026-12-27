@@ -4,6 +4,7 @@ use xilem::kurbo::{Point, Rect, Vec2};
 
 use super::{Brush, Sample, Tip};
 
+mod dynamics;
 mod raster;
 mod tail;
 #[cfg(test)]
@@ -17,6 +18,9 @@ struct Knot {
     sample: Sample,
     axis: Vec2,
     length: f64,
+    /// Damped bend metric in `0.0..=1.0` (`0` straight, `1` sharp turn) used for
+    /// continuous 3D ribbon foreshortening across links without knot seams.
+    turn: f64,
 }
 
 #[derive(Default)]
@@ -93,6 +97,7 @@ impl Ribbon {
                 sample: to,
                 axis: Vec2::ZERO,
                 length: 0.,
+                turn: 0.,
             });
             return Ok(None);
         };
@@ -112,14 +117,18 @@ impl Ribbon {
             return Err("Stroke too long. Use shorter strokes.");
         }
         let mut axis = Vec2::new(-step.y, step.x) / distance;
-        if start.axis == Vec2::ZERO {
-            start.axis = axis
-        }
-        if start.axis.dot(axis) < 0. {
-            axis = -axis;
-        }
+        let raw_turn = if start.axis == Vec2::ZERO {
+            start.axis = axis;
+            0.
+        } else {
+            if start.axis.dot(axis) < 0. {
+                axis = -axis;
+            }
+            1. - start.axis.dot(axis).clamp(0., 1.)
+        };
         let response = (distance / (brush.diameter as f64 * 0.28)).clamp(0.18, 1.);
         axis = (start.axis * (1. - response) + axis * response).normalize();
+        let turn = (start.turn * 0.55 + raw_turn * 1.45).clamp(0., 1.);
         let prev = if self.links.len() > self.leg_start {
             self.links.last().map(|(_, a, _)| a.sample.position)
         } else {
@@ -129,6 +138,7 @@ impl Ribbon {
             sample: to,
             axis,
             length: start.length + distance,
+            turn,
         };
         self.last = Some(end);
         let link = (prev, start, end);

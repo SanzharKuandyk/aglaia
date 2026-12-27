@@ -30,7 +30,7 @@ pub use liquify::{
     LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX, LIQUIFY_STRENGTH_MIN,
     LiquifyDraft, LiquifyMode, LiquifyScope,
 };
-pub use region::{FillJob, FillMode, FillOptions, FillResult, Sampling};
+pub use region::{FillJob, FillMode, FillOptions, FillResult, LassoFillMode, Sampling};
 use stroke::{CoveragePool, Stroke};
 pub use transform::FloatingSelection;
 

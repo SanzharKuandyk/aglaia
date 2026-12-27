@@ -19,7 +19,7 @@ These are planned improvements unless marked **available**. They work independen
 | --- | --- | --- |
 | Smart flat coloring · available | Tap or enclose regions beneath imperfect outlines. | Fill mask with adjustable gap closure, expansion under ink, tolerance and Enclose mode. Bounded to frame or selection. |
 | Clipping groups · available | Paint texture or light inside a base silhouette. | Link clipped children to the unclipped base below. Mask the group's composite by base alpha once in preview and export. |
-| Lasso fill · 10 | Draw a closed shape to add or cut a hard shadow in one gesture. | Scan-convert the path to coverage, intersect with selection and alpha lock, then commit one tile patch. Cancel discards the preview. |
+| Lasso fill · available | Draw a closed shape to paint, shade root-to-tip with a directional gradient, or cut in one gesture. | Anti-aliased 4× subscanline polygon fill/gradient/cut inside Fill → Lasso fill, respecting selection and alpha lock with live preview and one atomic undo step. |
 | Material selection · 9 | Select matching painted areas, locally or across disjoint islands. | Derive a mask from a sampled color, tolerance and connectivity. Save named masks independently of layer names. |
 | Lighting variations · 8 | Compare alternatives without duplicating the artwork. | Store named sets of layer visibility, opacity and blend overrides. Preview temporarily and restore the prior state on cancel. Handle deleted layers. |
 
@@ -32,7 +32,7 @@ These are planned improvements unless marked **available**. They work independen
 | Value inspection · available | Toggle grayscale value check on the canvas. | Luminance overlay on the composited preview without altering document colors, picker or export. |
 | Edge control · 9 | Soften a transition while keeping the adjacent contour crisp. | Sample a padded neighborhood across tile edges. Blend premultiplied colors from a stable source and limit writes to brush coverage. |
 | Gradient maps · available | Recolor values with preset or custom gradient ramps. | Live Finish preview with luminance LUT shared cleanly with commit and undo. |
-| Multi-strand brush · 8 | Paint hair, grass or fibers with pressure-controlled separation. | Generate seeded offsets perpendicular to the stroke. Taper strands by distance and resample independently of event rate. |
+| Multi-strand brush · available | Paint hair, grass or fibers with pressure-controlled separation and 3D ribbon twist. | Continuous Hermite ribbons (`Lock`, `Silk`, `Rake`, `ShadeRibbon`) vary fiber cohesion with pressure (heavy press merges into a clump; light flick splits into airy wisps) and foreshorten smoothly around tight curves. |
 | Multi-layer Liquify · 9 | Push, pinch, expand, twirl or reconstruct a silhouette live across one layer, a clipped group or visible raster layers. | Accumulate a sparse tile-backed inverse displacement field (`dx, dy`), resample originals once with bilinear filtering for live preview, and commit one atomic multi-layer `Change::MultiPixels` undo patch. |
 | Adjustable symmetry · 8 | Position and rotate an axis, then draw mirrored marks. | Reflect samples in document space before stamping. Preserve pressure, deduplicate on-axis marks and undo both sides together. |
 | Reference board · 8 | Arrange, zoom and sample multiple pinned images. | Give each card its own transform. Share decoded images, bound preview memory and keep references out of export and public recents. |

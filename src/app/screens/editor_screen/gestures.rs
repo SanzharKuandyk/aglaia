@@ -25,6 +25,7 @@ pub(super) enum Gesture {
     Select(Point, Point),
     Lasso(LassoTrace),
     Enclose(LassoTrace),
+    LassoFill(LassoTrace),
     Ink(Vec<Point>),
     Image(ImageDrag),
     Float(ImageDrag),
@@ -40,6 +41,9 @@ pub(super) enum Gesture {
 /// computes the selected spans, so there is no moving chord across the art.
 pub(super) struct LassoTrace {
     pub path: BezPath,
+    pub origin: Point,
+    pub farthest: Point,
+    farthest_d2: f64,
     points: Vec<Point>,
 }
 
@@ -49,6 +53,9 @@ impl LassoTrace {
         path.move_to(start);
         Self {
             path,
+            origin: start,
+            farthest: start,
+            farthest_d2: 0.,
             points: vec![start],
         }
     }
@@ -58,6 +65,11 @@ impl LassoTrace {
         append(&mut self.points, point, 1. / zoom)?;
         if self.points.len() != previous {
             self.path.line_to(point);
+            let d2 = (point - self.origin).hypot2();
+            if d2 > self.farthest_d2 {
+                self.farthest_d2 = d2;
+                self.farthest = point;
+            }
         }
         Ok(())
     }
@@ -69,7 +81,7 @@ impl EditorScreen {
     pub fn selection_motion(&mut self, moves: &[PointerSample]) -> Result<bool, &'static str> {
         let last = moves.last().map(|sample| &sample.action);
         match &mut self.gesture {
-            Gesture::Lasso(trace) | Gesture::Enclose(trace) => {
+            Gesture::Lasso(trace) | Gesture::Enclose(trace) | Gesture::LassoFill(trace) => {
                 let inverse = self.canvas.transform().inverse();
                 let zoom = self.canvas.viewport.zoom();
                 for event in moves {
@@ -224,6 +236,11 @@ impl EditorScreen {
             Tool::Fill if self.session.fill_options.mode == FillMode::Enclose => {
                 Ok(Gesture::Enclose(LassoTrace::new(at)))
             }
+            Tool::Fill if self.session.fill_options.mode == FillMode::Lasso => {
+                self.session
+                    .validate_lasso_fill(self.session.fill_options.lasso_mode)?;
+                Ok(Gesture::LassoFill(LassoTrace::new(at)))
+            }
             Tool::Fill => Ok(Gesture::Idle), // The worker accepts a snapshot in App::pointer.
             Tool::Object if let Some(image) = layer.image() => {
                 if layer.locked || !layer.visible {
@@ -358,6 +375,13 @@ impl EditorScreen {
                 trace.extend(at, zoom)?;
                 if end {
                     self.pending_enclose = Some(Selection::lasso(&trace.points, bounds)?);
+                }
+            }
+            LassoFill(trace) => {
+                trace.extend(at, zoom)?;
+                if end {
+                    self.session
+                        .commit_lasso_fill(&trace.points, self.session.fill_options.lasso_mode)?;
                 }
             }
             Select(start, p) => {

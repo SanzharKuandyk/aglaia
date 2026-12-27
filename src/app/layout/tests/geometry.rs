@@ -1327,3 +1327,164 @@ fn training_uses_full_editor_with_stable_reference_and_equal_buttons() {
         "expected fitted restart zoom ({boxes_zoom}), got {restart_zoom}"
     );
 }
+
+#[test]
+fn lasso_fill_mode_paints_and_cuts_through_toolbar_and_canvas() {
+    use crate::app::widgets::PointerAreaAction;
+    use crate::editor::{FillMode, LassoFillMode};
+
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    pump(&mut root, &mut app, true);
+
+    app.dispatch(Command::Fill);
+    pump(&mut root, &mut app, true);
+    let tree = root.get_subwindow_root(0);
+    // Bucket/Enclose controls are visible, Paint/Gradient/Cut stay hidden until Lasso fill is chosen.
+    assert!(find_named(tree, "Current layer").is_some());
+    assert!(find_named(tree, "Cut").is_none());
+
+    // Switch Fill mode to Lasso fill via the context toolbar.
+    let lasso_btn = action_bounds(tree, "Lasso fill").center();
+    drag(&mut root, lasso_btn, lasso_btn);
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.fill_options.mode, FillMode::Lasso);
+    let tree = root.get_subwindow_root(0);
+    assert!(find_named(tree, "Paint").is_some());
+    assert!(find_named(tree, "Gradient").is_some());
+    assert!(find_named(tree, "Cut").is_some());
+    assert!(find_named(tree, "Current layer").is_none());
+
+    // Trace a closed triangle directly on the canvas and commit Lasso Fill on release.
+    app.editor.session.brush.ink = [244, 102, 70, 255];
+    app.color.secondary = [60, 87, 204, 255];
+    app.editor.session.brush.opacity = 100;
+    let t = app.editor.canvas.transform();
+    let to_canvas = |doc: Point| t * doc;
+    let pts = [
+        to_canvas(Point::new(200., 200.)),
+        to_canvas(Point::new(360., 200.)),
+        to_canvas(Point::new(280., 360.)),
+    ];
+    app.canvas_pointer(
+        PointerAreaAction::Pressed {
+            point: pts[0],
+            pressure: 1.,
+        },
+        false,
+    );
+    app.canvas_pointer(
+        PointerAreaAction::Moved {
+            point: pts[1],
+            pressure: 1.,
+        },
+        false,
+    );
+    app.canvas_pointer(
+        PointerAreaAction::Moved {
+            point: pts[2],
+            pressure: 1.,
+        },
+        false,
+    );
+    app.canvas_pointer(
+        PointerAreaAction::Released {
+            point: pts[2],
+            pressure: 1.,
+        },
+        false,
+    );
+    pump(&mut root, &mut app, true);
+    assert_eq!(app.editor.session.past().next(), Some("Lasso fill"));
+    assert_eq!(
+        app.editor.session.current_layer().pixel(280, 250),
+        Some([244, 102, 70, 255])
+    );
+
+    // Switch to Gradient mode and verify root-to-tip primary->secondary shading.
+    let grad_btn = action_bounds(root.get_subwindow_root(0), "Gradient").center();
+    drag(&mut root, grad_btn, grad_btn);
+    pump(&mut root, &mut app, true);
+    assert_eq!(
+        app.editor.session.fill_options.lasso_mode,
+        LassoFillMode::Gradient
+    );
+    let lock = [
+        to_canvas(Point::new(500., 160.)),
+        to_canvas(Point::new(460., 260.)),
+        to_canvas(Point::new(500., 360.)),
+        to_canvas(Point::new(540., 260.)),
+    ];
+    app.canvas_pointer(
+        PointerAreaAction::Pressed {
+            point: lock[0],
+            pressure: 1.,
+        },
+        false,
+    );
+    for &p in &lock[1..] {
+        app.canvas_pointer(
+            PointerAreaAction::Moved {
+                point: p,
+                pressure: 1.,
+            },
+            false,
+        );
+    }
+    app.canvas_pointer(
+        PointerAreaAction::Released {
+            point: lock[3],
+            pressure: 1.,
+        },
+        false,
+    );
+    assert_eq!(app.editor.session.past().next(), Some("Lasso gradient"));
+    let root_px = app.editor.session.current_layer().pixel(500, 180).unwrap();
+    let tip_px = app.editor.session.current_layer().pixel(500, 340).unwrap();
+    assert!(root_px[0] > tip_px[0] && root_px[2] < tip_px[2]);
+
+    // Toggle Cut mode via toolbar and carve out the center of the first triangle.
+    let cut_btn = action_bounds(root.get_subwindow_root(0), "Cut").center();
+    drag(&mut root, cut_btn, cut_btn);
+    pump(&mut root, &mut app, true);
+    assert_eq!(
+        app.editor.session.fill_options.lasso_mode,
+        LassoFillMode::Cut
+    );
+
+    let hole = [
+        to_canvas(Point::new(250., 225.)),
+        to_canvas(Point::new(310., 225.)),
+        to_canvas(Point::new(310., 275.)),
+        to_canvas(Point::new(250., 275.)),
+    ];
+    app.canvas_pointer(
+        PointerAreaAction::Pressed {
+            point: hole[0],
+            pressure: 1.,
+        },
+        false,
+    );
+    for &p in &hole[1..] {
+        app.canvas_pointer(
+            PointerAreaAction::Moved {
+                point: p,
+                pressure: 1.,
+            },
+            false,
+        );
+    }
+    app.canvas_pointer(
+        PointerAreaAction::Released {
+            point: hole[3],
+            pressure: 1.,
+        },
+        false,
+    );
+    assert_eq!(app.editor.session.past().next(), Some("Lasso cut"));
+    assert_eq!(
+        app.editor.session.current_layer().pixel(280, 250),
+        Some([0, 0, 0, 0])
+    );
+}
