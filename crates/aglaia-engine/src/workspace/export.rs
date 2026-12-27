@@ -62,7 +62,7 @@ pub(crate) fn psd(doc: &Document, transparent: bool, output: impl Write) -> io::
     psd::write(doc, transparent, output)
 }
 
-pub(crate) fn png(doc: &Document, transparent: bool, output: impl Write) -> io::Result<()> {
+pub fn png(doc: &Document, transparent: bool, output: impl Write) -> io::Result<()> {
     let mut encoder = Encoder::new(output, doc.width, doc.height);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);

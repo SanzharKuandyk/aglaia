@@ -7,27 +7,27 @@ const MIB: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorConfig {
-    pub(crate) eraser_diameter_px: u32,
-    pub(crate) history: HistoryPolicy,
-    pub(crate) dock_width_px: u16,
-    pub(crate) ellipse_error_px: f64,
+    pub eraser_diameter_px: u32,
+    pub history: HistoryPolicy,
+    pub dock_width_px: u16,
+    pub ellipse_error_px: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HistoryPolicy {
+pub struct HistoryPolicy {
     pub steps: usize,
     pub bytes: usize,
     pub timelapse_bytes: usize,
     pub opacity_merge: Duration,
 }
 
-pub(crate) trait Profile {
+pub trait Profile {
     const EDITOR: EditorValues;
     const MOTION_CAPACITY: usize;
     const QUICK_BRUSH_SLOTS: usize;
 }
 
-pub(crate) struct Desktop;
+pub struct Desktop;
 
 include!(concat!(env!("OUT_DIR"), "/desktop.rs"));
 

@@ -4,22 +4,74 @@ use std::{
     sync::Arc,
 };
 
+use imaging_vello::{VelloRenderer, wgpu};
 use png::{ColorType, Encoder};
 use xilem::{
+    Color,
     dpi::PhysicalSize,
-    kurbo::{Point, Rect},
-    masonry::app::VisualLayerKind,
+    kurbo::{Affine, Point, Rect},
+    masonry::{
+        app::VisualLayerKind,
+        imaging::{Painter, RgbaImage, record::Scene},
+    },
     tokio::runtime::Builder,
 };
 
 use crate::config::Command::{Opacity, Preset, QuickKeys, ShadowLayer};
 use crate::document::Document;
-use crate::render::tests::{new_headless_renderer, render_frame};
 
 use super::{
     App, BASE, Colors, Eraser, Intent, Layouts, NewLayer, Overlay, Settings, Studio, Tablet, drag,
     geometry, mount, pen, replay,
 };
+
+fn new_headless_renderer() -> VelloRenderer {
+    let runtime = Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+        let instance = wgpu::Instance::default();
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            })
+            .await
+            .expect("no compatible WGPU adapter found");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .expect("failed to request WGPU device");
+        VelloRenderer::new(device, queue).expect("failed to create VelloRenderer")
+    })
+}
+
+fn render_frame(
+    renderer: &mut VelloRenderer,
+    width: u32,
+    height: u32,
+    scale: f64,
+    base: Color,
+    root_scene: &Scene,
+    overlays: &[(&Scene, Affine)],
+) -> RgbaImage {
+    let mut composed = Scene::new();
+    {
+        let mut painter = Painter::new(&mut composed);
+        painter.fill_rect(Rect::new(0., 0., f64::from(width), f64::from(height)), base);
+        let scale_tx = Affine::scale(scale);
+        painter.replay_transformed(root_scene, scale_tx);
+        for (scene, transform) in overlays {
+            painter.replay_transformed(scene, scale_tx * *transform);
+        }
+    }
+    let encoded = renderer
+        .encode_scene(&composed, width, height)
+        .expect("failed to encode scene");
+    renderer
+        .render(&encoded, width, height)
+        .expect("failed to render scene")
+}
 
 #[test]
 #[ignore = "requires a GPU adapter and writes PNGs under target/insomnia-ui"]

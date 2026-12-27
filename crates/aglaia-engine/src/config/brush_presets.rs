@@ -187,7 +187,7 @@ pub fn compile(text: &str) -> Result<String, String> {
 mod tests {
     use super::compile;
 
-    const INPUT: &str = include_str!("../../config/brushes.txt");
+    const INPUT: &str = include_str!("../../../../config/brushes.txt");
 
     #[test]
     fn valid_catalog_compiles_in_shelf_order() {

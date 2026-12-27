@@ -22,8 +22,8 @@ use sampling::{PlacedMip, Sampling, TileImage};
 
 #[derive(Default)]
 pub struct Images {
-    pub(crate) placement_preview: Option<(LayerId, Placement)>,
-    pub(crate) blend_preview: Option<(LayerId, Blend)>,
+    pub placement_preview: Option<(LayerId, Placement)>,
+    pub blend_preview: Option<(LayerId, Blend)>,
     visible: BTreeMap<(LayerId, TileKey), TileImage>,
     placed: BTreeMap<LayerId, PlacedMip>,
 }

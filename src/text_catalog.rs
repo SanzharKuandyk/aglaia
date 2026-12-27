@@ -138,7 +138,7 @@ fn parse(text: &str) -> Result<Sections<'_>, String> {
 mod tests {
     use super::compile;
 
-    const EN: &str = include_str!("../../resources/en/ui.txt");
+    const EN: &str = include_str!("../resources/en/ui.txt");
 
     #[test]
     fn english_catalog_compiles_cleanly() {

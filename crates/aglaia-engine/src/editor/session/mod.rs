@@ -43,7 +43,7 @@ pub struct Session {
     pub brush: Brush,
     pub secondary_ink: [u8; 4],
     default_eraser_px: u32,
-    pub(crate) eraser_override_px: Option<u32>,
+    pub eraser_override_px: Option<u32>,
     active: LayerId,
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
@@ -367,7 +367,7 @@ impl Session {
     }
 
     /// Keep pixels on the disposable pressure pad without retaining undo tiles.
-    pub(crate) fn finish_sample(&mut self) {
+    pub fn finish_sample(&mut self) {
         if let Some(stroke) = self.stroke.take() {
             stroke.finish_with_pool(&mut self.document, &mut self.coverage_pool);
         }

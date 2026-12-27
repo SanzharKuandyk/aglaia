@@ -7,13 +7,10 @@ mod compile;
 mod editor;
 mod keys;
 mod settings;
-#[cfg(test)]
-mod text;
 
-pub use editor::EditorConfig;
-pub(crate) use editor::{Desktop, HistoryPolicy, Profile};
-pub(crate) use keys::{Binding, Group, Keymap, MAX_CHORDS, MAX_STEPS};
-pub(crate) use settings::{DOCK_WIDTH, TOOL_DIAMETER};
+pub use editor::{Desktop, EditorConfig, HistoryPolicy, Profile};
+pub use keys::{Binding, Group, Keymap, MAX_CHORDS, MAX_STEPS};
+pub use settings::{DOCK_WIDTH, TOOL_DIAMETER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {

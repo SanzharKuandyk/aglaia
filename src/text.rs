@@ -4,6 +4,10 @@
 
 include!(concat!(env!("OUT_DIR"), "/text.rs"));
 
+#[cfg(test)]
+#[path = "text_catalog.rs"]
+mod catalog;
+
 /// Replace `{name}` placeholders in `template` using the supplied key-value pairs.
 pub fn fmt(template: &str, args: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(template.len());

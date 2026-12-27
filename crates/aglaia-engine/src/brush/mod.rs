@@ -10,7 +10,7 @@ mod storage;
 mod texture;
 
 pub use catalog::Category;
-pub(crate) use dynamics::{tilt_shading_amount, tilt_shading_axes};
+pub use dynamics::{tilt_shading_amount, tilt_shading_axes};
 pub(crate) use ink::jitter_ink;
 pub use ink::over;
 use input::lerp_angle;
@@ -18,10 +18,10 @@ pub use input::{Sample, Stylus};
 pub use recipe::Recipe;
 pub(crate) use ribbon::Ribbon;
 pub use shelf::Shelf;
-pub(crate) use stamp::{
-    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, SpanStep, StampStream, WEDGE_ALONG_RATIO,
-    WEDGE_HARD_OFFSET,
+pub use stamp::{
+    BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, WEDGE_ALONG_RATIO, WEDGE_HARD_OFFSET,
 };
+pub(crate) use stamp::{SpanStep, StampStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tip {

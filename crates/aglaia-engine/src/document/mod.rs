@@ -54,12 +54,12 @@ pub struct Frame {
 
 #[derive(Debug, Clone)]
 pub struct Document {
-    pub(crate) name: String,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
     pub resolution: Resolution,
     pub frame: Frame,
-    pub(crate) layers: Vec<Layer>,
+    pub layers: Vec<Layer>,
     pub color_sets: Vec<ColorSet>,
 }
 

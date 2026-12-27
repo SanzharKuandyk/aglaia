@@ -40,7 +40,7 @@ pub fn desktop(text: &str) -> Result<String, String> {
 mod tests {
     use super::desktop;
 
-    const INPUT: &str = include_str!("../../config/desktop.txt");
+    const INPUT: &str = include_str!("../../../../config/desktop.txt");
 
     #[test]
     fn every_key_is_required_and_build_limits_are_checked() {

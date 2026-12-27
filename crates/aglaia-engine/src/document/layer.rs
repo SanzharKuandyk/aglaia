@@ -127,7 +127,7 @@ pub struct Layer {
     pub opacity: u8,
     /// Changes only when the raw layer image changes. UI caches can ignore
     /// opacity, ordering and edits to other layers. Never serialized.
-    pub(crate) content_epoch: u64,
+    pub content_epoch: u64,
     pub content: LayerContent,
     pub blend: Blend,
 }

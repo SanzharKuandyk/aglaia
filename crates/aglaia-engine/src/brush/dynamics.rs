@@ -28,13 +28,13 @@ pub(super) fn smoothstep(t: f64) -> f64 {
     t * t * (3. - 2. * t)
 }
 
-pub(crate) fn tilt_shading_amount(tilt: f64, strength: f64) -> f64 {
+pub fn tilt_shading_amount(tilt: f64, strength: f64) -> f64 {
     let engaged = (tilt - TILT_SHADING_START) / (1. - TILT_SHADING_START);
     smoothstep(engaged) * strength.clamp(0., 1.)
 }
 
 /// Scale along and across the stylus azimuth, shared by stamps and cursors.
-pub(crate) fn tilt_shading_axes(amount: f64) -> Vec2 {
+pub fn tilt_shading_axes(amount: f64) -> Vec2 {
     Vec2::new(
         1. + TILT_STRETCH_MAX * amount,
         (1. - TILT_SQUEEZE_MAX * amount).max(TILT_SQUEEZE_FLOOR),

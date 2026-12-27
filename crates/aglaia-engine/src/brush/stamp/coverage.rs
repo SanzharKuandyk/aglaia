@@ -9,13 +9,13 @@ use super::{MAX_TOOTH_DEPTH, PENCIL_TOOTH_TRANSITION, Stamp, TOOTH_TRANSITION};
 // Firm graphite still leaves a visible impression of the paper tooth.
 const PENCIL_RESIDUAL_TOOTH: f64 = 0.55;
 
-pub(crate) const FLAT_MAJOR_RATIO: f64 = 0.86;
-pub(crate) const FLAT_MINOR_RATIO: f64 = 0.31;
-pub(crate) const WEDGE_HARD_OFFSET: f64 = 0.28;
-pub(crate) const WEDGE_ALONG_RATIO: f64 = 0.62;
+pub const FLAT_MAJOR_RATIO: f64 = 0.86;
+pub const FLAT_MINOR_RATIO: f64 = 0.31;
+pub const WEDGE_HARD_OFFSET: f64 = 0.28;
+pub const WEDGE_ALONG_RATIO: f64 = 0.62;
 
 // Seeded bristle offsets, relative half-widths and intensities across a bristle brush.
-pub(crate) const BRISTLES: [(f64, f64, f64); 9] = [
+pub const BRISTLES: [(f64, f64, f64); 9] = [
     (-0.78, 0.14, 0.72),
     (-0.56, 0.17, 0.94),
     (-0.37, 0.13, 0.80),

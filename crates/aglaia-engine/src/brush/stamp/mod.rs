@@ -14,7 +14,7 @@ mod spacing;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use coverage::{
+pub use coverage::{
     BRISTLES, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, WEDGE_ALONG_RATIO, WEDGE_HARD_OFFSET,
 };
 pub(crate) use spacing::StampStream;

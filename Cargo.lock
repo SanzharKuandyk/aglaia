@@ -134,12 +134,24 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "aglaia"
 version = "0.5.1"
 dependencies = [
- "clipboard-win",
+ "aglaia-engine",
  "imaging_vello",
  "jiff",
  "masonry_winit",
  "png",
  "understory_view2d",
+ "uuid",
+ "windows-sys 0.52.0",
+ "xilem",
+]
+
+[[package]]
+name = "aglaia-engine"
+version = "0.5.1"
+dependencies = [
+ "clipboard-win",
+ "imaging_vello",
+ "png",
  "uuid",
  "windows-sys 0.52.0",
  "xilem",

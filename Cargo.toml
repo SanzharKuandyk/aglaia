@@ -1,10 +1,14 @@
-[package]
-name = "aglaia"
+[workspace]
+members = ["crates/aglaia-engine"]
+resolver = "3"
+
+[workspace.package]
 version = "0.5.1"
 edition = "2024"
 license = "Apache-2.0"
 
-[dependencies]
+[workspace.dependencies]
+aglaia-engine = { path = "crates/aglaia-engine" }
 imaging_vello = "=0.0.4"
 jiff = "=1.0.1"
 png = "=0.18.1"
@@ -12,27 +16,46 @@ understory_view2d = "0.1.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 xilem = { git = "https://github.com/linebender/xilem", rev = "dfaf9bab1e8183985c7b79faa23c9c475225ea20" }
 masonry_winit = { git = "https://github.com/linebender/xilem", rev = "dfaf9bab1e8183985c7b79faa23c9c475225ea20" }
-
-# Use the same Win32 pointer bindings already compiled by winit.
-[target.'cfg(windows)'.dependencies]
 # Already in the locked Xilem tree. Read image formats directly on the I/O worker.
 clipboard-win = "=5.4.3"
+# Use the same Win32 pointer bindings already compiled by winit.
 windows-sys = { version = "=0.52.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
 
-# Keep the normal cargo run path responsive with high-rate pointer devices and
-# large brushes by optimizing renderer/UI dependencies while keeping debug info.
+[workspace.lints.clippy]
+new_without_default = "allow"
+collapsible_if = "allow"
+
+[package]
+name = "aglaia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aglaia-engine.workspace = true
+imaging_vello.workspace = true
+jiff.workspace = true
+masonry_winit.workspace = true
+png.workspace = true
+understory_view2d.workspace = true
+uuid.workspace = true
+xilem.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# Keep painting, compositing and renderer dependencies responsive in `cargo run`
+# while letting the UI binary (`aglaia`) compile quickly at `opt-level = 0`.
 [profile.dev.package."*"]
 opt-level = 2
 
-[profile.dev.package.aglaia]
+[profile.dev.package.aglaia-engine]
 opt-level = 2
 debug = 1
 
-# Keep local `cargo test` rebuilds fast while dependencies stay optimized.
-[profile.test.package.aglaia]
+[profile.dev.package.aglaia]
 opt-level = 0
 debug = 1
 
-[lints.clippy]
-new_without_default = "allow"
-collapsible_if = "allow"
+[lints]
+workspace = true

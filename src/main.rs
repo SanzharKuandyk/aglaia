@@ -5,15 +5,11 @@ use xilem::winit::error::EventLoopError;
 use xilem::winit::event_loop::DeviceEvents;
 use xilem::{EventLoop, Xilem};
 
+pub use aglaia_engine::{brush, config, document, editor, render, workspace};
+
 pub mod app;
-pub mod brush;
-pub mod config;
-pub mod document;
-pub mod editor;
-pub mod render;
 pub mod text;
 mod window;
-pub mod workspace;
 
 use app::App;
 use window::WindowHandler;

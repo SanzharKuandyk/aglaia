@@ -29,12 +29,12 @@ impl From<Brush> for WorkingSettings {
 
 impl Shelf {
     // Startup only appends custom slots. Keep any early edits and navigation.
-    pub(crate) fn install_library(&mut self, library: Self) {
+    pub fn install_library(&mut self, library: Self) {
         self.entries = library.entries;
         self.loaded = true;
     }
 
-    pub(crate) fn encode_tools(&self, active: Brush, eraser: Option<u32>) -> String {
+    pub fn encode_tools(&self, active: Brush, eraser: Option<u32>) -> String {
         let mut text = String::new();
         if let Some(size) = eraser {
             writeln!(text, "eraser\t{size}").expect("write to String");
@@ -68,7 +68,7 @@ impl Shelf {
         text
     }
 
-    pub(crate) fn restore_tools(
+    pub fn restore_tools(
         &mut self,
         text: &str,
         active: &mut Brush,

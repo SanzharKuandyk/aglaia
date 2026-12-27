@@ -1,0 +1,20 @@
+[package]
+name = "aglaia-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+png.workspace = true
+uuid.workspace = true
+xilem.workspace = true
+
+[dev-dependencies]
+imaging_vello.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true
