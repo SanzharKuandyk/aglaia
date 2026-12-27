@@ -135,7 +135,7 @@ impl TestPad {
         &mut self,
         action: PointerAreaAction,
         stylus: Stylus,
-        mut brush: Brush,
+        brush: Brush,
     ) -> Result<(), &'static str> {
         use PointerAreaAction::*;
         if matches!(action, Cancelled) {
@@ -147,7 +147,6 @@ impl TestPad {
         }
         match action {
             Pressed { point, pressure } | TouchPressed { point, pressure } => {
-                brush.ink = INK;
                 self.session.brush = brush;
                 self.session.begin_sample(
                     Sample::with_stylus(self.point(point), pressure, stylus),
@@ -177,7 +176,7 @@ impl TestPad {
 }
 
 pub(super) fn pad(brush: Brush, touch: TouchMode) -> impl WidgetView<App> + use<> {
-    drawing_pad_on(brush, 80., false, touch, BASE)
+    drawing_pad_on(Brush { ink: INK, ..brush }, 80., false, touch, BASE)
 }
 
 pub(super) fn drawing_pad(
@@ -186,7 +185,7 @@ pub(super) fn drawing_pad(
     empty: bool,
     touch: TouchMode,
 ) -> impl WidgetView<App> + use<> {
-    drawing_pad_on(brush, height, empty, touch, BASE)
+    drawing_pad_on(Brush { ink: INK, ..brush }, height, empty, touch, BASE)
 }
 
 pub(super) fn drawing_pad_on(

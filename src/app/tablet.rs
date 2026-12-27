@@ -104,7 +104,7 @@ impl App {
         }
         let editor = self.drawing_editor();
         if !editor.session.drawing() {
-            return match editor.selection_motion(events) {
+            return match editor.selection_motion(events, |p| curve.map(p)) {
                 Ok(handled) => handled,
                 Err(error) => {
                     editor.cancel();
@@ -202,10 +202,15 @@ impl App {
             TouchPressed { point, pressure } => {
                 let pick = !practice && self.layer_ui.picking_layer;
                 let editor = self.drawing_editor();
-                if pick
-                    || matches!(editor.tool(), Tool::Fill | Tool::Picker)
-                    || (editor.tool() == Tool::Eraser && editor.session.current_layer().is_vector())
-                {
+                let single_tap_tool = editor.session.liquify_draft().is_none()
+                    && editor.session.floating().is_none()
+                    && (editor.tool() == Tool::Picker
+                        || (editor.tool() == Tool::Fill
+                            && editor.session.fill_options.mode
+                                == crate::editor::FillMode::Bucket)
+                        || (editor.tool() == Tool::Eraser
+                            && editor.session.current_layer().is_vector()));
+                if pick || single_tap_tool {
                     self.pen.pending_tap = Some((point, pressure));
                     return None;
                 }

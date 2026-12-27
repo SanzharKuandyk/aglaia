@@ -52,12 +52,17 @@ pub(super) enum Change {
         previous: LayerId,
     },
     Move(usize, usize),
+    MoveAndReparent {
+        from: usize,
+        to: usize,
+        id: LayerId,
+        parent: Option<LayerId>,
+    },
     MoveBlock {
         from: usize,
         len: usize,
         to: usize,
     },
-    Reparent(LayerId, Option<LayerId>),
     ColorSets(Vec<ColorSet>, Vec<(LayerId, Option<ColorSetId>)>),
     LayerColorSet(LayerId, Option<ColorSetId>),
     Selection(Option<Selection>),
@@ -189,12 +194,22 @@ impl Change {
                 doc.layers.insert(*to, layer);
                 swap(from, to);
             }
+            Self::MoveAndReparent {
+                from,
+                to,
+                id,
+                parent,
+            } => {
+                let layer = doc.layers.remove(*from);
+                doc.layers.insert(*to, layer);
+                swap(from, to);
+                swap(parent, &mut doc.layer_mut(*id).parent);
+            }
             Self::MoveBlock { from, len, to } => {
                 let block: Vec<Layer> = doc.layers.drain(*from..(*from + *len)).collect();
                 doc.layers.splice(*to..*to, block);
                 swap(from, to);
             }
-            Self::Reparent(id, parent) => swap(parent, &mut doc.layer_mut(*id).parent),
             Self::ColorSets(sets, bindings) => {
                 swap(sets, &mut doc.color_sets);
                 for (layer_id, binding) in bindings.iter_mut() {

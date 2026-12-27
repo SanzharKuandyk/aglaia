@@ -87,7 +87,13 @@ impl ImageDrag {
         let mut sx = self.orig_scale_x;
         let mut sy = self.orig_scale_y;
         match self.mode {
-            Drag::Move => p.center += at - self.start,
+            Drag::Move => {
+                let mut delta = at - self.start;
+                if p.angle.abs() < 1e-6 && (sx - 1.).abs() < 1e-6 && (sy - 1.).abs() < 1e-6 {
+                    delta = delta.round();
+                }
+                p.center += delta;
+            }
             Drag::Rotate => p.angle += (at - p.center).atan2() - (self.start - p.center).atan2(),
             Drag::Scale { pivot } => {
                 // Project the drag onto the diagonal. The opposite corner stays
@@ -342,5 +348,60 @@ mod tests {
             editor.session.undo();
         }
         assert_eq!(placement(&editor), original);
+    }
+
+    #[test]
+    fn fast_mid_drag_commit_flushes_floating_move_at_snapped_pixels() {
+        let mut editor = EditorScreen::new(Document::new("FastMove".into(), 64, 64).unwrap());
+        editor.canvas.resize(Size::new(640., 640.));
+        let camera = editor.canvas.transform();
+        editor.session.brush.diameter = 2;
+        editor.session.brush.hardness = 100;
+        editor.session.brush.opacity = 100;
+        editor.session.brush.ink = [15, 20, 30, 255];
+        editor.session.begin(Point::new(10., 12.)).unwrap();
+        editor.session.extend(Point::new(20., 12.)).unwrap();
+        editor.session.finish();
+
+        let expected: Vec<_> = (8..24)
+            .flat_map(|x| (10..15).map(move |y| (x, y)))
+            .map(|(x, y)| {
+                (
+                    x,
+                    y,
+                    editor.session.current_layer().pixel(x, y).unwrap_or([0; 4]),
+                )
+            })
+            .collect();
+        assert!(expected.iter().any(|&(_, _, px)| px[3] == 255));
+
+        editor.session.selection = Some(Rect::new(8., 10., 24., 15.).into());
+        editor.session.begin_transform().unwrap();
+        let start = Point::new(15., 12.5);
+        editor
+            .handle(Pressed {
+                point: camera * start,
+                pressure: 1.,
+            })
+            .unwrap();
+        editor
+            .handle(Moved {
+                point: camera * (start + (14.43, -5.61)),
+                pressure: 1.,
+            })
+            .unwrap();
+        // Commit immediately before pointer release (e.g. fast drag + Enter/B).
+        editor.commit_transform().unwrap();
+        assert!(editor.session.floating().is_none());
+        for (x, y, px) in expected {
+            assert_eq!(
+                editor
+                    .session
+                    .current_layer()
+                    .pixel(x + 14, y - 6)
+                    .unwrap_or([0; 4]),
+                px
+            );
+        }
     }
 }

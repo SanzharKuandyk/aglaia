@@ -83,23 +83,36 @@ impl Session {
             return Ok(None);
         }
         let references = self.fill_sampling == Sampling::References;
-        let layers: Vec<_> = self
-            .document
-            .layers
-            .iter()
-            .filter(|l| {
-                !l.is_folder()
-                    && self.document.is_layer_visible(l)
-                    && l.opacity > 0
-                    && (!references || l.fill_reference)
-            })
-            .cloned()
-            .map(|mut l| {
-                // Visibility already incorporates parent folders; clear parent for standalone scanline.
-                l.parent = None;
-                l
-            })
-            .collect();
+        let doc_layers = &self.document.layers;
+        let mut layers = Vec::new();
+        let mut index = 0;
+        while index < doc_layers.len() {
+            let base = &doc_layers[index];
+            if base.is_folder() {
+                index += 1;
+                continue;
+            }
+            let end = crate::document::clip_group_end(doc_layers, index);
+            let base_included = self.document.is_layer_visible(base)
+                && base.opacity > 0
+                && (!references || base.fill_reference);
+            if base_included {
+                let mut cloned_base = base.clone();
+                cloned_base.parent = None;
+                layers.push(cloned_base);
+                for child in &doc_layers[index + 1..end] {
+                    if self.document.is_layer_visible(child)
+                        && child.opacity > 0
+                        && (!references || child.fill_reference)
+                    {
+                        let mut cloned_child = child.clone();
+                        cloned_child.parent = None;
+                        layers.push(cloned_child);
+                    }
+                }
+            }
+            index = end;
+        }
         // A missing boundary must never silently turn a small fill into a full-frame one.
         if references && layers.is_empty() {
             return Err("Show a flagged layer or change the fill source");
@@ -116,6 +129,9 @@ impl Session {
     }
 
     pub fn prepare_fill(&self, seed: Point) -> Result<FillJob, &'static str> {
+        if self.has_draft() {
+            return Err("Apply or cancel the active adjustment first");
+        }
         let layer = self.current_layer();
         if !layer.is_raster() {
             return Err("Choose a raster layer for fill");
@@ -145,11 +161,14 @@ impl Session {
             enclose: None,
             color,
             options: self.fill_options,
-            capacity: MAX_TILES - self.document.tile_count(),
+            capacity: MAX_TILES.saturating_sub(self.document.tile_count()),
         })
     }
 
     pub fn prepare_enclose_fill(&self, enclose: Selection) -> Result<FillJob, &'static str> {
+        if self.has_draft() {
+            return Err("Apply or cancel the active adjustment first");
+        }
         let layer = self.current_layer();
         if !layer.is_raster() {
             return Err("Choose a raster layer for fill");
@@ -175,19 +194,29 @@ impl Session {
             enclose: Some(enclose),
             color,
             options: self.fill_options,
-            capacity: MAX_TILES - self.document.tile_count(),
+            capacity: MAX_TILES.saturating_sub(self.document.tile_count()),
         })
     }
 
     pub fn install_fill(&mut self, fill: FillResult) {
-        if !fill.patch.is_empty()
-            && self
-                .document
-                .layer(fill.layer)
-                .is_some_and(|layer| !layer.locked && layer.alpha_locked == fill.alpha_locked)
-        {
-            self.apply("Fill", Change::Pixels(fill.layer, fill.patch))
+        if fill.patch.is_empty() || self.has_draft() {
+            return;
         }
+        let Some(layer) = self.document.layer(fill.layer) else {
+            return;
+        };
+        if self.document.is_layer_locked(layer) || layer.alpha_locked != fill.alpha_locked {
+            return;
+        }
+        let added_tiles = fill
+            .patch
+            .iter()
+            .filter(|(key, tile)| tile.is_some() && !layer.raster().contains_key(key))
+            .count();
+        if self.document.tile_count().saturating_add(added_tiles) > MAX_TILES {
+            return;
+        }
+        self.apply("Fill", Change::Pixels(fill.layer, fill.patch))
     }
 
     pub fn clear_pixels(&mut self) {
@@ -553,10 +582,18 @@ impl FillJob {
                 x = r;
             }
         }
-        result.patch.retain(|key, tile| {
-            let tile = tile.as_mut().expect("fill tile exists");
+        result.patch.retain(|key, tile_opt| {
+            let tile = tile_opt.as_mut().expect("fill tile exists");
             tile.compact();
-            self.layer.raster().get(key) != Some(&*tile)
+            let prev = self.layer.raster().get(key);
+            if tile.is_blank() {
+                if prev.is_none() {
+                    return false;
+                }
+                *tile_opt = None;
+                return true;
+            }
+            prev != Some(&*tile)
         });
         Ok(())
     }

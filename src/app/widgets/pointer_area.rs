@@ -159,6 +159,7 @@ pub struct PointerArea {
     track_source: bool,
     window_coordinates: bool,
     wheel_zoom: bool,
+    secondary_click: bool,
     touch: Touch,
     motion: Motion,
 }
@@ -303,12 +304,11 @@ impl PointerArea {
         };
         match event {
             PointerEvent::Move(e) => {
-                self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch
+                self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch;
             }
             PointerEvent::Down(e) | PointerEvent::Up(e) => {
-                self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch
+                self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch;
             }
-            PointerEvent::Cancel(_) => self.pointer_hover = false,
             _ => {}
         }
         let at = match event {
@@ -469,6 +469,7 @@ impl Widget for PointerArea {
                     self.contact = None;
                     self.contact_button = None;
                     self.capture_interrupted = false;
+                    self.last_motion = None;
                     self.motion
                         .finish(ctx, Some(PointerAreaAction::Cancelled.into()));
                     return;
@@ -491,6 +492,19 @@ impl Widget for PointerArea {
                     };
                     self.motion.push_with_stylus(ctx, action, self.stylus);
                 }
+            }
+            PointerEvent::Move(PointerUpdate {
+                current, pointer, ..
+            }) if self.contact.is_some()
+                && pointer.pointer_type == PointerType::Mouse
+                && current.buttons.is_empty() =>
+            {
+                self.contact = None;
+                self.contact_button = None;
+                self.capture_interrupted = false;
+                self.last_motion = None;
+                self.motion
+                    .finish(ctx, Some(PointerAreaAction::Cancelled.into()));
             }
             PointerEvent::Gesture(PointerGestureEvent { state, gesture, .. })
                 if self.wheel_zoom && self.contact.is_none() && !self.touch.active() =>
@@ -538,16 +552,22 @@ impl Widget for PointerArea {
                 button,
                 pointer,
                 state,
-            }) if self.touch_mode.is_some()
-                && (pen || pointer.pointer_type == PointerType::Pen)
-                && *button == Some(PointerButton::Secondary)
+            }) if *button == Some(PointerButton::Secondary)
+                && (self.secondary_click
+                    || (self.touch_mode.is_some()
+                        && (pen || pointer.pointer_type == PointerType::Pen)))
                 && self.contact.is_none()
                 && !self.touch.active() =>
             {
                 let point = position(ctx, ctx.local_position(state.position));
+                let source = if pen {
+                    PointerType::Pen
+                } else {
+                    pointer.pointer_type
+                };
                 self.submit_down(
                     ctx,
-                    PointerType::Pen,
+                    source,
                     false,
                     Some(PointerAreaAction::SampleInk { point }),
                 );
@@ -746,6 +766,7 @@ pub struct PointerAreaView<F> {
     track_source: bool,
     window_coordinates: bool,
     wheel_zoom: bool,
+    secondary_click: bool,
 }
 
 impl<F> PointerAreaView<F> {
@@ -758,7 +779,13 @@ impl<F> PointerAreaView<F> {
             track_source: false,
             window_coordinates: false,
             wheel_zoom: false,
+            secondary_click: false,
         }
+    }
+
+    pub fn secondary_click(mut self) -> Self {
+        self.secondary_click = true;
+        self
     }
 
     /// Dragging a panel moves its own coordinate system. Keep the pointer
@@ -794,6 +821,7 @@ impl<F> PointerAreaView<F> {
             track_source: true,
             wheel_zoom: true,
             window_coordinates: false,
+            secondary_click: false,
         }
     }
 
@@ -824,6 +852,7 @@ where
                     track_source: self.track_source,
                     window_coordinates: self.window_coordinates,
                     wheel_zoom: self.wheel_zoom,
+                    secondary_click: self.secondary_click,
                     ..Default::default()
                 })
             }),
@@ -843,13 +872,11 @@ where
         element.widget.track_source = self.track_source;
         element.widget.window_coordinates = self.window_coordinates;
         element.widget.wheel_zoom = self.wheel_zoom;
+        element.widget.secondary_click = self.secondary_click;
         if element.widget.cursor != self.cursor {
-            let old_icon = element.widget.cursor_icon();
             element.widget.cursor = self.cursor;
             element.widget.suppress_center = false;
-            if element.widget.cursor_icon() != old_icon {
-                element.ctx.request_cursor_icon_change();
-            }
+            element.ctx.request_cursor_icon_change();
             element.ctx.request_paint_only();
         }
     }

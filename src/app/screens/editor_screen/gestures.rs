@@ -78,7 +78,11 @@ impl LassoTrace {
 impl EditorScreen {
     /// An input packet shares a single camera transform. Keep all the bends
     /// in a lasso, but a rectangle only needs the latest opposite corner.
-    pub fn selection_motion(&mut self, moves: &[PointerSample]) -> Result<bool, &'static str> {
+    pub fn selection_motion(
+        &mut self,
+        moves: &[PointerSample],
+        adjust_pressure: impl Fn(f64) -> f64,
+    ) -> Result<bool, &'static str> {
         let last = moves.last().map(|sample| &sample.action);
         match &mut self.gesture {
             Gesture::Lasso(trace) | Gesture::Enclose(trace) | Gesture::LassoFill(trace) => {
@@ -122,7 +126,8 @@ impl EditorScreen {
             Gesture::Liquify(previous) => {
                 if let Some(PointerAreaAction::Moved { point, pressure }) = last {
                     let next = self.canvas.document_point(*point);
-                    self.session.liquify_dab(*previous, next, *pressure);
+                    self.session
+                        .liquify_dab(*previous, next, adjust_pressure(*pressure));
                     *previous = next;
                 }
             }
@@ -189,6 +194,11 @@ impl EditorScreen {
         let at = self.canvas.document_point(point);
         let inside = self.session.document.paint_bounds().contains(at);
         let tool = self.tool();
+        if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
+            && self.session.finish_draft().is_some()
+        {
+            return Err("Apply or cancel Finish before drawing");
+        }
         if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
             && self.session.liquify_draft().is_some()
         {

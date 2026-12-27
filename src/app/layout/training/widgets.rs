@@ -520,6 +520,19 @@ pub(super) fn sidebar_ref_pane(p: &Practice, ref_height: f64) -> impl WidgetView
             pill_chip(copy::COMPARE, false, App::toggle_practice_compare),
         )
         .boxed()
+    } else if !show_ref {
+        ref_placeholder(
+            copy::REF_HIDDEN,
+            copy::REF_CLICK_PEEK,
+            pill_chip(copy::PEEK, false, |a: &mut App| {
+                if let Some(p) = &mut a.training.practice {
+                    p.session.peek = true;
+                    p.bump_overlay();
+                    a.mark_chrome_dirty();
+                }
+            }),
+        )
+        .boxed()
     } else if on_canvas {
         ref_placeholder(
             copy::REF_ON_CANVAS_TITLE,
@@ -533,7 +546,7 @@ pub(super) fn sidebar_ref_pane(p: &Practice, ref_height: f64) -> impl WidgetView
             }),
         )
         .boxed()
-    } else if show_ref {
+    } else {
         hinted(
             button(
                 sized_box(ref_canvas(p, false, 1.45)).dims((Dim::Stretch, Dim::Stretch)),
@@ -549,19 +562,6 @@ pub(super) fn sidebar_ref_pane(p: &Practice, ref_height: f64) -> impl WidgetView
             .corner_radius(0.px()),
             copy::PLACEMENT_LABEL,
             copy::REF_ENLARGE_DETAIL,
-        )
-        .boxed()
-    } else {
-        ref_placeholder(
-            copy::REF_HIDDEN,
-            copy::REF_CLICK_PEEK,
-            pill_chip(copy::PEEK, false, |a: &mut App| {
-                if let Some(p) = &mut a.training.practice {
-                    p.session.peek = true;
-                    p.bump_overlay();
-                    a.mark_chrome_dirty();
-                }
-            }),
         )
         .boxed()
     };

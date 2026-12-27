@@ -150,7 +150,9 @@ impl Session {
             return Err("Folders cannot be clipped");
         }
         if !layer.clipped
-            && (self.index() == 0 || self.document.layers[self.index() - 1].is_folder())
+            && (self.index() == 0
+                || self.document.layers[self.index() - 1].is_folder()
+                || self.document.layers[self.index() - 1].parent != layer.parent)
         {
             return Err("Place a base layer underneath to clip to");
         }
@@ -164,6 +166,9 @@ impl Session {
     }
 
     pub fn delete_layer(&mut self) -> Result<(), &'static str> {
+        if self.has_draft() {
+            self.cancel_drafts();
+        }
         let index = self.index();
         let layer = &self.document.layers[index];
         if layer.is_folder() {
@@ -238,27 +243,44 @@ impl Session {
             }
             let max_start = len - block_len;
             let target_start = if delta > 0 {
-                // Step above the neighbor block above the folder header.
-                let mut next_top = (block.end).saturating_add_signed(delta).min(len);
-                // Avoid splitting another folder block.
-                if next_top < len && self.document.layers[next_top].parent.is_some() {
-                    let parent = self.document.layers[next_top].parent.unwrap();
-                    if let Some(pos) = self.document.layers.iter().position(|l| l.id == parent) {
-                        next_top = pos + 1;
+                // Step over whole top-level units (standalone layers or complete folder blocks)
+                // above this folder so we never split an adjacent folder or skip two units.
+                let mut cursor = block.end;
+                for _ in 0..delta {
+                    if cursor >= len {
+                        break;
                     }
+                    cursor = if let Some(parent_id) = self.document.layers[cursor].parent {
+                        self.document
+                            .layers
+                            .iter()
+                            .position(|l| l.id == parent_id)
+                            .map_or(cursor + 1, |pos| pos + 1)
+                    } else {
+                        cursor + 1
+                    };
                 }
-                next_top.saturating_sub(block_len).min(max_start)
+                cursor.saturating_sub(block_len).min(max_start)
             } else {
-                let mut target = block.start.saturating_add_signed(delta);
-                if target < len && self.document.layers[target].is_folder() {
-                    target = self.document.folder_block(target).start;
-                } else if target < len && self.document.layers[target].parent.is_some() {
-                    let parent = self.document.layers[target].parent.unwrap();
-                    if let Some(pos) = self.document.layers.iter().position(|l| l.id == parent) {
-                        target = self.document.folder_block(pos).start;
+                let mut cursor = block.start;
+                for _ in 0..(-delta) {
+                    if cursor == 0 {
+                        break;
                     }
+                    let below = cursor - 1;
+                    cursor = if self.document.layers[below].is_folder() {
+                        self.document.folder_block(below).start
+                    } else if let Some(parent_id) = self.document.layers[below].parent {
+                        self.document
+                            .layers
+                            .iter()
+                            .position(|l| l.id == parent_id)
+                            .map_or(below, |pos| self.document.folder_block(pos).start)
+                    } else {
+                        below
+                    };
                 }
-                target.min(max_start)
+                cursor.min(max_start)
             };
             if target_start != block.start {
                 self.apply(
@@ -280,19 +302,38 @@ impl Session {
         }
         let moved_id = self.document.layers[from].id;
         let old_parent = self.document.layers[from].parent;
-        self.apply("Move layer", Change::Move(from, to));
-        // Infer folder membership from the new neighbor above this layer:
-        // landing directly beneath a folder header or a folder child joins that folder;
-        // landing above a folder header leaves the folder.
-        let new_parent = self.document.layers.get(to + 1).and_then(|above| {
-            if above.is_folder() {
-                Some(above.id)
+        // Infer folder membership from the layer that will sit immediately above
+        // the moved layer at `to` after removal from `from` and insertion at `to`.
+        let above_after = if to < from {
+            self.document.layers.get(to)
+        } else {
+            self.document.layers.get(to + 1)
+        };
+        let new_parent = above_after.and_then(|above| {
+            let folder_id = if above.is_folder() {
+                above.id
             } else {
-                above.parent
-            }
+                above.parent?
+            };
+            // Never swallow a layer into a collapsed folder during drag-reorder.
+            let collapsed = self
+                .document
+                .layer(folder_id)
+                .is_some_and(Layer::folder_collapsed);
+            (!collapsed).then_some(folder_id)
         });
         if new_parent != old_parent {
-            self.apply("Move layer", Change::Reparent(moved_id, new_parent));
+            self.apply(
+                "Move layer",
+                Change::MoveAndReparent {
+                    from,
+                    to,
+                    id: moved_id,
+                    parent: new_parent,
+                },
+            );
+        } else {
+            self.apply("Move layer", Change::Move(from, to));
         }
     }
 
@@ -494,5 +535,63 @@ mod tests {
             s.add_layer().unwrap();
         }
         assert_eq!(s.document.layers.len(), 81);
+    }
+
+    #[test]
+    fn layer_delete_cancels_active_drafts_and_folder_moves_stay_atomic_and_contiguous() {
+        use std::sync::Arc;
+
+        use xilem::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
+
+        let mut s = Session::new(Document::new("Invariants".into(), 64, 64).unwrap());
+        s.add_layer().unwrap();
+        s.begin(Point::new(16., 16.)).unwrap();
+        s.finish();
+        s.begin_transform().unwrap();
+        s.delete_layer().unwrap();
+        assert!(!s.has_draft());
+
+        // Build [FolderA, ChildB, FolderB] and move FolderA up over FolderB without splitting FolderB.
+        let mut s = Session::new(Document::new("MoveFolders".into(), 64, 64).unwrap());
+        s.create_folder().unwrap();
+        let folder_a = s.active();
+        s.create_folder().unwrap();
+        let folder_b = s.active();
+        s.add_layer().unwrap();
+        let child_b = s.active();
+        // Pasting an image while a folder child is active inherits folder parentage.
+        let img = ImageData {
+            data: Blob::new(Arc::new(vec![255u8; 16])),
+            width: 2,
+            height: 2,
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+        };
+        s.paste_image(img).unwrap();
+        let pasted = s.active();
+        assert_eq!(s.document.layer(pasted).unwrap().parent, Some(folder_b));
+        // Undo paste so FolderB has 1 child again, then move FolderA above FolderB.
+        s.undo();
+        assert_eq!(s.active(), child_b);
+        // Bottom-most child inside FolderB cannot clip to a layer outside FolderB.
+        assert!(s.toggle_clip().is_err());
+
+        s.select(folder_a);
+        s.move_layer(1);
+        let ids: Vec<_> = s.document.layers.iter().map(|l| l.id).collect();
+        let b_pos = ids.iter().position(|&id| id == folder_b).unwrap();
+        let child_pos = ids.iter().position(|&id| id == child_b).unwrap();
+        let a_pos = ids.iter().position(|&id| id == folder_a).unwrap();
+        assert_eq!(child_pos + 1, b_pos);
+        assert!(a_pos > b_pos);
+
+        // Moving a layer across folder boundaries and undoing once must restore both index and parent atomically.
+        s.select(child_b);
+        let before_ids: Vec<_> = s.document.layers.iter().map(|l| (l.id, l.parent)).collect();
+        s.move_layer(1);
+        assert_eq!(s.document.layer(child_b).unwrap().parent, Some(folder_a));
+        s.undo();
+        let after_undo: Vec<_> = s.document.layers.iter().map(|l| (l.id, l.parent)).collect();
+        assert_eq!(after_undo, before_ids);
     }
 }

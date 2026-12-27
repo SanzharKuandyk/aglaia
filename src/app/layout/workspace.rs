@@ -59,7 +59,8 @@ pub(super) fn content(app: &App) -> impl WidgetView<App> + use<> {
     let docked = is_dock_docked(app);
     let ticking =
         practice.is_some_and(|p| p.session.is_ticking()) && matches!(app.overlay, Overlay::None);
-    let reference = (app.reference.visible
+    let reference = (!practicing
+        && app.reference.visible
         && !app.viewport.focus_mode
         && app.reference.image.is_some())
     .then(|| {

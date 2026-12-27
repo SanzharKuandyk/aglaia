@@ -29,6 +29,7 @@ impl BlurScratch {
         paint_bounds: Rect,
         radius: u8,
         available_tiles: usize,
+        alpha_locked: bool,
     ) -> BTreeMap<TileKey, Tile> {
         let r = usize::from(radius);
         if r == 0 || original.is_empty() {
@@ -88,7 +89,7 @@ impl BlurScratch {
             box_blur_v(&self.temp, &mut self.buf, w, h, pass_r);
         }
 
-        let mut out = if selection.is_some() {
+        let mut out = if selection.is_some() || alpha_locked {
             original.clone()
         } else {
             BTreeMap::new()
@@ -101,6 +102,9 @@ impl BlurScratch {
                 let key = TileKey { x: tx, y: ty };
                 let overlap = key.rect().intersect(region);
                 if overlap.area() == 0. {
+                    continue;
+                }
+                if alpha_locked && !original.contains_key(&key) {
                     continue;
                 }
                 if !out.contains_key(&key) && out.len() >= available_tiles {
@@ -116,17 +120,23 @@ impl BlurScratch {
                         if poly.is_some_and(|s| !s.contains(overlap.x0 as i32 + i as i32, y)) {
                             continue;
                         }
+                        if alpha_locked && dst[3] == 0 {
+                            continue;
+                        }
                         let c = self.buf[row + i];
                         let a = c[3].round().clamp(0., 255.) as u8;
                         if a == 0 {
-                            *dst = [0; 4];
+                            if !alpha_locked {
+                                *dst = [0; 4];
+                            }
                         } else {
                             let inv = 255. / c[3].max(1e-3);
+                            let out_a = if alpha_locked { dst[3] } else { a };
                             *dst = [
                                 (c[0] * inv).round().clamp(0., 255.) as u8,
                                 (c[1] * inv).round().clamp(0., 255.) as u8,
                                 (c[2] * inv).round().clamp(0., 255.) as u8,
-                                a,
+                                out_a,
                             ];
                             any = true;
                         }
@@ -146,11 +156,12 @@ impl BlurScratch {
 
 fn box_blur_h(src: &[[f32; 4]], dst: &mut [[f32; 4]], w: usize, h: usize, r: usize) {
     let inv = 1. / (2 * r + 1) as f32;
+    let init_end = r.min(w - 1);
     for y in 0..h {
         let row = y * w;
         let mut sum = [0f32; 4];
-        for i in 0..=r {
-            let p = src[row + i.min(w - 1)];
+        for i in 0..=init_end {
+            let p = src[row + i];
             for c in 0..4 {
                 sum[c] += p[c];
             }
@@ -178,10 +189,11 @@ fn box_blur_h(src: &[[f32; 4]], dst: &mut [[f32; 4]], w: usize, h: usize, r: usi
 
 fn box_blur_v(src: &[[f32; 4]], dst: &mut [[f32; 4]], w: usize, h: usize, r: usize) {
     let inv = 1. / (2 * r + 1) as f32;
+    let init_end = r.min(h - 1);
     for x in 0..w {
         let mut sum = [0f32; 4];
-        for i in 0..=r {
-            let p = src[i.min(h - 1) * w + x];
+        for i in 0..=init_end {
+            let p = src[i * w + x];
             for c in 0..4 {
                 sum[c] += p[c];
             }

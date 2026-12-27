@@ -165,34 +165,36 @@ impl Blend {
     }
 
     /// Composite a clipped child onto its base group while keeping the base
-    /// group's alpha intact (W3C SrcAtop, or base-masked Plus for Add).
+    /// group's alpha intact (W3C SrcAtop, or alpha-preserving additive glow).
     pub fn apply_clipped(self, src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
         if src[3] == 0 || dst[3] == 0 {
             return dst;
         }
+        let sa = f64::from(src[3]) / 255.;
         if self == Self::Add {
-            // Mask child coverage by base alpha before additive compositing.
-            let masked_alpha = ((u32::from(src[3]) * u32::from(dst[3]) + 127) / 255) as u8;
-            return add_premultiplied([src[0], src[1], src[2], masked_alpha], dst);
+            let mut out = [0; 4];
+            for i in 0..3 {
+                out[i] = (f64::from(dst[i]) + f64::from(src[i]) * sa)
+                    .round()
+                    .clamp(0., 255.) as u8;
+            }
+            out[3] = dst[3];
+            return out;
         }
-        let mixed = self.mix_source(src, dst);
-        let sa = f64::from(mixed[3]) / 255.;
+        let s = [0, 1, 2].map(|i| f64::from(src[i]) / 255.);
+        let d = [0, 1, 2].map(|i| f64::from(dst[i]) / 255.);
+        let blended = self.blend_rgb(s, d);
         let mut out = [0; 4];
         for i in 0..3 {
-            let c = f64::from(mixed[i]) * sa + f64::from(dst[i]) * (1. - sa);
-            out[i] = c.round().clamp(0., 255.) as u8;
+            let c = blended[i] * sa + d[i] * (1. - sa);
+            out[i] = (c.clamp(0., 1.) * 255.).round() as u8;
         }
         out[3] = dst[3];
         out
     }
 
-    fn mix_source(self, mut src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
-        if self == Self::Normal || dst[3] == 0 {
-            return src;
-        }
-        let s = [0, 1, 2].map(|i| f64::from(src[i]) / 255.);
-        let d = [0, 1, 2].map(|i| f64::from(dst[i]) / 255.);
-        let blended = match self {
+    fn blend_rgb(self, s: [f64; 3], d: [f64; 3]) -> [f64; 3] {
+        match self {
             Self::Normal | Self::Add => s,
             Self::Multiply => [0, 1, 2].map(|i| d[i] * s[i]),
             Self::Screen => [0, 1, 2].map(|i| d[i] + s[i] - d[i] * s[i]),
@@ -207,7 +209,16 @@ impl Blend {
             Self::Saturation => set_lum(set_sat(d, sat(s)), lum(d)),
             Self::Color => set_lum(s, lum(d)),
             Self::Luminosity => set_lum(d, lum(s)),
-        };
+        }
+    }
+
+    fn mix_source(self, mut src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
+        if self == Self::Normal || dst[3] == 0 {
+            return src;
+        }
+        let s = [0, 1, 2].map(|i| f64::from(src[i]) / 255.);
+        let d = [0, 1, 2].map(|i| f64::from(dst[i]) / 255.);
+        let blended = self.blend_rgb(s, d);
         let da = f64::from(dst[3]) / 255.;
         for i in 0..3 {
             let c = (1. - da) * s[i] + da * blended[i];
@@ -353,5 +364,15 @@ mod tests {
         let clipped = Blend::Multiply.apply_clipped([128, 128, 128, 255], [200, 100, 50, 128]);
         assert_eq!(clipped[3], 128);
         assert!(clipped[0] < 200);
+        // True SrcAtop must not mix (1 - da) * src into semi-transparent base edges.
+        assert_eq!(
+            Blend::Multiply.apply_clipped([255, 255, 255, 255], [0, 0, 0, 64]),
+            [0, 0, 0, 64]
+        );
+        // Clipped Add must keep base alpha intact (black glow adds zero light).
+        assert_eq!(
+            Blend::Add.apply_clipped([0, 0, 0, 255], [200, 100, 50, 128]),
+            [200, 100, 50, 128]
+        );
     }
 }

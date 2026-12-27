@@ -1036,3 +1036,68 @@ fn liquify_mode_hotkeys_drag_resize_and_focus_preservation() {
     assert!(app.editor.session.liquify_draft().is_none());
     assert_eq!(app.editor.session.past().next(), Some("Liquify"));
 }
+
+#[test]
+fn escape_while_holding_pan_with_selection_never_sticks_held_tool() {
+    use xilem::kurbo::Rect;
+    use xilem::masonry::core::keyboard::{Code, Key, KeyboardEvent, NamedKey};
+
+    use super::root::AppEvents;
+
+    let mut app = App::new();
+    app.editor.session.selection = Some(Rect::new(10., 10., 80., 80.).into());
+
+    // Hold Space (Hand) while a selection exists, then press Escape.
+    assert!(app.event(AppEvents::KeyboardEvent(KeyboardEvent::key_down(
+        Key::Character(" ".into()),
+        Code::Space,
+    ))));
+    assert_eq!(app.editor.tool(), Tool::Hand);
+    assert!(app.event(AppEvents::KeyboardEvent(KeyboardEvent::key_down(
+        Key::Named(NamedKey::Escape),
+        Code::Escape,
+    ))));
+    // Both shortcuts.held and editor.held must clear immediately.
+    assert_eq!(app.editor.tool(), Tool::Brush);
+    assert!(app.editor.session.selection.is_none());
+}
+
+#[test]
+fn unsaved_draft_marks_dirty_and_stale_training_reply_cannot_corrupt_canvas() {
+    use crate::workspace::Reply;
+
+    let mut app = App::new();
+    app.editor.session.begin(Point::new(40., 40.)).unwrap();
+    app.editor.session.finish();
+    app.io.saved_revision = Some(app.editor.session.revision());
+    assert!(!app.dirty());
+
+    // Modifying a Finish draft marks the document dirty so close prompts instead of wiping.
+    app.editor.session.begin_finish().unwrap();
+    app.editor.session.update_finish(|d| d.hsv.hue = 45);
+    assert!(app.dirty());
+    app.editor.session.cancel_finish();
+    assert!(!app.dirty());
+
+    // A late Fill reply originating from a closed Training sheet must never touch the main canvas.
+    app.start_drill(super::training::DrillKind::Boxes);
+    app.page = super::Page::Training;
+    let fill = app
+        .training
+        .practice
+        .as_ref()
+        .unwrap()
+        .editor
+        .session
+        .prepare_fill(Point::new(40., 40.))
+        .unwrap()
+        .run()
+        .unwrap();
+    app.io.pending = Some(Command::Fill);
+    app.io.pending_target = Some(app.current_target());
+    app.close_practice_to_hub();
+    app.page = super::Page::Canvas;
+    let before_rev = app.editor.session.revision();
+    app.receive(Reply::Filled(Ok(fill)));
+    assert_eq!(app.editor.session.revision(), before_rev);
+}

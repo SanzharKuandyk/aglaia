@@ -286,7 +286,19 @@ impl App {
                 self.overlay = Overlay::Resize;
             }
             LayerMenu => self.overlay = Overlay::LayerMenu,
-            History => self.overlay = Overlay::Timeline,
+            History => {
+                if self.drawing_editor().session.has_draft() {
+                    if let Err(error) = self.drawing_editor().commit_transform() {
+                        self.notice = error.into();
+                        return true;
+                    }
+                    if let Err(error) = self.drawing_editor().session.commit_drafts() {
+                        self.notice = error.into();
+                        return true;
+                    }
+                }
+                self.overlay = Overlay::Timeline;
+            }
             Colors => {
                 self.color.store_swatch = false;
                 self.overlay = Overlay::Colors;
@@ -305,6 +317,9 @@ impl App {
                         self.color.active_set = Some(set.id);
                     }
                 }
+            }
+            Reference | ToggleReference if self.is_practicing() => {
+                self.notice = crate::text::training::NOTICE_SWITCH_CANVAS.into();
             }
             ToggleReference if self.reference.image.is_some() => {
                 self.reference.visible = !self.reference.visible;
@@ -509,7 +524,7 @@ impl App {
                 | Preset(_)
         ) {
             if self.drawing_editor().session.floating().is_some()
-                && let Err(error) = self.drawing_editor().session.commit_transform()
+                && let Err(error) = self.drawing_editor().commit_transform()
             {
                 self.notice = error.into();
                 return;
@@ -574,7 +589,7 @@ impl App {
             Transform => {
                 let ed = self.drawing_editor();
                 if ed.session.floating().is_some() {
-                    if let Err(error) = ed.session.commit_transform() {
+                    if let Err(error) = ed.commit_transform() {
                         self.notice = error.into();
                     }
                 } else if ed.session.current_layer().image().is_some() {
@@ -585,17 +600,21 @@ impl App {
                 }
             }
             Deselect => {
-                let s = &mut self.drawing_editor().session;
-                if s.floating().is_some() {
-                    if let Err(error) = s.commit_transform() {
+                let ed = self.drawing_editor();
+                if ed.session.floating().is_some() {
+                    if let Err(error) = ed.commit_transform() {
                         self.notice = error.into();
                     }
                 } else {
-                    s.set_selection("Deselect", None);
+                    ed.session.set_selection("Deselect", None);
                 }
             }
             Clear => {
                 let s = &mut self.drawing_editor().session;
+                if s.has_draft() {
+                    self.notice = "Apply or cancel the active adjustment first".into();
+                    return;
+                }
                 let layer = s.current_layer();
                 if layer.is_folder() {
                     self.notice = "Select a layer inside the folder to clear".into();

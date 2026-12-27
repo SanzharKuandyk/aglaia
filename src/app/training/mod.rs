@@ -24,7 +24,7 @@ use xilem::{
 
 use crate::{
     app::preferences::Palette,
-    document::{Document, LayerContent, MAX_USED_COLORS, Tile},
+    document::{Document, MAX_USED_COLORS},
     text::training as copy,
     workspace::{
         MAX_SESSION_THUMBS, RoundMeta, SessionThumb, TrainingSessionRecord, capture_session_thumb,
@@ -65,6 +65,7 @@ pub(crate) enum SidebarTab {
 #[derive(Default)]
 pub(crate) struct TrainingState {
     pub practice: Option<Practice>,
+    pub sheet_generation: u64,
     pub category: Option<DrillCategory>,
     pub hub_tab: HubTab,
     /// Metadata-only list of saved training sessions (zero decoded pixels).
@@ -259,10 +260,11 @@ impl Practice {
         if self.editor.session.document.tile_count() == 0 && self.marks == 0 {
             return;
         }
-        let thumb = capture_session_thumb(&self.editor.session.document);
-        if let Some(last) = self.rounds.last_mut() {
-            last.thumb = Some(thumb);
-        }
+        let round_idx = usize::from(self.session.round).saturating_sub(1);
+        let Some(slot) = self.rounds.get_mut(round_idx) else {
+            return;
+        };
+        slot.thumb = Some(capture_session_thumb(&self.editor.session.document));
     }
 
     pub(crate) fn session_saved(&self) -> bool {
@@ -331,39 +333,42 @@ impl PracticeOverlay {
     }
 }
 
-/// Estimate percentage of dark painted pixels across the practice sheet.
-/// Computed only on explicit `Compare` for the `Values` drill, never per stroke.
+/// Estimate percentage of dark painted pixels inside the Values drill's
+/// centered square frame. Computed only on explicit `Compare`, never per stroke.
 fn measure_dark_pct(doc: &Document) -> u8 {
-    let mut dark = 0u64;
-    let total_px = u64::from(doc.width) * u64::from(doc.height);
-    if total_px == 0 {
+    let frame = drills::values::inner_frame(doc.frame_rect());
+    let x0 = frame.x0.floor().max(f64::from(doc.frame.x)) as i32;
+    let y0 = frame.y0.floor().max(f64::from(doc.frame.y)) as i32;
+    let x1 = frame
+        .x1
+        .ceil()
+        .min(f64::from(doc.frame.x) + f64::from(doc.width)) as i32;
+    let y1 = frame
+        .y1
+        .ceil()
+        .min(f64::from(doc.frame.y) + f64::from(doc.height)) as i32;
+    if x1 <= x0 || y1 <= y0 {
         return 0;
     }
-    for layer in &doc.layers {
-        if !layer.visible {
-            continue;
-        }
-        let LayerContent::Raster(tiles) = &layer.content else {
-            continue;
-        };
-        for tile in tiles.values() {
-            match tile {
-                Tile::Solid([r, g, b, a]) => {
-                    if *a > 120 && luminance(*r, *g, *b) < 92 {
-                        dark += (crate::document::EDGE * crate::document::EDGE) as u64;
-                    }
-                }
-                Tile::Pixels(bytes) => {
-                    for px in bytes.as_chunks::<4>().0.iter().step_by(4) {
-                        if px[3] > 120 && luminance(px[0], px[1], px[2]) < 92 {
-                            dark += 4;
-                        }
-                    }
-                }
+    let mut dark = 0u64;
+    let mut sampled = 0u64;
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let [r, g, b, _] = doc.sample(x, y);
+            if luminance(r, g, b) < 92 {
+                dark += 1;
             }
+            sampled += 1;
+            x += 2;
         }
+        y += 2;
     }
-    ((dark.min(total_px) * 100) / total_px) as u8
+    if sampled == 0 {
+        return 0;
+    }
+    ((dark * 100 + sampled / 2) / sampled).min(100) as u8
 }
 
 fn luminance(r: u8, g: u8, b: u8) -> u16 {
@@ -456,6 +461,7 @@ impl App {
         if size.width > 0. && size.height > 0. {
             practice.editor.canvas.resize(size);
         }
+        self.training.sheet_generation = self.training.sheet_generation.wrapping_add(1);
         self.training.practice = Some(practice);
         self.notice.clear();
         self.mark_chrome_dirty();
@@ -471,24 +477,31 @@ impl App {
         let draw_secs = prev.session.draw_secs;
         let sprint_total = prev.session.sprint_total;
         let placement = prev.session.placement;
-        let compare = prev.session.compare;
         let preferred_compare = prev.session.preferred_compare;
+        let compare_opacity = prev.session.compare.opacity;
+        let compare_construction = prev.session.compare.show_construction;
         let brush = prev.editor.session.brush;
         let value_check = prev.value_check;
         let sidebar_open = prev.sidebar_open;
         let sidebar_tab = prev.sidebar_tab;
         let mut drill = prev.drill.as_ref().clone();
         let mut next = Practice::new(kind);
-        // Preserve the user's chosen drill-specific settings on the fresh seed.
+        // Preserve the user's chosen drill-specific settings on the fresh seed,
+        // while always starting round 1 cleanly with Compare hidden and the fresh timer.
         drill.regenerate(next.session.seed);
         next.drill = Arc::new(drill);
+        next.session.mode = mode;
         next.session.study_secs = study_secs;
         next.session.draw_secs = draw_secs;
         next.session.sprint_total = sprint_total;
         next.session.placement = placement;
-        next.session.compare = compare;
         next.session.preferred_compare = preferred_compare;
-        next.session.set_mode(mode);
+        next.session.compare = CompareOptions {
+            mode: CompareMode::Hidden,
+            opacity: compare_opacity,
+            show_construction: compare_construction,
+        };
+        next.session.reset_timer();
         next.value_check = value_check;
         next.sidebar_open = sidebar_open;
         next.sidebar_tab = sidebar_tab;
@@ -499,6 +512,7 @@ impl App {
         if size.width > 0. && size.height > 0. {
             next.editor.canvas.resize(size);
         }
+        self.training.sheet_generation = self.training.sheet_generation.wrapping_add(1);
         self.training.practice = Some(next);
         self.overlay = Overlay::None;
         self.notice.clear();
@@ -555,6 +569,7 @@ impl App {
     }
 
     pub(crate) fn close_practice_to_hub(&mut self) {
+        self.training.sheet_generation = self.training.sheet_generation.wrapping_add(1);
         self.training.practice = None;
         self.flush_activity(false);
         if self.training.hub_tab == HubTab::Sessions {
@@ -583,8 +598,9 @@ impl App {
         p.seed_counter = p.seed_counter.wrapping_add(1);
         let seed = fresh_seed(p.session.seed ^ p.seed_counter);
         p.session.reroll(seed);
-        if let Some(last) = p.rounds.last_mut() {
-            last.seed = seed;
+        let round_idx = usize::from(p.session.round).saturating_sub(1);
+        if let Some(slot) = p.rounds.get_mut(round_idx) {
+            slot.seed = seed;
         }
         Arc::make_mut(&mut p.drill).regenerate(seed);
         p.sheet_dark_pct = None;
@@ -630,6 +646,7 @@ impl App {
                 p.editor.session.configure(self.config);
                 p.saved_session_id = None;
                 p.bump_overlay();
+                self.training.sheet_generation = self.training.sheet_generation.wrapping_add(1);
             }
             RoundAdvance::SprintComplete => {
                 p.capture_current_round_thumb();

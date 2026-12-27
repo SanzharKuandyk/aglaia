@@ -418,6 +418,29 @@ fn large_wet_brush_respects_spacing_across_high_rate_micro_moves() {
 }
 
 #[test]
+fn wet_and_max_diameter_directional_ribbons_finish_without_panicking_or_dropping() {
+    use crate::{brush::Tip, editor::Session};
+
+    let mut wet = Session::new(Document::new("WetRibbon".into(), 256, 256).unwrap());
+    wet.brush = wet.brush.preset(Tip::Lock);
+    wet.brush.wet = 40;
+    wet.brush.edge_pool = 0;
+    wet.brush.diameter = 32;
+    wet.begin((40., 128.).into()).unwrap();
+    wet.extend((200., 128.).into()).unwrap();
+    wet.finish();
+    assert_ne!(wet.document.sample(120, 128), [255; 4]);
+
+    let mut wide = Session::new(Document::new("WideRibbon".into(), 1024, 600).unwrap());
+    wide.brush = wide.brush.preset(Tip::Lock);
+    wide.brush.diameter = 512;
+    wide.begin((120., 300.).into()).unwrap();
+    wide.extend((880., 300.).into()).unwrap();
+    wide.finish();
+    assert_ne!(wide.document.sample(500, 300), [255; 4]);
+}
+
+#[test]
 #[ignore = "local benchmark"]
 fn bench_large_brushes() {
     use crate::{brush::Shelf, render::Images};

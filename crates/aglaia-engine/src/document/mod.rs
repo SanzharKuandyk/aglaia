@@ -43,6 +43,23 @@ pub(crate) fn layer_visible(layers: &[Layer], layer: &Layer) -> bool {
         })
 }
 
+/// Exclusive end index of the clipping group anchored at `base_index`.
+/// Clipped layers only attach to siblings within the same folder (or top-level).
+pub fn clip_group_end(layers: &[Layer], base_index: usize) -> usize {
+    let Some(base) = layers.get(base_index) else {
+        return base_index;
+    };
+    let mut end = base_index + 1;
+    while end < layers.len()
+        && layers[end].clipped
+        && !layers[end].is_folder()
+        && layers[end].parent == base.parent
+    {
+        end += 1;
+    }
+    end
+}
+
 // Keep far-away transforms and long coordinates numerically stable on GPU.
 pub const WORLD_LIMIT: i32 = 1 << 26;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -191,7 +208,8 @@ impl Document {
         start..(folder_index + 1)
     }
 
-    /// Whether the layer at `index` currently has an unclipped drawable base below it.
+    /// Whether the layer at `index` currently has an unclipped drawable base
+    /// below it within the same folder (or top-level).
     pub fn is_clipped(&self, index: usize) -> bool {
         index > 0
             && self
@@ -199,6 +217,7 @@ impl Document {
                 .get(index)
                 .is_some_and(|l| l.clipped && !l.is_folder())
             && !self.layers[index - 1].is_folder()
+            && self.layers[index - 1].parent == self.layers[index].parent
     }
 
     /// Composite visible layers over the same white paper as the canvas,
@@ -212,13 +231,7 @@ impl Document {
                 index += 1;
                 continue;
             }
-            let mut end = index + 1;
-            while end < self.layers.len()
-                && self.layers[end].clipped
-                && !self.layers[end].is_folder()
-            {
-                end += 1;
-            }
+            let end = clip_group_end(&self.layers, index);
             let children = &self.layers[index + 1..end];
             index = end;
             if !self.is_layer_visible(base) || base.opacity == 0 {

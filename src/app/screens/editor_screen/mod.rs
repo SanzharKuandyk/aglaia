@@ -114,6 +114,21 @@ impl EditorScreen {
         self.session.cancel();
     }
 
+    /// Flush any in-flight floating transform drag before committing so fast
+    /// drag + Enter/Apply/tool-switch never commits a stale position or leaves
+    /// a dangling float gesture.
+    pub fn commit_transform(&mut self) -> Result<(), &'static str> {
+        if let Gesture::Float(drag) = std::mem::take(&mut self.gesture) {
+            if let Some(floating) = self.session.floating_mut() {
+                floating.image.placement = drag.preview;
+                floating.scale_x = drag.scale_x;
+                floating.scale_y = drag.scale_y;
+            }
+            self.gesture = Gesture::Suppressed;
+        }
+        self.session.commit_transform()
+    }
+
     fn marquee(&self) -> Option<Rect> {
         if let Gesture::Select(a, b) = self.gesture {
             let rect = Rect::from_points(a, b)

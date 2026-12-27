@@ -308,7 +308,7 @@ pub fn load_layouts() -> io::Result<String> {
 }
 
 pub fn load_tablet() -> io::Result<String> {
-    read_text("tablet.v1", 128)
+    read_text("tablet.v1", 65_536)
 }
 
 pub fn load_activity() -> io::Result<String> {
@@ -361,7 +361,24 @@ fn replace(
                 fs::rename(&temp, path)
             }
             // Atomic create without overwriting an existing slot in a race.
-            SaveMode::Create => fs::hard_link(&temp, path),
+            // Fall back on FAT32/exFAT/SMB volumes that do not support hard links.
+            SaveMode::Create => match fs::hard_link(&temp, path) {
+                Ok(()) => Ok(()),
+                Err(e)
+                    if e.kind() == io::ErrorKind::Unsupported
+                        || (cfg!(windows) && matches!(e.raw_os_error(), Some(1 | 50))) =>
+                {
+                    if path.exists() {
+                        Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "Destination already exists",
+                        ))
+                    } else {
+                        fs::rename(&temp, path)
+                    }
+                }
+                Err(e) => Err(e),
+            },
         }
     })();
     if result.is_err() || matches!(mode, SaveMode::Create) {

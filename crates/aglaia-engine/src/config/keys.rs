@@ -380,7 +380,8 @@ impl Keymap {
             {
                 let key = std::iter::once(default.to_owned())
                     .chain(('A'..='Z').map(|c| format!(", {c}")))
-                    .find(|s| map.conflict(cmd, s).is_none())?;
+                    .find(|s| map.conflict(cmd, s).is_none())
+                    .unwrap_or_default();
                 map.0.iter_mut().find(|row| row.command == cmd)?.chord = key;
             }
         }

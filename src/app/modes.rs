@@ -131,7 +131,7 @@ impl App {
         }
         match event.code {
             Code::KeyA => {
-                if let Err(error) = self.drawing_editor().session.commit_transform() {
+                if let Err(error) = self.drawing_editor().commit_transform() {
                     self.notice = error.into();
                 }
                 true

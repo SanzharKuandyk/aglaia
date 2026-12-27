@@ -1488,3 +1488,44 @@ fn lasso_fill_mode_paints_and_cuts_through_toolbar_and_canvas() {
         Some([0, 0, 0, 0])
     );
 }
+
+#[test]
+fn cursor_updates_from_move_to_hidden_brush_across_focus_switch() {
+    use xilem::kurbo::Size;
+
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    let mut app = App::new();
+    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1920, 1200), 1.5, runtime);
+    pump(&mut root, &mut app, true);
+    let area = bounds(find_named(root.get_subwindow_root(0), "Drawing surface").unwrap());
+    let center = area.center();
+    let doc_center = app
+        .editor
+        .canvas
+        .document_point(center - area.origin().to_vec2());
+
+    app.editor.session.tool = Tool::Select;
+    app.editor.session.selection = Some(
+        Rect::from_center_size(doc_center, Size::new(200., 200.))
+            .intersect(app.editor.session.document.paint_bounds())
+            .into(),
+    );
+    pump(&mut root, &mut app, true);
+
+    // Hovering inside the selection shows the Move cursor.
+    replay::hover(&mut root, (center.to_vec2() * 1.5).to_point());
+    assert_eq!(pump(&mut root, &mut app, false), 0);
+    assert_eq!(root.cursor_icon(), Some(CursorIcon::Move));
+
+    // Lose focus, switch to Brush, regain focus, and hover back on the canvas:
+    // cursor must never stay stuck on Move and must hide for the brush ring.
+    root.handle_text_event(TextEvent::WindowFocusChange(false));
+    pump(&mut root, &mut app, true);
+    app.dispatch(Command::Brush);
+    pump(&mut root, &mut app, true);
+    root.handle_text_event(TextEvent::WindowFocusChange(true));
+    pump(&mut root, &mut app, true);
+    replay::hover(&mut root, (center.to_vec2() * 1.5).to_point());
+    pump(&mut root, &mut app, false);
+    assert_eq!(root.cursor_icon(), None);
+}

@@ -2,7 +2,7 @@
 //! clipping groups and signed tile addressing. Allocate scratch once per job.
 use xilem::kurbo::Point;
 
-use super::{EDGE, Layer, LayerContent, TileKey, layer_visible, vector_row};
+use super::{EDGE, Layer, LayerContent, TileKey, clip_group_end, layer_visible, vector_row};
 
 pub(crate) struct Scanline {
     composite: Vec<[u8; 4]>,
@@ -36,10 +36,7 @@ impl Scanline {
                 index += 1;
                 continue;
             }
-            let mut end = index + 1;
-            while end < layers.len() && layers[end].clipped && !layers[end].is_folder() {
-                end += 1;
-            }
+            let end = clip_group_end(layers, index);
             let children = &layers[index + 1..end];
             index = end;
             if !layer_visible(layers, base) || base.opacity == 0 {

@@ -65,7 +65,8 @@ impl Scrubber {
 
     fn begin_edit(&mut self, ctx: &mut EventCtx<'_>) {
         self.drag = None;
-        let digits = self.value.to_string();
+        let display = i64::from(self.value) + i64::from(self.scale.offset);
+        let digits = display.to_string();
         self.entry = Some(digits.clone());
         ctx.set_stashed(&mut self.input, false);
         ctx.mutate_child_later(&mut self.input, move |mut input| {
@@ -81,7 +82,9 @@ impl Scrubber {
         if !commit {
             return None;
         }
-        let next = self.scale.quantize(f64::from(digits.parse::<u32>().ok()?));
+        let entered = digits.parse::<i64>().ok()?;
+        let raw = entered - i64::from(self.scale.offset);
+        let next = self.scale.quantize(raw as f64);
         (next != self.value || self.scale.automatic).then_some(next)
     }
 
@@ -215,9 +218,21 @@ impl Widget for Scrubber {
                 let Some(previous) = &mut self.entry else {
                     return;
                 };
-                if text.bytes().all(|b| b.is_ascii_digit())
-                    && text.len() <= self.scale.max.to_string().len()
-                {
+                let allow_sign = self.scale.offset < 0;
+                let max_len = (i64::from(self.scale.min) + i64::from(self.scale.offset))
+                    .to_string()
+                    .len()
+                    .max(
+                        (i64::from(self.scale.max) + i64::from(self.scale.offset))
+                            .to_string()
+                            .len(),
+                    );
+                let digits = if allow_sign {
+                    text.strip_prefix('-').unwrap_or(text)
+                } else {
+                    text.as_str()
+                };
+                if digits.bytes().all(|b| b.is_ascii_digit()) && text.len() <= max_len {
                     previous.clone_from(text);
                 } else {
                     let restore = previous.clone();

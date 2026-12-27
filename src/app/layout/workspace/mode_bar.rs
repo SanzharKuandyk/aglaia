@@ -148,7 +148,7 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
             ),
             hinted(
                 action("Apply", if compact { "" } else { "A" }, true, |a| {
-                    if let Err(error) = a.drawing_editor().session.commit_transform() {
+                    if let Err(error) = a.drawing_editor().commit_transform() {
                         a.notice = error.into();
                     }
                 }),

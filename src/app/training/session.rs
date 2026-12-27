@@ -352,12 +352,13 @@ impl DrillSession {
     }
 
     pub(crate) fn next_round(&mut self) -> RoundAdvance {
-        self.completed_rounds = self.completed_rounds.saturating_add(1);
         if let Some(total) = self.sprint_total
             && self.round >= u16::from(total)
         {
+            self.completed_rounds = self.completed_rounds.max(self.round).min(u16::from(total));
             return RoundAdvance::SprintComplete;
         }
+        self.completed_rounds = self.completed_rounds.saturating_add(1);
         self.round = self.round.saturating_add(1);
         RoundAdvance::NextRound
     }

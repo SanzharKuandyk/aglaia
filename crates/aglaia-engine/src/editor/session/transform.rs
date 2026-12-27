@@ -73,6 +73,20 @@ impl FloatingSelection {
             && (self.scale_y - 1.).abs() < 1e-6
             && self.image.placement == self.original
     }
+
+    /// Exact integer top-left destination pixel when the transform is a pure
+    /// translation (with optional horizontal/vertical flip) and no scaling or
+    /// rotation. Snapping pure moves to whole pixels keeps line art bit-exact.
+    pub fn integer_origin(&self) -> Option<(i32, i32)> {
+        if self.image.placement.angle.abs() >= 1e-6
+            || (self.scale_x - 1.).abs() >= 1e-6
+            || (self.scale_y - 1.).abs() >= 1e-6
+        {
+            return None;
+        }
+        let origin = self.image.placement.center - self.image.rect().center().to_vec2();
+        Some((origin.x.round() as i32, origin.y.round() as i32))
+    }
 }
 
 impl Session {
@@ -92,6 +106,9 @@ impl Session {
         }
         if self.liquify.is_some() {
             self.cancel_liquify();
+        }
+        if self.finish.is_some() {
+            self.cancel_finish();
         }
         if self.drawing() {
             return Err("Finish the current stroke first");
@@ -280,13 +297,26 @@ impl Session {
             self.selection = floating.original_selection;
             return Ok(());
         }
+        let paint_bounds = self.document.paint_bounds();
+        let integer_origin = floating.integer_origin();
         let transform = floating.transform();
         let inverse = transform.inverse();
-        let paint_bounds = self.document.paint_bounds();
-        let dest_bounds = transform
-            .transform_rect_bbox(floating.image.rect())
-            .expand()
-            .intersect(paint_bounds);
+        let filter_x = (1. / floating.scale_x.abs()).clamp(1., 16.);
+        let filter_y = (1. / floating.scale_y.abs()).clamp(1., 16.);
+        let dest_bounds = if let Some((ox, oy)) = integer_origin {
+            Rect::new(
+                f64::from(ox),
+                f64::from(oy),
+                f64::from(ox) + f64::from(floating.image.data.width),
+                f64::from(oy) + f64::from(floating.image.data.height),
+            )
+            .intersect(paint_bounds)
+        } else {
+            transform
+                .transform_rect_bbox(floating.image.rect())
+                .expand()
+                .intersect(paint_bounds)
+        };
         let mut before = floating.cut_before;
         let mut tile_count = self.document.tile_count();
         let mut full = false;
@@ -295,6 +325,9 @@ impl Session {
             let (min, _) = TileKey::address(dest_bounds.x0 as i32, dest_bounds.y0 as i32);
             let (max, _) = TileKey::address(dest_bounds.x1 as i32 - 1, dest_bounds.y1 as i32 - 1);
             let layer = self.document.layer_mut(floating.layer);
+            let src_bytes = floating.image.data.data.as_ref();
+            let src_w = floating.image.data.width as i32;
+            let src_h = floating.image.data.height as i32;
             'tiles: for ty in min.y..=max.y {
                 for tx in min.x..=max.x {
                     let key = TileKey { x: tx, y: ty };
@@ -308,16 +341,49 @@ impl Session {
                     for y in overlap.y0 as i32..overlap.y1 as i32 {
                         let (_, start) = TileKey::address(overlap.x0 as i32, y);
                         let span = &mut next.edit()[start..start + overlap.width() as usize * 4];
-                        for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                            let x = overlap.x0 as i32 + i as i32;
-                            let sample = floating
-                                .image
-                                .sample(inverse * Point::new(x as f64 + 0.5, y as f64 + 0.5));
-                            if sample[3] == 0 {
-                                continue;
+                        if let Some((ox, oy)) = integer_origin {
+                            let local_y = y - oy;
+                            let sy = if floating.flip_y {
+                                src_h - 1 - local_y
+                            } else {
+                                local_y
+                            };
+                            let row_start = sy as usize * src_w as usize * 4;
+                            for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                                let local_x = overlap.x0 as i32 + i as i32 - ox;
+                                let sx = if floating.flip_x {
+                                    src_w - 1 - local_x
+                                } else {
+                                    local_x
+                                };
+                                let idx = row_start + sx as usize * 4;
+                                let sample = [
+                                    src_bytes[idx],
+                                    src_bytes[idx + 1],
+                                    src_bytes[idx + 2],
+                                    src_bytes[idx + 3],
+                                ];
+                                if sample[3] == 0 {
+                                    continue;
+                                }
+                                *dst = over(sample, *dst);
+                                touched = true;
                             }
-                            *dst = over(sample, *dst);
-                            touched = true;
+                        } else {
+                            for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                                let x = overlap.x0 as i32 + i as i32;
+                                let sample = sample_bicubic(
+                                    &floating.image.data,
+                                    inverse * Point::new(x as f64 + 0.5, y as f64 + 0.5),
+                                    filter_x,
+                                    filter_y,
+                                );
+                                if sample[3] == 0 {
+                                    continue;
+                                }
+                                *dst = over(sample, *dst);
+                                touched = true;
+                            }
                         }
                     }
                     if !touched {
@@ -358,6 +424,88 @@ impl Session {
         }
         Ok(())
     }
+}
+
+fn catmull_rom(t: f64) -> f64 {
+    let x = t.abs();
+    if x < 1. {
+        (1.5 * x - 2.5) * x * x + 1.
+    } else if x < 2. {
+        ((-0.5 * x + 2.5) * x - 4.) * x + 2.
+    } else {
+        0.
+    }
+}
+
+/// Premultiplied Catmull-Rom resampler with area-scaled support for downscaling
+/// so rotated or resized line art keeps crisp peak opacity and edge detail.
+fn sample_bicubic(image: &ImageData, point: Point, filter_x: f64, filter_y: f64) -> [u8; 4] {
+    let w = image.width as i32;
+    let h = image.height as i32;
+    if point.x < 0. || point.x >= f64::from(w) || point.y < 0. || point.y >= f64::from(h) {
+        return [0; 4];
+    }
+
+    let rx = 2. * filter_x;
+    let ry = 2. * filter_y;
+    let cx = point.x - 0.5;
+    let cy = point.y - 0.5;
+    let x0 = (cx - rx).floor() as i32;
+    let x1 = (cx + rx).ceil() as i32;
+    let y0 = (cy - ry).floor() as i32;
+    let y1 = (cy + ry).ceil() as i32;
+
+    let bytes = image.data.as_ref();
+    let stride = image.width as usize * 4;
+    let inv_fx = 1. / filter_x;
+    let inv_fy = 1. / filter_y;
+
+    let mut total_w = 0.;
+    let mut alpha = 0.;
+    let mut rgb = [0.; 3];
+
+    for sy in y0..=y1 {
+        let wy = catmull_rom((f64::from(sy) - cy) * inv_fy);
+        if wy == 0. {
+            continue;
+        }
+        let clamped_y = sy.clamp(0, h - 1) as usize;
+        let row = clamped_y * stride;
+        for sx in x0..=x1 {
+            let wx = catmull_rom((f64::from(sx) - cx) * inv_fx);
+            if wx == 0. {
+                continue;
+            }
+            let w_tap = wx * wy;
+            total_w += w_tap;
+            let clamped_x = sx.clamp(0, w - 1) as usize;
+            let idx = row + clamped_x * 4;
+            let a = f64::from(bytes[idx + 3]);
+            if a == 0. {
+                continue;
+            }
+            let wa = w_tap * a;
+            alpha += wa;
+            rgb[0] += wa * f64::from(bytes[idx]);
+            rgb[1] += wa * f64::from(bytes[idx + 1]);
+            rgb[2] += wa * f64::from(bytes[idx + 2]);
+        }
+    }
+
+    if total_w.abs() < 1e-9 {
+        return [0; 4];
+    }
+    let a_out = (alpha / total_w).clamp(0., 255.);
+    if a_out < 0.5 {
+        return [0; 4];
+    }
+    let max_premul = a_out * 255.;
+    let inv_a = 1. / a_out;
+    let [r, g, b] = rgb.map(|c| {
+        let premul = (c / total_w).clamp(0., max_premul);
+        (premul * inv_a).round().clamp(0., 255.) as u8
+    });
+    [r, g, b, a_out.round() as u8]
 }
 
 #[cfg(test)]
@@ -462,5 +610,69 @@ mod tests {
         assert_eq!(s.current_layer().pixel(8, 10), Some(red));
         assert_eq!(s.current_layer().pixel(15, 10), Some(blue));
         assert_eq!(s.current_layer().pixel(11, 9).unwrap_or_default(), [0; 4]);
+    }
+
+    #[test]
+    fn pure_move_with_fractional_offset_preserves_exact_line_art_pixels() {
+        let mut s = Session::new(Document::new("CrispLine".into(), 64, 64).unwrap());
+        let id = s.active();
+        let ink = [12, 16, 22, 255];
+        let mut tile = Tile::default();
+        for x in 10..26 {
+            let (_, off) = TileKey::address(x, 20);
+            tile.edit()[off..off + 4].copy_from_slice(&ink);
+        }
+        s.document
+            .layer_mut(id)
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+
+        s.selection = Some(Rect::new(10., 20., 26., 21.).into());
+        s.begin_transform().unwrap();
+        // Fractional drag delta must snap cleanly to whole pixels with zero blur.
+        s.floating_mut().unwrap().image.placement.center += Vec2::new(11.43, -4.57);
+        s.commit_transform().unwrap();
+
+        for x in 21..37 {
+            assert_eq!(s.current_layer().pixel(x, 15), Some(ink));
+            assert_eq!(s.current_layer().pixel(x, 14).unwrap_or_default()[3], 0);
+            assert_eq!(s.current_layer().pixel(x, 16).unwrap_or_default()[3], 0);
+        }
+    }
+
+    #[test]
+    fn rotated_and_downscaled_line_preserves_peak_opacity() {
+        let mut s = Session::new(Document::new("ScaleLine".into(), 96, 96).unwrap());
+        let id = s.active();
+        let ink = [10, 12, 18, 255];
+        let mut tile = Tile::default();
+        for y in 20..23 {
+            for x in 16..64 {
+                let (_, off) = TileKey::address(x, y);
+                tile.edit()[off..off + 4].copy_from_slice(&ink);
+            }
+        }
+        s.document
+            .layer_mut(id)
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+
+        s.selection = Some(Rect::new(16., 20., 64., 23.).into());
+        s.begin_transform().unwrap();
+        let floating = s.floating_mut().unwrap();
+        floating.image.placement.angle = 0.3;
+        floating.scale_x = 0.5;
+        floating.scale_y = 0.5;
+        s.commit_transform().unwrap();
+
+        let max_alpha = (0..96)
+            .flat_map(|y| (0..96).map(move |x| (x, y)))
+            .filter_map(|(x, y)| s.current_layer().pixel(x, y).map(|p| p[3]))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_alpha >= 200,
+            "downscaled rotated line lost too much opacity: {max_alpha}"
+        );
     }
 }

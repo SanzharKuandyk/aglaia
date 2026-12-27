@@ -116,8 +116,10 @@ impl Stroke {
                 let Some(tile) = layer.raster_mut().get_mut(&key) else {
                     continue;
                 };
+                let Some(coverage) = self.coverage.get_mut(&key) else {
+                    continue;
+                };
                 let pixels = tile.edit();
-                let coverage = &self.coverage[&key];
                 let old_mix_tile = self.dual_mix.get(&key);
                 for y in rect.y0 as i32..rect.y1 as i32 {
                     for x in rect.x0 as i32..rect.x1 as i32 {
@@ -134,6 +136,7 @@ impl Stroke {
                         if a >= old && !mix_changed {
                             continue;
                         }
+                        coverage[index / 4] = a;
                         let dst = original.as_ref().map_or([0; 4], |t| t.pixel(index));
                         let color = if a == 0 {
                             dst

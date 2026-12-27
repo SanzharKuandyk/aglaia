@@ -217,15 +217,16 @@ impl Camera {
     }
 
     /// Transform a world point into camera space (camera at origin looking down `-Z`).
+    /// Positive `pitch` elevates the camera above the horizon looking downward.
     pub(crate) fn to_camera(self, p: Vec3) -> Vec3 {
-        let rot = Mat3::rot_z(-self.roll).mul_mat(Mat3::rot_x(-self.pitch));
+        let rot = Mat3::rot_z(-self.roll).mul_mat(Mat3::rot_x(self.pitch));
         let rotated = rot.mul_vec(p);
         Vec3::new(rotated.x, rotated.y, rotated.z - self.distance)
     }
 
     /// Camera eye position in world coordinates.
     pub(crate) fn eye_world(&self) -> Vec3 {
-        let inv = Mat3::rot_x(self.pitch).mul_mat(Mat3::rot_z(self.roll));
+        let inv = Mat3::rot_x(-self.pitch).mul_mat(Mat3::rot_z(self.roll));
         inv.mul_vec(Vec3::new(0.0, 0.0, self.distance))
     }
 
@@ -252,7 +253,7 @@ impl Camera {
         if self.fov_rad <= 0.02 {
             return None;
         }
-        let rot = Mat3::rot_z(-self.roll).mul_mat(Mat3::rot_x(-self.pitch));
+        let rot = Mat3::rot_z(-self.roll).mul_mat(Mat3::rot_x(self.pitch));
         let mut d = rot.mul_vec(dir.normalized());
         if d.z > 0.0 {
             d = -d;
@@ -642,5 +643,16 @@ mod tests {
         assert!(hit.x < 0.0);
         assert!(hit.z < 0.0);
         assert!(hit.y.abs() < 1e-9);
+    }
+
+    #[test]
+    fn positive_camera_pitch_elevates_eye_above_horizon_looking_down() {
+        let cam = Camera::new(5.4, 0.56).with_pitch(0.28);
+        let eye = cam.eye_world();
+        assert!(
+            eye.y > 1.0,
+            "positive pitch must place eye above origin: {eye:?}"
+        );
+        assert!(cam.to_camera(eye).len() < 1e-9);
     }
 }

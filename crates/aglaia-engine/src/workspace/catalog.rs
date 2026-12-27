@@ -198,7 +198,14 @@ impl Catalog {
     }
 
     pub fn visit(&mut self, location: &Location, previous: Option<&Location>) {
-        if location.template() || matches!(location, Location::Disk(_)) {
+        if location.template() {
+            if let Some(previous) = previous {
+                self.entries
+                    .retain(|entry| !entry.location.same_file(previous));
+            }
+            return;
+        }
+        if matches!(location, Location::Disk(_)) {
             return;
         }
         if let Location::Named {

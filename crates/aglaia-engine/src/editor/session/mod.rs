@@ -161,6 +161,28 @@ impl Session {
         self.stroke.is_some()
     }
 
+    pub fn has_draft(&self) -> bool {
+        self.floating.is_some() || self.finish.is_some() || self.liquify.is_some()
+    }
+
+    pub fn has_unsaved_draft(&self) -> bool {
+        self.floating.as_ref().is_some_and(|f| !f.unchanged())
+            || self.finish.as_ref().is_some_and(|f| !f.is_neutral())
+            || self.liquify.as_ref().is_some_and(|l| l.is_modified())
+    }
+
+    pub fn cancel_drafts(&mut self) {
+        self.cancel_liquify();
+        self.cancel_finish();
+        self.cancel_transform();
+    }
+
+    pub fn commit_drafts(&mut self) -> Result<(), &'static str> {
+        self.commit_liquify();
+        self.commit_finish();
+        self.commit_transform()
+    }
+
     pub fn begin(&mut self, at: Point) -> Result<(), &'static str> {
         self.begin_pressure(at, 1.)
     }
@@ -182,6 +204,9 @@ impl Session {
         let at = sample.position;
         if self.drawing() || !self.contains(at) {
             return Ok(());
+        }
+        if self.has_draft() {
+            return Err("Apply or cancel the active adjustment first");
         }
         self.view_scale = view_scale;
         let mut brush = self.brush;
@@ -258,6 +283,9 @@ impl Session {
         start: Point,
         end: Point,
     ) -> Result<(), &'static str> {
+        if self.has_draft() {
+            return Err("Apply or cancel the active adjustment first");
+        }
         self.require_editable()?;
         if self.drawing() {
             return Err("Finish the current stroke first");
@@ -511,6 +539,7 @@ impl Session {
                 self.document.height,
             );
         if frame_changed || resolution != self.document.resolution {
+            self.commit_drafts()?;
             self.apply(
                 "Canvas size",
                 Change::Frame(frame, width, height, resolution),

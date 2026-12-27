@@ -194,7 +194,9 @@ fn encode_drawable_layer(doc: &Document, index: usize) -> EncodedLayer {
         }
     }
 
-    let opacity = ((u16::from(layer.opacity) * 255 + 50) / 100) as u8;
+    // Folders are organizational containers whose opacity is not multiplied onto
+    // children in Aglaia; export full group opacity so external editors match.
+    let opacity = 255;
     let clipping = u8::from(doc.is_clipped(index));
     let flags = u8::from(layer.alpha_locked) | (u8::from(!layer.visible) << 1);
 
@@ -277,7 +279,9 @@ fn folder_divider() -> EncodedLayer {
 }
 
 fn folder_header(layer: &Layer) -> EncodedLayer {
-    let opacity = ((u16::from(layer.opacity) * 255 + 50) / 100) as u8;
+    // Folders are organizational containers whose opacity is not multiplied onto
+    // children in Aglaia; export full group opacity so external editors match.
+    let opacity = 255;
     let flags = u8::from(!layer.visible) << 1;
     let section = if layer.folder_collapsed() {
         FOLDER_CLOSED
@@ -379,6 +383,7 @@ fn write_layer_record(layer: &EncodedLayer, out: &mut Vec<u8>) {
 
 fn collect_layers(doc: &Document) -> Vec<EncodedLayer> {
     let mut records = Vec::new();
+    let mut emitted_folders = std::collections::BTreeSet::new();
     let mut index = 0;
     while index < doc.layers.len() {
         let layer = &doc.layers[index];
@@ -391,17 +396,22 @@ fn collect_layers(doc: &Document) -> Vec<EncodedLayer> {
             }
             if index < doc.layers.len() && doc.layers[index].id == folder_id {
                 records.push(folder_header(&doc.layers[index]));
+                emitted_folders.insert(folder_id);
                 index += 1;
             } else {
                 // Fallback close if parent header was non-adjacent.
                 if let Some(folder) = doc.layer(folder_id) {
                     records.push(folder_header(folder));
+                    emitted_folders.insert(folder_id);
                 }
             }
         } else if layer.is_folder() {
-            // Empty folder: divider immediately followed by folder header.
-            records.push(folder_divider());
-            records.push(folder_header(layer));
+            if !emitted_folders.contains(&layer.id) {
+                // Empty folder: divider immediately followed by folder header.
+                records.push(folder_divider());
+                records.push(folder_header(layer));
+                emitted_folders.insert(layer.id);
+            }
             index += 1;
         } else {
             records.push(encode_drawable_layer(doc, index));

@@ -46,8 +46,17 @@ impl App {
         }
         if self.io.jobs.as_ref().is_some_and(|tx| tx.send(job).is_ok()) {
             self.io.pending = Some(command);
+            self.io.pending_target = Some(self.current_target());
         } else {
             self.notice = "Draft worker unavailable".into()
+        }
+    }
+
+    pub(super) fn current_target(&self) -> super::state::PendingTarget {
+        if self.is_practicing() {
+            super::state::PendingTarget::Practice(self.training.sheet_generation)
+        } else {
+            super::state::PendingTarget::Canvas(self.io.generation)
         }
     }
 
@@ -110,6 +119,7 @@ impl App {
     pub(super) fn receive(&mut self, reply: Reply) {
         self.mark_chrome_dirty();
         let saving_sheet = self.io.pending == Some(Command::Training);
+        let mut reply_target = None;
         if !matches!(
             reply,
             Reply::CatalogLoaded(_)
@@ -136,7 +146,8 @@ impl App {
                 | Reply::UpdateChecked { .. }
                 | Reply::UpdateDownloaded(_)
         ) {
-            self.io.pending = None
+            self.io.pending = None;
+            reply_target = self.io.pending_target.take();
         }
         match reply {
             Reply::Picked(purpose, result) => self.picked(purpose, result),
@@ -286,6 +297,9 @@ impl App {
                 }
             }
             Reply::Pasted(result) => {
+                if reply_target.is_some_and(|t| t != self.current_target()) {
+                    return;
+                }
                 let editor = self.drawing_editor();
                 editor.clear_image_focus();
                 self.notice = match result
@@ -296,6 +310,9 @@ impl App {
                 };
             }
             Reply::Rasterized(result) => {
+                if reply_target.is_some_and(|t| t != self.current_target()) {
+                    return;
+                }
                 let editor = self.drawing_editor();
                 editor.clear_image_focus();
                 if let Err(error) = result.and_then(|tiles| editor.session.install_raster(tiles)) {
@@ -313,22 +330,27 @@ impl App {
                 }
                 Err(msg) => self.notice = msg,
             },
-            Reply::Filled(result) => match result {
-                Ok(fill) => {
-                    let practice = self.is_practicing();
-                    let editor = self.drawing_editor();
-                    let before = editor.session.revision();
-                    editor.session.install_fill(fill);
-                    if editor.session.revision() != before {
-                        if practice && let Some(p) = self.training.practice.as_mut() {
-                            p.marks = p.marks.saturating_add(1);
-                        }
-                        self.count_mark(practice)
-                    }
-                    self.notice.clear()
+            Reply::Filled(result) => {
+                if reply_target.is_some_and(|t| t != self.current_target()) {
+                    return;
                 }
-                Err(msg) => self.notice = msg.into(),
-            },
+                match result {
+                    Ok(fill) => {
+                        let practice = self.is_practicing();
+                        let editor = self.drawing_editor();
+                        let before = editor.session.revision();
+                        editor.session.install_fill(fill);
+                        if editor.session.revision() != before {
+                            if practice && let Some(p) = self.training.practice.as_mut() {
+                                p.marks = p.marks.saturating_add(1);
+                            }
+                            self.count_mark(practice)
+                        }
+                        self.notice.clear()
+                    }
+                    Err(msg) => self.notice = msg.into(),
+                }
+            }
             Reply::KeysLoaded(data) => {
                 self.shortcuts.loading = false;
                 let profile = match data {
@@ -372,6 +394,9 @@ impl App {
                 }
             }
             Reply::Saved(revision, _, _) if saving_sheet => {
+                if reply_target.is_some_and(|t| t != self.current_target()) {
+                    return;
+                }
                 if let Some(p) = &mut self.training.practice {
                     p.saved = Some(revision);
                 }
@@ -384,6 +409,11 @@ impl App {
                 self.notice = "Template saved. The current project is unchanged.".into()
             }
             Reply::Saved(revision, location, preview) => {
+                if reply_target
+                    .is_some_and(|t| t != super::state::PendingTarget::Canvas(self.io.generation))
+                {
+                    return;
+                }
                 self.io.saved_revision = Some(revision);
                 if let Some(name) = location.title() {
                     self.editor.session.document.name = name.to_owned();
@@ -452,7 +482,10 @@ impl App {
                     self.submit(Request::Open(Location::Disk(path)));
                 }
             }
-            Intent::Close => self.close_with_tools(),
+            Intent::Close => {
+                self.drawing_editor().cancel();
+                self.close_with_tools();
+            }
             Intent::InstallUpdate => self.launch_staged_update(),
             Intent::Overwrite => self.save(SaveMode::Replace),
             Intent::PromotePractice => self.promote_practice_to_canvas(),

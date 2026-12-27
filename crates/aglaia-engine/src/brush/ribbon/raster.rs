@@ -86,7 +86,7 @@ pub(super) fn draw_link(
         Quality::Balanced => 10.,
         Quality::Fine => 5.,
     };
-    let resolution = resolution.max(brush.diameter as f64 * 0.25);
+    let resolution = resolution.max(brush.diameter as f64 * 0.25).min(48.);
     let chord = b.sample.position - a.sample.position;
     let chord_len = chord.hypot();
     let m0 = prev.map_or(chord, |p| {
@@ -186,17 +186,26 @@ impl Segment {
         if rect.area() == 0. {
             return;
         }
-        // Wide directional brushes up to TOOL_DIAMETER plus half-pixel rounding.
-        let mut row = [0u8; *TOOL_DIAMETER.end() as usize + 64];
-        if rect.width() as usize > row.len() {
-            return;
-        }
         let taper = fade_length(brush);
         let outer = tail_outer(r0.max(r1), finish, self.at, taper);
         let rect = Rect::from_points(a, b)
             .inflate(outer, outer)
             .expand()
             .intersect(rect);
+        if rect.area() == 0. {
+            return;
+        }
+        // Wide directional brushes up to TOOL_DIAMETER plus step span; fall back to
+        // a heap buffer if a curved wide segment ever exceeds the stack scratch width.
+        let width = rect.width() as usize;
+        let mut stack_row = [0u8; *TOOL_DIAMETER.end() as usize + 64];
+        let mut heap_row;
+        let row: &mut [u8] = if width <= stack_row.len() {
+            &mut stack_row[..width]
+        } else {
+            heap_row = vec![0u8; width];
+            &mut heap_row
+        };
         let softness = 1. - brush.hardness as f64 / 100.;
         let gain = self.opacity * brush.opacity as f64 * 2.55;
         let grain_scale = f64::from(brush.grain) / 100.;
@@ -218,7 +227,7 @@ impl Segment {
         let start_profile = profile(0.);
         let end_profile = profile(1.);
         for y in rect.y0 as i32..rect.y1 as i32 {
-            let span = &mut row[..rect.width() as usize];
+            let span = &mut row[..width];
             for (i, value) in span.iter_mut().enumerate() {
                 let x = rect.x0 as i32 + i as i32;
                 let delta = Point::new(x as f64 + 0.5, y as f64 + 0.5) - a;
@@ -264,7 +273,7 @@ pub(super) fn draw_link_dual(
         Quality::Balanced => 10.,
         Quality::Fine => 5.,
     };
-    let resolution = resolution.max(brush.diameter as f64 * 0.25);
+    let resolution = resolution.max(brush.diameter as f64 * 0.25).min(48.);
     let chord = b.sample.position - a.sample.position;
     let chord_len = chord.hypot();
     let m0 = prev.map_or(chord, |p| {
@@ -303,7 +312,8 @@ pub(super) fn draw_link_dual(
         (center, axis, radius, pressure)
     };
     let mut start = envelope(0.);
-    let mut row = [(0u8, 0u8); *TOOL_DIAMETER.end() as usize + 64];
+    let mut stack_row = [(0u8, 0u8); *TOOL_DIAMETER.end() as usize + 64];
+    let mut heap_row: Vec<(u8, u8)> = Vec::new();
     let softness = 1. - brush.hardness as f64 / 100.;
     let gain = brush.opacity as f64 * 2.55;
     let taper = fade_length(brush);
@@ -319,7 +329,7 @@ pub(super) fn draw_link_dual(
             .inflate(outer, outer)
             .expand()
             .intersect(bounds);
-        if rect.area() > 0. && (rect.width() as usize) <= row.len() {
+        if rect.area() > 0. {
             let seg_at = a.length + span * (step - 1) as f64 / steps as f64;
             let seg_len = span / steps as f64;
             let outer = tail_outer(r0.max(r1), finish, seg_at, taper);
@@ -331,6 +341,15 @@ pub(super) fn draw_link_dual(
                 start = end;
                 continue;
             }
+            let width = rect.width() as usize;
+            let row: &mut [(u8, u8)] = if width <= stack_row.len() {
+                &mut stack_row[..width]
+            } else {
+                if heap_row.len() < width {
+                    heap_row.resize(width, (0, 0));
+                }
+                &mut heap_row[..width]
+            };
             let grain_scale = f64::from(brush.grain) / 100.;
             let op0 = brush.opacity_factor(pr0).clamp(0.05, 1.);
             let op1 = brush.opacity_factor(pr1).clamp(0.05, 1.);

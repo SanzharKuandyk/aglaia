@@ -97,7 +97,7 @@ impl Session {
         if !layer.is_raster() {
             return Err("Choose a raster layer for color and finish adjustments");
         }
-        if !layer.visible {
+        if !self.document.is_layer_visible(layer) {
             return Err("Show the selected layer before adjusting");
         }
         self.finish = Some(FinishDraft {
@@ -231,6 +231,9 @@ impl Session {
                     paint_bounds,
                     draft.blur_radius,
                     available,
+                    self.document
+                        .layer(draft.layer)
+                        .is_some_and(|l| l.alpha_locked),
                 ),
             }
         };

@@ -181,6 +181,9 @@ impl RowScratch {
 impl Session {
     /// Validate that the active layer can accept a Lasso Fill gesture before drag begins.
     pub fn validate_lasso_fill(&self, mode: LassoFillMode) -> Result<(), &'static str> {
+        if self.has_draft() {
+            return Err("Apply or cancel the active adjustment first");
+        }
         let layer = self.current_layer();
         if !layer.is_raster() {
             return Err("Choose a raster layer for lasso fill");
@@ -346,11 +349,15 @@ impl Session {
         patch.retain(|key, tile_opt| {
             let tile = tile_opt.as_mut().expect("lasso fill tile exists");
             tile.compact();
-            let unchanged = layer.raster().get(key) == Some(&*tile);
-            if !unchanged && tile.is_blank() {
+            let prev = layer.raster().get(key);
+            if tile.is_blank() {
+                if prev.is_none() {
+                    return false;
+                }
                 *tile_opt = None;
+                return true;
             }
-            !unchanged
+            prev != Some(&*tile)
         });
 
         if !patch.is_empty() {

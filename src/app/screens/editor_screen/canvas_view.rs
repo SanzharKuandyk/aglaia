@@ -278,12 +278,20 @@ impl CanvasView {
                                         false,
                                     )
                                 };
-                            let brush = ImageBrush::new(floating.image.data.clone())
-                                .with_quality(ImageQuality::Medium);
-                            painter.draw_image(
-                                &brush,
-                                transform * floating.preview_transform(placement, scale_x, scale_y),
+                            let preview_xf =
+                                transform * floating.preview_transform(placement, scale_x, scale_y);
+                            let coeffs = preview_xf.as_coeffs();
+                            let zoom = preview_xf.determinant().abs().sqrt() * ctx.scale_factor();
+                            let rotated = coeffs[1].abs() > 1e-5 || coeffs[2].abs() > 1e-5;
+                            let crisp = !rotated && (zoom >= 3. || (zoom - 1.).abs() < 1e-3);
+                            let brush = ImageBrush::new(floating.image.data.clone()).with_quality(
+                                if crisp {
+                                    ImageQuality::Low
+                                } else {
+                                    ImageQuality::Medium
+                                },
                             );
+                            painter.draw_image(&brush, preview_xf);
                             if let Some(outline) = floating
                                 .original_selection()
                                 .and_then(|selection| selection.polygon())

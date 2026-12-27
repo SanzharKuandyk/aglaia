@@ -91,9 +91,16 @@ impl Stamp {
         let roundness = (f64::from(brush.roundness) / 100.).clamp(0.15, 1.);
         let oriented = matches!(brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge);
         let scale_x = if oriented { axes.x } else { axes.x * roundness };
+        let scale_y = if oriented { 1. } else { axes.y };
         let isotropic_circle = !oriented && roundness == 1. && tilt_amount == 0.;
         let softness = (1. - f64::from(brush.hardness) / 100. + tilt_amount * TILT_SOFTNESS_BOOST)
             .clamp(0., 1.);
+        let wedge_reach = if brush.tip == Tip::Wedge {
+            (0.45 + 0.78 * softness).max(1.)
+        } else {
+            1.
+        };
+        let bound_r = radius * wedge_reach + 0.5;
         let scale = if brush.flow < 100 && !brush.is_wet() {
             f64::from(brush.flow) * 2.55
         } else {
@@ -116,14 +123,14 @@ impl Stamp {
             pressure,
             cos,
             sin,
-            outer_r: radius * axes.x + 0.5,
-            outer_r2: (radius + 0.5) * (radius + 0.5),
+            outer_r: radius * axes.x.max(wedge_reach) + 0.5,
+            outer_r2: bound_r * bound_r,
             inv_r2: (radius * radius).max(1e-9).recip(),
             roundness,
             softness,
             inv_soft_denom: (1. + radius * softness).recip(),
             inv_ex: scale_x.recip(),
-            inv_ey: axes.y.recip(),
+            inv_ey: scale_y.recip(),
             isotropic_circle,
             gain,
             grain_scale: f64::from(brush.grain) / 100.,

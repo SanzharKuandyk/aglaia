@@ -480,24 +480,30 @@ fn draw_lit_sphere<S: PaintSink + ?Sized>(
                     .draw();
             }
         }
-        // Crisp terminator curve in accent color.
-        let mut term = Vec::new();
+        // Crisp terminator curve in accent color, split into contiguous
+        // camera-facing segments so hidden arcs never bridge across the sphere.
+        let eye = cam.eye_world();
+        let accent = ctx.colors.accent.with_alpha(alpha * 0.9);
+        let term_stroke = round_stroke(lw * 1.1);
+        let mut segment = Vec::new();
         for i in 0..=48 {
             let a = (i as f64 / 48.0) * TAU;
             let n = u * a.cos() + v * a.sin();
-            if n.z >= -0.02
-                && let Some(pt) = cam.project(center + n * radius, ctx.rect, scale)
+            let world = center + n * radius;
+            let view = (eye - world).normalized();
+            if n.dot(view) >= -0.02
+                && let Some(pt) = cam.project(world, ctx.rect, scale)
             {
-                term.push(pt);
+                segment.push(pt);
+            } else if segment.len() >= 2 {
+                p.stroke(open_poly(&segment), &term_stroke, accent).draw();
+                segment.clear();
+            } else {
+                segment.clear();
             }
         }
-        if term.len() >= 2 {
-            p.stroke(
-                open_poly(&term),
-                &round_stroke(lw * 1.1),
-                ctx.colors.accent.with_alpha(alpha * 0.9),
-            )
-            .draw();
+        if segment.len() >= 2 {
+            p.stroke(open_poly(&segment), &term_stroke, accent).draw();
         }
     }
     p.stroke(Circle::new(c2, r2), &round_stroke(lw), ink).draw();

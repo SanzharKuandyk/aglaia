@@ -415,6 +415,7 @@ fn apply_substep(
 }
 
 fn resample_keys(doc: &mut Document, draft: &mut LiquifyDraft, keys: &[TileKey]) {
+    let paint_bounds = doc.paint_bounds();
     let mut tile_budget = doc.tile_count();
     for target in &draft.targets {
         let layer = doc.layer_mut(target.layer);
@@ -434,6 +435,11 @@ fn resample_keys(doc: &mut Document, draft: &mut LiquifyDraft, keys: &[TileKey])
                     let px = base_x + lx;
                     let idx = ((ly as usize) * (EDGE as usize) + (lx as usize)) * 4;
                     let orig_px = orig_tile.map_or([0; 4], |t| t.pixel(idx));
+                    if !paint_bounds.contains(Point::new(f64::from(px) + 0.5, f64::from(py) + 0.5))
+                    {
+                        dst_bytes[idx..idx + 4].copy_from_slice(&orig_px);
+                        continue;
+                    }
                     if let Some(sel) = &draft.selection
                         && !sel.contains(px, py)
                     {
@@ -454,7 +460,21 @@ fn resample_keys(doc: &mut Document, draft: &mut LiquifyDraft, keys: &[TileKey])
                         )
                     };
                     if target.alpha_locked {
-                        sampled[3] = orig_px[3];
+                        if sampled[3] == 0 {
+                            sampled = orig_px;
+                        } else if sampled[3] < 255 {
+                            let w = u32::from(sampled[3]);
+                            let inv = 255 - w;
+                            for c in 0..3 {
+                                sampled[c] = ((u32::from(sampled[c]) * w
+                                    + u32::from(orig_px[c]) * inv
+                                    + 127)
+                                    / 255) as u8;
+                            }
+                            sampled[3] = orig_px[3];
+                        } else {
+                            sampled[3] = orig_px[3];
+                        }
                     }
                     dst_bytes[idx..idx + 4].copy_from_slice(&sampled);
                 }

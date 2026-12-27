@@ -190,10 +190,17 @@ impl Default for LibraryForm {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PendingTarget {
+    Canvas(u64),
+    Practice(u64),
+}
+
 /// Background worker channel, in-flight job tracking and save/export state.
 pub(super) struct DocumentIo {
     pub jobs: Option<UnboundedSender<Request>>,
     pub pending: Option<Command>,
+    pub pending_target: Option<PendingTarget>,
     pub saved_revision: Option<u64>,
     pub target: Option<Location>,
     pub library: LibraryForm,
@@ -211,6 +218,7 @@ impl Default for DocumentIo {
         Self {
             jobs: None,
             pending: None,
+            pending_target: None,
             saved_revision: Some(0),
             target: None,
             library: LibraryForm::default(),

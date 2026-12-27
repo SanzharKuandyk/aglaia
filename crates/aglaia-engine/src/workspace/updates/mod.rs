@@ -117,7 +117,9 @@ fn safe_asset_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.contains('/')
         && !name.contains('\\')
+        && !name.contains(':')
         && !name.contains("..")
+        && !name.chars().any(char::is_control)
         && name.ends_with(INSTALLER_SUFFIX)
 }
 
@@ -178,6 +180,7 @@ fn select_release(payload: &str, current: Version) -> Result<UpdateCheck, String
 }
 
 fn parse_checksum(manifest: &str, asset_name: &str) -> Result<String, String> {
+    let manifest = manifest.strip_prefix('\u{FEFF}').unwrap_or(manifest);
     for line in manifest.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -236,8 +239,11 @@ pub fn download_and_verify(release: &ReleaseInfo) -> Result<StagedUpdate, String
     let dir = updates_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("Could not prepare updates folder: {e}"))?;
     let final_path = dir.join(&release.asset_name);
-    let part_path = dir.join(format!("{}.part", release.asset_name));
-    let _ = fs::remove_file(&part_path);
+    let part_path = dir.join(format!(
+        "{}.{}.part",
+        release.asset_name,
+        uuid::Uuid::new_v4()
+    ));
 
     let download_result = (|| -> Result<String, String> {
         let mut file = File::create(&part_path)
@@ -437,5 +443,13 @@ mod tests {
             )
             .is_err()
         );
+        // UTF-8 BOM on line 1 is stripped cleanly, and colons in asset names are rejected.
+        let bom_manifest = format!("\u{FEFF}{sum}  Aglaia-0.3.0-windows-x64-setup.exe\n");
+        assert_eq!(
+            parse_checksum(&bom_manifest, "Aglaia-0.3.0-windows-x64-setup.exe").unwrap(),
+            sum
+        );
+        assert!(!safe_asset_filename("D:Aglaia-0.3.0-windows-x64-setup.exe"));
+        assert!(!safe_asset_filename("foo:bar-windows-x64-setup.exe"));
     }
 }

@@ -244,7 +244,7 @@ fn curve_editor(app: &App, height: f64) -> impl WidgetView<App> + use<> {
                     }
                 })
                 .alt_text("Interactive pressure response curve"),
-                PointerAreaView::new(handle_curve_pointer),
+                PointerAreaView::new(handle_curve_pointer).secondary_click(),
             )),
         ))
         .height(height.px())

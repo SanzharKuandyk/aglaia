@@ -1,7 +1,7 @@
 use xilem::kurbo::{Point, Rect};
 
 use crate::{
-    document::{Tile, TileKey},
+    document::{Tile, TileKey, clip_group_end},
     editor::Selection,
 };
 
@@ -16,19 +16,41 @@ impl Session {
             return Err("Pick a layer inside the drawing area");
         }
         let (x, y) = (point.x.floor() as i32, point.y.floor() as i32);
-        let id = self
-            .document
-            .layers
-            .iter()
+        let layers = &self.document.layers;
+        let mut groups = Vec::new();
+        let mut index = 0;
+        while index < layers.len() {
+            if layers[index].is_folder() {
+                index += 1;
+                continue;
+            }
+            let end = clip_group_end(layers, index);
+            groups.push((index, end));
+            index = end;
+        }
+        let id = groups
+            .into_iter()
             .rev()
-            .find(|layer| {
-                !layer.is_folder()
-                    && self.document.is_layer_visible(layer)
-                    && layer.opacity > 0
-                    && layer.pixel(x, y).is_some_and(|pixel| pixel[3] > 0)
+            .find_map(|(base_idx, end)| {
+                let base = &layers[base_idx];
+                if !self.document.is_layer_visible(base)
+                    || base.opacity == 0
+                    || base.pixel(x, y).is_none_or(|pixel| pixel[3] == 0)
+                {
+                    return None;
+                }
+                layers[base_idx + 1..end]
+                    .iter()
+                    .rev()
+                    .find(|child| {
+                        self.document.is_layer_visible(child)
+                            && child.opacity > 0
+                            && child.pixel(x, y).is_some_and(|pixel| pixel[3] > 0)
+                    })
+                    .map(|child| child.id)
+                    .or(Some(base.id))
             })
-            .ok_or("No visible layer has paint here")?
-            .id;
+            .ok_or("No visible layer has paint here")?;
         self.select(id);
         Ok(())
     }

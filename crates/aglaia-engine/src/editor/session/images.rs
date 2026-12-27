@@ -14,6 +14,9 @@ impl Session {
         if self.drawing() {
             return Err("Finish the current stroke first");
         }
+        if self.has_draft() {
+            self.commit_drafts()?;
+        }
         if self.document.layers.len() >= MAX_LAYERS {
             return Err("Maximum layer limit reached");
         }
@@ -28,11 +31,24 @@ impl Session {
         if layer.tile_count() + self.document.tile_count() > MAX_TILES {
             return Err("Image exceeds the document memory limit");
         }
+        let current = self.current_layer();
+        let (index, parent) = if current.is_folder() {
+            (self.index(), Some(current.id))
+        } else {
+            (self.index() + 1, current.parent)
+        };
+        layer.parent = parent;
+        if let Some(folder_id) = parent
+            && let Some(folder) = self.document.layers.iter_mut().find(|l| l.id == folder_id)
+            && let LayerContent::Folder { collapsed } = &mut folder.content
+        {
+            *collapsed = false;
+        }
         self.next_id += 1;
         self.apply(
             "Paste image",
             Change::Layer {
-                index: self.index() + 1,
+                index,
                 detached: Some(layer),
                 previous: id,
             },
@@ -66,7 +82,9 @@ impl Session {
     pub fn prepare_rasterize(&self) -> Result<RasterJob, &'static str> {
         Ok(RasterJob {
             image: self.editable_image()?.clone(),
-            available: MAX_TILES - self.document.tile_count() + self.current_layer().tile_count(),
+            available: MAX_TILES
+                .saturating_sub(self.document.tile_count())
+                .saturating_add(self.current_layer().tile_count()),
         })
     }
 

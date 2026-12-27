@@ -131,6 +131,10 @@ impl PlacedMip {
         }
     }
 
+    pub fn block(&self) -> u32 {
+        self.block
+    }
+
     pub fn update(&mut self, source: &ImageData, sampling: Sampling) {
         if self.source_id != source.data.id() {
             *self = Self::new(source, sampling);
@@ -150,7 +154,12 @@ impl PlacedMip {
             } else if let Some((prev_block, prev_img)) = self
                 .levels
                 .iter()
-                .filter(|(b, _)| *b < block && block.is_multiple_of(*b))
+                .filter(|(b, _)| {
+                    *b < block
+                        && block.is_multiple_of(*b)
+                        && source.width.is_multiple_of(*b)
+                        && source.height.is_multiple_of(*b)
+                })
                 .max_by_key(|(b, _)| *b)
             {
                 reduce_image(prev_img, block / prev_block)

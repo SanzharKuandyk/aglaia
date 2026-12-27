@@ -104,8 +104,9 @@ impl RowPainter<'_> {
                     *tile_count += 1;
                 }
                 before.entry(key).or_insert_with(|| old.cloned());
-                let track_edge = brush.edge_pool > 0 && !is_blender;
-                let mask = track_edge.then(|| {
+                let track_coverage =
+                    (brush.edge_pool > 0 || brush.tip.directional()) && !is_blender;
+                let mask = track_coverage.then(|| {
                     let buf = coverage.entry(key).or_insert_with(|| pool.take());
                     &mut buf[start / 4..start / 4 + n]
                 });

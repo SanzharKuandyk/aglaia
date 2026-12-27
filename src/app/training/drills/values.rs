@@ -365,7 +365,7 @@ fn draw_blocks<S: PaintSink + ?Sized>(
     .draw();
 }
 
-fn inner_frame(rect: Rect) -> Rect {
+pub(crate) fn inner_frame(rect: Rect) -> Rect {
     let pad = (rect.width().min(rect.height()) * 0.08).max(4.0);
     let side = (rect.width() - pad * 2.0)
         .min(rect.height() - pad * 2.0)

@@ -54,16 +54,15 @@ impl App {
                 };
                 return;
             }
-            if self.active_editor().session.liquify_draft().is_none()
+            if !self.active_editor().session.has_draft()
                 && self.active_editor().tool() == Tool::Eraser
                 && self.active_editor().session.current_layer().alpha_locked
             {
                 self.notice = "Unlock transparency before erasing".into();
                 return;
             }
-            if self.active_editor().session.liquify_draft().is_none()
+            if !self.active_editor().session.has_draft()
                 && self.active_editor().tool() == Tool::Fill
-                && self.active_editor().session.floating().is_none()
                 && self.active_editor().session.fill_options.mode == FillMode::Bucket
             {
                 if self.io.pending.is_some() {
@@ -223,7 +222,7 @@ impl App {
                 && matches!(self.overlay, Overlay::None)
                 && self.drawing_editor().session.floating().is_some()
             {
-                if let Err(error) = self.drawing_editor().session.commit_transform() {
+                if let Err(error) = self.drawing_editor().commit_transform() {
                     self.notice = error.into();
                 }
                 return true;
@@ -243,7 +242,7 @@ impl App {
                 return true;
             }
             if self.drawing_editor().session.floating().is_some() {
-                if let Err(error) = self.drawing_editor().session.commit_transform() {
+                if let Err(error) = self.drawing_editor().commit_transform() {
                     self.notice = error.into();
                 }
                 return true;
@@ -265,7 +264,14 @@ impl App {
             {
                 return false;
             }
-            self.shortcuts.held = None;
+            if self.io.pending == Some(Command::Training)
+                && matches!(self.overlay, Overlay::SavePractice)
+            {
+                return false;
+            }
+            if self.shortcuts.held.take().is_some() {
+                self.drawing_editor().release();
+            }
             self.layer_ui.picking_layer = false;
             self.notice.clear();
             if let Overlay::Keys(keys) = &mut self.overlay

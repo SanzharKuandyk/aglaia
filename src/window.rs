@@ -11,12 +11,12 @@ use xilem::masonry::app::RenderRoot;
 use xilem::masonry::core::{
     ErasedAction, PointerEvent, TextEvent, WidgetId,
     keyboard::{Key as MasonryKey, NamedKey as MasonryNamedKey},
-    pointer::{PointerId, PointerInfo, PointerType},
+    pointer::{PointerInfo, PointerType},
 };
 use xilem::masonry::widgets::Passthrough;
 use xilem::winit::{
     application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, ElementState, StartCause, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, StartCause, TouchPhase, WindowEvent},
     event_loop::ActiveEventLoop,
     keyboard::{Key, ModifiersState, NamedKey},
     window::WindowId,
@@ -102,7 +102,8 @@ pub struct WindowHandler<D> {
     pub masonry: MasonryState,
     driver: RootDriver<D>,
     pub modifiers: ModifiersState,
-    mouse_buttons_down: u8,
+    window_focused: bool,
+    active_touches: Vec<u64>,
 }
 
 impl<D> WindowHandler<D> {
@@ -114,24 +115,24 @@ impl<D> WindowHandler<D> {
                 remapped_tab: false,
             },
             modifiers: ModifiersState::default(),
-            mouse_buttons_down: 0,
+            window_focused: true,
+            active_touches: Vec::new(),
         }
     }
 
-    /// Windows does not deliver `WM_*BUTTONUP` if a drag releases outside the
-    /// window without Win32 `SetCapture`, leaving Masonry's pointer capture
-    /// (and resize cursor like `<->`) stuck until focus changes. When the
-    /// cursor re-enters with no physical mouse button held, cancel stale
-    /// pointer capture immediately.
-    fn release_stale_mouse_capture(&mut self) {
-        if self.mouse_buttons_down == 0 || any_mouse_button_held() {
+    /// Windows does not deliver `WM_*BUTTONUP` or `WM_POINTERUP` if a drag
+    /// releases outside the window without Win32 `SetCapture`, leaving
+    /// Masonry's pointer capture (and Move/resize cursors) stuck until focus
+    /// changes. Cancel stale pointer capture whenever no mouse button or
+    /// touch/pen contact is physically active.
+    fn release_stale_capture(&mut self) {
+        if !self.active_touches.is_empty() || any_mouse_button_held() {
             return;
         }
-        self.mouse_buttons_down = 0;
         let cancel = PointerEvent::Cancel(PointerInfo {
-            pointer_id: Some(PointerId::PRIMARY),
+            pointer_id: None,
             persistent_device_id: None,
-            pointer_type: PointerType::Mouse,
+            pointer_type: PointerType::default(),
         });
         for root in self.masonry.roots() {
             if root.pointer_capture_target().is_some() {
@@ -140,6 +141,22 @@ impl<D> WindowHandler<D> {
         }
     }
 }
+
+#[cfg(windows)]
+fn clear_os_cursor() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetCursor;
+    // SAFETY: Passing NULL to SetCursor clears the current thread's hardware
+    // cursor without touching ShowCursor's global reference count. Needed on
+    // Windows because winit 0.30 ignores set_cursor_visible(false) when
+    // CursorFlags::IN_WINDOW is unset (e.g. stylus WM_POINTERUPDATE after a
+    // focus switch), which otherwise leaves the previous Move/Grab icon stuck.
+    unsafe {
+        SetCursor(0);
+    }
+}
+
+#[cfg(not(windows))]
+fn clear_os_cursor() {}
 
 #[cfg(windows)]
 fn any_mouse_button_held() -> bool {
@@ -163,22 +180,38 @@ fn any_mouse_button_held() -> bool {
 impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, mut event: WindowEvent) {
         self.driver.remapped_tab = false;
+        let sync_hidden_cursor = matches!(
+            event,
+            WindowEvent::Touch(_)
+                | WindowEvent::Focused(true)
+                | WindowEvent::CursorEntered { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+        );
         match &mut event {
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Focused(false) => {
+                self.window_focused = false;
                 self.modifiers = ModifiersState::empty();
-                self.mouse_buttons_down = 0;
+                self.active_touches.clear();
             }
-            WindowEvent::MouseInput { state, .. } => match state {
-                ElementState::Pressed => {
-                    self.mouse_buttons_down = self.mouse_buttons_down.saturating_add(1);
+            WindowEvent::Focused(true) => {
+                self.window_focused = true;
+                self.release_stale_capture();
+            }
+            WindowEvent::Touch(touch) => match touch.phase {
+                TouchPhase::Started => {
+                    if !self.active_touches.contains(&touch.id) {
+                        self.active_touches.push(touch.id);
+                    }
                 }
-                ElementState::Released => {
-                    self.mouse_buttons_down = self.mouse_buttons_down.saturating_sub(1);
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.active_touches.retain(|&id| id != touch.id);
                 }
+                TouchPhase::Moved => {}
             },
             WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
-                self.release_stale_mouse_capture();
+                self.release_stale_capture();
             }
             WindowEvent::KeyboardInput {
                 event: key,
@@ -222,6 +255,15 @@ impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
         }
         self.masonry
             .handle_window_event(el, id, event, &mut self.driver);
+        if self.window_focused
+            && sync_hidden_cursor
+            && self
+                .masonry
+                .roots()
+                .any(|root| root.cursor_icon().is_none())
+        {
+            clear_os_cursor();
+        }
         self.driver.remapped_tab = false;
     }
 

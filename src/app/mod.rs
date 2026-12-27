@@ -341,7 +341,7 @@ impl App {
                 ))
                 .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT))
                 .on_close(|app: &mut App| {
-                    app.drawing_editor().cancel();
+                    app.drawing_editor().session.cancel();
                     app.request(Intent::Close);
                 })
             }),
@@ -363,6 +363,7 @@ impl App {
 
     fn dirty(&self) -> bool {
         Some(self.editor.session.revision()) != self.io.saved_revision
+            || self.editor.session.has_unsaved_draft()
     }
 
     /// Record a color recently painted or sampled in the active project.

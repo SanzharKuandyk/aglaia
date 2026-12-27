@@ -12,7 +12,9 @@ use xilem::{
     peniko::{BlendMode, Compose, Mix},
 };
 
-use crate::document::{Blend, Document, EDGE, Layer, LayerId, Placement, Tile, TileKey};
+use crate::document::{
+    Blend, Document, EDGE, Layer, LayerId, Placement, Tile, TileKey, clip_group_end,
+};
 
 mod sampling;
 #[cfg(test)]
@@ -62,11 +64,7 @@ impl Images {
                 index += 1;
                 continue;
             }
-            let mut end = index + 1;
-            while end < doc.layers.len() && doc.layers[end].clipped && !doc.layers[end].is_folder()
-            {
-                end += 1;
-            }
+            let end = clip_group_end(&doc.layers, index);
             let children = &doc.layers[index + 1..end];
             index = end;
             if !doc.is_layer_visible(base) || base.opacity == 0 {
@@ -92,8 +90,8 @@ impl Images {
                 continue;
             }
 
-            // Isolate the base and its clipped stack once so base alpha masks
-            // every child before blending the group onto the backdrop.
+            // Isolate the base and its non-Add clipped children once so base
+            // alpha masks every child via SrcAtop without altering silhouette alpha.
             painter.push_group(GroupRef::new().with_composite(base_composite));
             let normal = Composite::new(Compose::SrcOver.into(), 1.);
             self.draw_layer(
@@ -107,45 +105,14 @@ impl Images {
                 sampling,
                 device_scale,
             );
+            let mut add_children = Vec::new();
             for child in children
                 .iter()
                 .filter(|c| doc.is_layer_visible(c) && c.opacity > 0)
             {
                 let child_blend = effective_blend(child, blend_preview);
                 if child_blend == Blend::Add {
-                    // Mask additive glow by base alpha so light never spills past the silhouette.
-                    painter.push_group(
-                        GroupRef::new().with_composite(Composite::new(Compose::Plus.into(), 1.)),
-                    );
-                    let child_normal =
-                        Composite::new(Compose::SrcOver.into(), f32::from(child.opacity) / 100.);
-                    self.draw_layer(
-                        painter,
-                        child,
-                        child_normal,
-                        preview,
-                        transform,
-                        clip,
-                        visible,
-                        sampling,
-                        device_scale,
-                    );
-                    painter.push_group(
-                        GroupRef::new().with_composite(Composite::new(Compose::DestIn.into(), 1.)),
-                    );
-                    self.draw_layer(
-                        painter,
-                        base,
-                        normal,
-                        preview,
-                        transform,
-                        clip,
-                        visible,
-                        sampling,
-                        device_scale,
-                    );
-                    painter.pop_group();
-                    painter.pop_group();
+                    add_children.push(child);
                 } else {
                     let child_composite =
                         layer_composite(child_blend, child.opacity, Compose::SrcAtop);
@@ -163,6 +130,46 @@ impl Images {
                 }
             }
             painter.pop_group();
+
+            // Composite clipped Add (Glow) layers onto the backdrop *after*
+            // the base group so semi-transparent base alpha is never inflated.
+            let base_alpha = f32::from(base.opacity) / 100.;
+            for child in add_children {
+                painter.push_group(
+                    GroupRef::new().with_composite(Composite::new(Compose::Plus.into(), 1.)),
+                );
+                let child_normal = Composite::new(
+                    Compose::SrcOver.into(),
+                    (f32::from(child.opacity) / 100.) * base_alpha,
+                );
+                self.draw_layer(
+                    painter,
+                    child,
+                    child_normal,
+                    preview,
+                    transform,
+                    clip,
+                    visible,
+                    sampling,
+                    device_scale,
+                );
+                painter.push_group(
+                    GroupRef::new().with_composite(Composite::new(Compose::DestIn.into(), 1.)),
+                );
+                self.draw_layer(
+                    painter,
+                    base,
+                    normal,
+                    preview,
+                    transform,
+                    clip,
+                    visible,
+                    sampling,
+                    device_scale,
+                );
+                painter.pop_group();
+                painter.pop_group();
+            }
         }
     }
 
@@ -192,12 +199,12 @@ impl Images {
                 .entry(layer.id)
                 .or_insert_with(|| PlacedMip::new(&image.data, image_sampling));
             cached.update(&image.data, image_sampling);
-            let scale_x = f64::from(image.data.width) / f64::from(cached.brush.image.width);
-            let scale_y = f64::from(image.data.height) / f64::from(cached.brush.image.height);
-            painter.draw_image(
-                &cached.brush,
-                image_transform * Affine::scale_non_uniform(scale_x, scale_y),
-            );
+            let mip_scale = f64::from(cached.block());
+            // Scale by the exact reduction block and clip to image.rect() so
+            // trailing partial blocks on non-power-of-two images never shift geometry.
+            painter.push_fill_clip_transformed(image.rect(), image_transform);
+            painter.draw_image(&cached.brush, image_transform * Affine::scale(mip_scale));
+            painter.pop_clip();
             painter.pop_group();
         } else if layer.is_vector() {
             let grouped = composite.blend != BlendMode::default()
