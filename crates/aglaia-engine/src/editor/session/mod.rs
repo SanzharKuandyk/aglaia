@@ -1,7 +1,7 @@
 use xilem::kurbo::Point;
 
 use crate::{
-    brush::{Brush, Quality, Sample, Tip},
+    brush::{Brush, Quality, Sample, StrokeFilter, Tip},
     config::{EditorConfig, TOOL_DIAMETER},
     document::{Document, Frame, LayerId, MAX_SIDE, Resolution, WORLD_LIMIT},
 };
@@ -57,7 +57,7 @@ pub struct Session {
     stroke: Option<Stroke>,
     coverage_pool: CoveragePool,
     draft: Option<ActiveDraft>,
-    filtered: Option<Sample>,
+    filter: StrokeFilter,
     view_scale: f64,
     history: History,
     next_id: u32,
@@ -89,7 +89,7 @@ impl Session {
             stroke: None,
             coverage_pool: CoveragePool::default(),
             draft: None,
-            filtered: None,
+            filter: StrokeFilter::default(),
             view_scale: 1.,
             history: History::default(),
             ellipse_error_px: EditorConfig::default().ellipse_error_px,
@@ -266,7 +266,7 @@ impl Session {
         if !self.document.is_layer_visible(self.current_layer()) {
             return Err("Show the selected layer before drawing");
         }
-        self.filtered = None;
+        self.filter.reset();
         let pool = std::mem::take(&mut self.coverage_pool);
         self.stroke = Some(
             Stroke::with_pool(
@@ -394,17 +394,38 @@ impl Session {
 
     fn filter_input(&mut self, mut sample: Sample, released: bool) -> Option<Sample> {
         if !self.contains(sample.position) {
-            self.filtered = None;
+            self.filter.reset();
             return None;
         }
-        if !released
-            && self.tool == Tool::Brush
-            && let Some(last) = self.filtered
-        {
-            sample = sample.stabilized(last, self.brush.smoothing, self.view_scale);
+        // Normalize screen velocity when zoomed in so zooming in to ink details
+        // never makes velocity-tapered brushes shrink.
+        if self.view_scale > 1. {
+            sample.velocity /= self.view_scale;
         }
-        self.filtered = Some(sample);
-        self.filtered
+        if self.tool == Tool::Brush && self.brush.smoothing > 0 {
+            if released {
+                if let Some(last) = self.filter.last() {
+                    if sample.pressure <= 0.05 {
+                        // Stylus lifted cleanly: end smoothly where the stabilized
+                        // tip rests instead of snapping a blunt tail to raw release.
+                        return Some(Sample {
+                            pressure: sample.pressure,
+                            ..last
+                        });
+                    }
+                    // Mouse / firm release: pull smoothly toward the release point
+                    // without a sudden straight-line jump.
+                    sample = self
+                        .filter
+                        .push(sample, self.brush.smoothing / 2, self.view_scale);
+                }
+            } else {
+                sample = self
+                    .filter
+                    .push(sample, self.brush.smoothing, self.view_scale);
+            }
+        }
+        Some(sample)
     }
 
     /// Process each sample in order. The last point is visible before the next event.
@@ -674,5 +695,77 @@ mod outline_tests {
         assert_eq!(session.current_layer().paths()[0].points, points);
         session.undo();
         assert!(session.current_layer().paths().is_empty());
+    }
+
+    #[test]
+    fn g_pen_does_not_bulge_on_stop_or_shrink_when_zoomed_in() {
+        use crate::brush::{Shelf, Stylus};
+
+        let shelf = Shelf::default();
+        let g_pen = shelf
+            .entries()
+            .iter()
+            .find(|r| r.name == "G-Pen")
+            .expect("G-Pen preset")
+            .brush;
+        assert_eq!(g_pen.velocity_taper, 0);
+
+        let measure_width = |zoom: f64, brush: Brush| {
+            let mut s = Session::new(Document::new("Zoom".into(), 200, 100).unwrap());
+            s.brush = brush;
+            s.begin_sample(
+                Sample::with_stylus(
+                    Point::new(20., 50.),
+                    0.75,
+                    Stylus {
+                        velocity: 1.5 * zoom,
+                        ..Stylus::default()
+                    },
+                ),
+                zoom,
+            )
+            .unwrap();
+            for i in 1..=20 {
+                let speed = if i >= 16 { 0.0 } else { 1.5 * zoom };
+                s.input_sample(
+                    Sample::with_stylus(
+                        Point::new(20. + f64::from(i) * 6., 50.),
+                        0.75,
+                        Stylus {
+                            velocity: speed,
+                            ..Stylus::default()
+                        },
+                    ),
+                    false,
+                )
+                .unwrap();
+            }
+            s.finish();
+            let col = |x: i32| {
+                (0..100)
+                    .filter(|&y| s.current_layer().pixel(x, y).is_some_and(|p| p[3] > 128))
+                    .count()
+            };
+            (col(70), col(130))
+        };
+
+        // G-Pen stays identical when moving vs stopping and at 1x vs 4x zoom.
+        let (move_1x, stop_1x) = measure_width(1., g_pen);
+        let (move_4x, stop_4x) = measure_width(4., g_pen);
+        assert_eq!(move_1x, stop_1x);
+        assert_eq!(move_1x, move_4x);
+        assert_eq!(stop_1x, stop_4x);
+
+        // Velocity-tapered brushes normalize screen velocity at high zoom so
+        // zooming in 4x does not shrink them relative to 1x zoom.
+        let tapered = Brush {
+            diameter: 24,
+            velocity_taper: 80,
+            smoothing: 0,
+            ..g_pen
+        };
+        let (taper_1x, _) = measure_width(1., tapered);
+        let (taper_4x, _) = measure_width(4., tapered);
+        assert_eq!(taper_1x, taper_4x);
     }
 }

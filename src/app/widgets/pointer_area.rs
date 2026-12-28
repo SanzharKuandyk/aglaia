@@ -32,6 +32,10 @@ use touch::{Finger, Touch};
 const LOGICAL_PIXELS_PER_ZOOM_STEP: f64 = 40.0;
 const MAX_ZOOM_STEPS_PER_EVENT: f64 = 8.0;
 const ZOOM_FACTOR_PER_STEP: f64 = 1.1;
+// Integrate pointer motion over at least 2 ms and smooth with a 35 ms time
+// constant so coalesced OS timestamp jitter never creates velocity spikes.
+const MIN_VELOCITY_DT_NS: u64 = 2_000_000;
+const VELOCITY_TAU_MS: f64 = 35.0;
 
 thread_local! {
     static LAST_CANVAS_POINTER: Cell<Option<Point>> = const { Cell::new(None) };
@@ -496,14 +500,24 @@ impl Widget for PointerArea {
                 self.pressure = pressure(*pointer, current.pressure);
                 for sample in coalesced.iter().chain(std::iter::once(current)) {
                     let pt = position(ctx, ctx.local_position(sample.position));
-                    let velocity = self
-                        .last_motion
-                        .and_then(|(prev, prev_time)| {
+                    let velocity = match self.last_motion {
+                        Some((prev, prev_time)) => {
                             let dt_ns = sample.time.saturating_sub(prev_time);
-                            (dt_ns > 0).then(|| pt.distance(prev) / (dt_ns as f64 / 1_000_000.))
-                        })
-                        .unwrap_or(self.stylus.velocity);
-                    self.last_motion = Some((pt, sample.time));
+                            if dt_ns >= MIN_VELOCITY_DT_NS {
+                                let dt_ms = dt_ns as f64 / 1_000_000.;
+                                let instant = pt.distance(prev) / dt_ms;
+                                let alpha = 1. - (-dt_ms / VELOCITY_TAU_MS).exp();
+                                self.last_motion = Some((pt, sample.time));
+                                self.stylus.velocity + (instant - self.stylus.velocity) * alpha
+                            } else {
+                                self.stylus.velocity
+                            }
+                        }
+                        None => {
+                            self.last_motion = Some((pt, sample.time));
+                            0.
+                        }
+                    };
                     self.stylus = orientation_stylus(sample, velocity);
                     let action = PointerAreaAction::Moved {
                         point: pt,

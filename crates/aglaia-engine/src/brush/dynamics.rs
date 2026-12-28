@@ -20,6 +20,7 @@ const TILT_STRETCH_MAX: f64 = 1.65;
 const TILT_SQUEEZE_MAX: f64 = 0.30;
 const TILT_SQUEEZE_FLOOR: f64 = 0.45;
 pub(super) const TILT_SOFTNESS_BOOST: f64 = 0.25;
+pub(super) const VELOCITY_TAPER_FLOOR_PX_MS: f64 = 0.35;
 pub(super) const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
 const VELOCITY_TAPER_MAX: f64 = 0.68;
 
@@ -70,8 +71,10 @@ impl Brush {
             SIZE_PRESSURE_GAMMA
         };
         let curve = pressure.powf(gamma);
-        let speed_factor = if self.velocity_taper > 0 && velocity > 0. {
-            let speed = (velocity / VELOCITY_REFERENCE_PX_MS).clamp(0., 1.);
+        let speed_factor = if self.velocity_taper > 0 && velocity > VELOCITY_TAPER_FLOOR_PX_MS {
+            let speed = ((velocity - VELOCITY_TAPER_FLOOR_PX_MS)
+                / (VELOCITY_REFERENCE_PX_MS - VELOCITY_TAPER_FLOOR_PX_MS))
+                .clamp(0., 1.);
             1. - VELOCITY_TAPER_MAX * smoothstep(speed) * f64::from(self.velocity_taper) / 100.
         } else {
             1.

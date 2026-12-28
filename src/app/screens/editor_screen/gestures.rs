@@ -4,7 +4,7 @@ use xilem::kurbo::{BezPath, Point, Rect, Vec2};
 
 use crate::{
     app::widgets::{PointerAreaAction, PointerSample},
-    brush::{Sample, Stylus},
+    brush::{Sample, StrokeFilter, Stylus},
     document::MAX_PATH_POINTS,
     editor::{FillMode, Selection, Tool, TransformMode},
 };
@@ -26,7 +26,10 @@ pub(super) enum Gesture {
     Lasso(LassoTrace),
     Enclose(LassoTrace),
     LassoFill(LassoTrace),
-    Ink(Vec<Point>),
+    Ink {
+        points: Vec<Point>,
+        filter: StrokeFilter,
+    },
     Image(ImageDrag),
     Float(ImageDrag),
     Liquify(Point),
@@ -312,7 +315,18 @@ impl EditorScreen {
             tool @ (Tool::Line | Tool::Rectangle | Tool::Ellipse) => {
                 Ok(Gesture::Line(tool, at, at))
             }
-            Tool::Brush if layer.is_vector() => Ok(Gesture::Ink(vec![at])),
+            Tool::Brush if layer.is_vector() => {
+                let mut filter = StrokeFilter::default();
+                filter.push(
+                    Sample::with_stylus(at, pressure, stylus),
+                    self.session.brush.smoothing,
+                    self.canvas.viewport.zoom(),
+                );
+                Ok(Gesture::Ink {
+                    points: vec![at],
+                    filter,
+                })
+            }
             Tool::Brush | Tool::Eraser => {
                 self.session.begin_sample(
                     Sample::with_stylus(at, pressure, stylus),
@@ -410,18 +424,16 @@ impl EditorScreen {
                     self.session.set_selection(label, next);
                 }
             }
-            Ink(points) => {
-                let last = *points.last().expect("press starts a path");
+            Ink { points, filter } => {
+                let next = Sample::with_stylus(at, pressure, stylus);
                 let target = if end {
-                    at
+                    filter
+                        .push(next, self.session.brush.smoothing / 2, zoom)
+                        .position
                 } else {
-                    let next = Sample::with_stylus(at, pressure, stylus);
-                    next.stabilized(
-                        Sample::at(last, pressure),
-                        self.session.brush.smoothing,
-                        zoom,
-                    )
-                    .position
+                    filter
+                        .push(next, self.session.brush.smoothing, zoom)
+                        .position
                 };
                 append(points, target, if end { 0.001 } else { 0.45 / zoom })?;
                 if end {

@@ -70,12 +70,11 @@ velocity_taper = 10
 [G-Pen]
 category = Ink
 tip = Nib
-note = Classic anime and manga inking nib with snappy pressure and flick taper
+note = Classic anime and manga inking nib with snappy pressure and clean taper
 diameter = 10
 quality = Fine
 sensitivity = 98
 smoothing = 42
-velocity_taper = 56
 
 [Maru Pen]
 category = Ink
@@ -86,7 +85,6 @@ quality = Fine
 sensitivity = 99
 smoothing = 48
 opacity_pressure = 10
-velocity_taper = 58
 
 [Smooth liner]
 category = Ink
@@ -98,7 +96,6 @@ hardness = 92
 sensitivity = 92
 smoothing = 38
 opacity_pressure = 28
-velocity_taper = 34
 
 [Fine liner]
 category = Ink
@@ -108,7 +105,6 @@ diameter = 3
 quality = Fine
 sensitivity = 10
 smoothing = 45
-velocity_taper = 15
 
 [Brush pen]
 category = Ink
@@ -121,7 +117,7 @@ hardness = 90
 sensitivity = 94
 grain = 8
 smoothing = 38
-velocity_taper = 45
+velocity_taper = 18
 
 [Lash flick]
 category = Ink

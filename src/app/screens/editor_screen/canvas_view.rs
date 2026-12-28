@@ -564,7 +564,7 @@ impl CanvasView {
 
 impl EditorScreen {
     fn draw_path_preview(&self, painter: &mut Painter<'_, Scene>, transform: Affine, scale: f64) {
-        if let Gesture::Ink(points) = &self.gesture {
+        if let Gesture::Ink { points, .. } = &self.gesture {
             draw_ink(
                 painter,
                 points,

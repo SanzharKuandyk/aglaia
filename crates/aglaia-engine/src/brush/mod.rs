@@ -14,7 +14,7 @@ pub use dynamics::{tilt_shading_amount, tilt_shading_axes};
 pub(crate) use ink::jitter_ink;
 pub use ink::over;
 use input::lerp_angle;
-pub use input::{Sample, Stylus};
+pub use input::{Sample, StrokeFilter, Stylus};
 pub use recipe::Recipe;
 pub(crate) use ribbon::Ribbon;
 pub use shelf::Shelf;
