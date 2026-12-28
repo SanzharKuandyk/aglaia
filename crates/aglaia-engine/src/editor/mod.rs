@@ -6,10 +6,12 @@ mod session;
 
 pub use selection::Selection;
 pub use session::{
-    CurveParams, FillJob, FillMode, FillOptions, FillResult, FinishDraft, FinishMode,
-    FloatingSelection, GradientParams, GradientPreset, HsvParams, LIQUIFY_DIAMETER_MAX,
-    LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX, LIQUIFY_STRENGTH_MIN, LassoFillMode, LiquifyDraft,
-    LiquifyMode, LiquifyScope, RasterJob, RecordingState, Replay, Sampling, Session,
+    CurveParams, FillJob, FillMode, FillOptions, FillResult, FinishDraft, FinishMode, FinishPrefs,
+    FloatingSelection, GradientParams, GradientPreset, HsvParams, LIQUIFY_DEFAULT_DIAMETER,
+    LIQUIFY_DEFAULT_STRENGTH, LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX,
+    LIQUIFY_STRENGTH_MIN, LassoFillMode, LiquifyDraft, LiquifyMode, LiquifyPrefs, LiquifyScope,
+    RasterJob, RecordingState, Replay, Sampling, Session, ToolPrefs, TransformMode,
+    encode_tools_file, restore_tools_file,
 };
 
 // Guard against pathological work in a single input event, including at extreme zoom.

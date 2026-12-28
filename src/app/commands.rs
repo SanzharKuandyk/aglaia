@@ -4,7 +4,7 @@
 use crate::{
     config::Command,
     document::Blend,
-    editor::Tool,
+    editor::{Tool, TransformMode},
     workspace::{ExportFormat, Purpose, Request, SaveMode},
 };
 
@@ -26,11 +26,11 @@ impl App {
 
     fn add_layer(&mut self, vector: bool, blend: Blend) {
         let session = &mut self.drawing_editor().session;
+        if vector {
+            session.set_selection("Deselect", None);
+        }
         match session.create_layer(vector, blend) {
             Ok(()) => {
-                if vector {
-                    session.selection = None;
-                }
                 session.tool = Tool::Brush;
             }
             Err(error) => self.notice = error.into(),
@@ -588,8 +588,12 @@ impl App {
             },
             Transform => {
                 let ed = self.drawing_editor();
-                if ed.session.floating().is_some() {
-                    if let Err(error) = ed.commit_transform() {
+                if let Some(floating) = ed.session.floating() {
+                    if floating.mode == TransformMode::Move {
+                        if let Err(error) = ed.session.begin_transform() {
+                            self.notice = error.into();
+                        }
+                    } else if let Err(error) = ed.commit_transform() {
                         self.notice = error.into();
                     }
                 } else if ed.session.current_layer().image().is_some() {
@@ -648,14 +652,20 @@ impl App {
             ResetSize => {
                 let active_brush = self.brushes.shelf.active().brush;
                 let s = &mut self.drawing_editor().session;
-                let default_size = s.default_tool_diameter(&active_brush);
-                s.set_tool_diameter(default_size);
+                if s.liquify_draft().is_some() {
+                    s.reset_liquify_diameter();
+                } else {
+                    let default_size = s.default_tool_diameter(&active_brush);
+                    s.set_tool_diameter(default_size);
+                }
                 self.brushes.size_preview = true;
             }
             Smaller | Larger => {
                 let s = &mut self.drawing_editor().session;
                 if let Some(liquify) = s.liquify_draft_mut() {
                     liquify.step_diameter(command == Larger);
+                    let diameter = liquify.diameter;
+                    s.tool_prefs.liquify.diameter = diameter;
                 } else {
                     s.step_tool_diameter(command == Larger);
                 }

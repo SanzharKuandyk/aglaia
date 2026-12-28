@@ -17,7 +17,7 @@ use crate::app::TouchMode;
 use crate::app::preferences::{CursorStyle, Preferences};
 use crate::app::widgets::{PointerAreaView, PointerCursor, TipOutline, handles::Handles};
 use crate::document::{Blend, Document};
-use crate::editor::{LassoFillMode, Tool};
+use crate::editor::{LassoFillMode, Tool, TransformMode};
 use crate::render::{Images, draw_ink};
 
 use super::{
@@ -85,6 +85,22 @@ impl CanvasView {
                 let camera = editor.canvas.transform();
                 if let Gesture::Float(drag) = &editor.gesture {
                     PointerCursor::Icon(drag.mode.cursor(drag.preview.center, camera))
+                } else if floating.mode == TransformMode::Move {
+                    if let Some(selection) = floating.original_selection() {
+                        let mask_xf = camera
+                            * floating.mask_transform(
+                                floating.image.placement,
+                                floating.scale_x,
+                                floating.scale_y,
+                            );
+                        PointerCursor::Selection {
+                            selection: selection.clone(),
+                            inverse: mask_xf.inverse(),
+                            outside: CursorIcon::Default,
+                        }
+                    } else {
+                        PointerCursor::Icon(CursorIcon::Move)
+                    }
                 } else {
                     PointerCursor::Transform(
                         Handles::with_edges(
@@ -152,8 +168,12 @@ impl CanvasView {
                     && !matches!(editor.gesture, Gesture::Select(..) | Gesture::Lasso(_))
                     && editor.session.current_layer().is_raster() =>
             {
-                let bounds = editor.session.selection.as_ref().expect("checked").bounds;
-                PointerCursor::Selection(editor.canvas.transform().transform_rect_bbox(bounds))
+                let selection = editor.session.selection.as_ref().expect("checked").clone();
+                PointerCursor::Selection {
+                    selection,
+                    inverse: editor.canvas.transform().inverse(),
+                    outside: CursorIcon::Crosshair,
+                }
             }
             Tool::Fill | Tool::Select | Tool::Lasso => PointerCursor::Icon(CursorIcon::Crosshair),
         };
@@ -292,35 +312,49 @@ impl CanvasView {
                                 },
                             );
                             painter.draw_image(&brush, preview_xf);
-                            if let Some(outline) = floating
-                                .original_selection()
-                                .and_then(|selection| selection.polygon())
-                            {
-                                let path = floating.mask_transform(placement, scale_x, scale_y)
-                                    * outline.clone();
-                                let color = if prefs.light_selection {
-                                    Color::WHITE
-                                } else {
-                                    Color::BLACK
-                                };
-                                painter
-                                    .stroke(&path, &Stroke::new(1. / scale), color)
-                                    .transform(transform)
-                                    .draw();
+                            if floating.mode == TransformMode::Move {
+                                // Quick move displays only the selection's own silhouette
+                                // (never a rectangular transform cage until Ctrl+T / T).
+                                if let Some(selection) = floating.original_selection() {
+                                    let mask_xf =
+                                        floating.mask_transform(placement, scale_x, scale_y);
+                                    let color = if prefs.light_selection {
+                                        Color::WHITE
+                                    } else {
+                                        Color::BLACK
+                                    };
+                                    if let Some(outline) = selection.polygon() {
+                                        let path = mask_xf * outline.clone();
+                                        painter
+                                            .stroke(&path, &Stroke::new(1. / scale), color)
+                                            .transform(transform)
+                                            .draw();
+                                    } else {
+                                        painter
+                                            .stroke(
+                                                selection.bounds,
+                                                &Stroke::new(1. / scale),
+                                                color,
+                                            )
+                                            .transform(transform * mask_xf)
+                                            .draw();
+                                    }
+                                }
+                            } else {
+                                let handles = Handles::with_edges(
+                                    floating.image.rect(),
+                                    placement.center,
+                                    floating.box_transform_for(placement, scale_x, scale_y),
+                                    scale,
+                                );
+                                draw_handle_set(
+                                    &mut painter,
+                                    handles,
+                                    transform,
+                                    prefs.scheme.palette().accent,
+                                    dragging,
+                                );
                             }
-                            let handles = Handles::with_edges(
-                                floating.image.rect(),
-                                placement.center,
-                                floating.box_transform_for(placement, scale_x, scale_y),
-                                scale,
-                            );
-                            draw_handle_set(
-                                &mut painter,
-                                handles,
-                                transform,
-                                prefs.scheme.palette().accent,
-                                dragging,
-                            );
                         }
                         let layer = editor.session.current_layer();
                         if editor.image_focused()

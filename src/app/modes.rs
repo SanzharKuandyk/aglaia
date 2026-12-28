@@ -12,7 +12,7 @@ use xilem::{
 
 use crate::{
     config::Command,
-    editor::{FinishDraft, FinishMode, LiquifyMode, Tool},
+    editor::{FinishMode, LiquifyMode, Tool, TransformMode},
 };
 
 use super::{App, Overlay};
@@ -80,32 +80,42 @@ impl App {
                 true
             }
             Code::Digit1 => {
-                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
+                let s = &mut self.drawing_editor().session;
+                if let Some(d) = s.liquify_draft_mut() {
                     d.mode = LiquifyMode::Push;
+                    s.tool_prefs.liquify.mode = LiquifyMode::Push;
                 }
                 true
             }
             Code::Digit2 => {
-                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
+                let s = &mut self.drawing_editor().session;
+                if let Some(d) = s.liquify_draft_mut() {
                     d.mode = LiquifyMode::Pinch;
+                    s.tool_prefs.liquify.mode = LiquifyMode::Pinch;
                 }
                 true
             }
             Code::Digit3 => {
-                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
+                let s = &mut self.drawing_editor().session;
+                if let Some(d) = s.liquify_draft_mut() {
                     d.mode = LiquifyMode::Expand;
+                    s.tool_prefs.liquify.mode = LiquifyMode::Expand;
                 }
                 true
             }
             Code::Digit4 => {
-                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
+                let s = &mut self.drawing_editor().session;
+                if let Some(d) = s.liquify_draft_mut() {
                     d.mode = LiquifyMode::Twirl;
+                    s.tool_prefs.liquify.mode = LiquifyMode::Twirl;
                 }
                 true
             }
             Code::Digit5 => {
-                if let Some(d) = self.drawing_editor().session.liquify_draft_mut() {
+                let s = &mut self.drawing_editor().session;
+                if let Some(d) = s.liquify_draft_mut() {
                     d.mode = LiquifyMode::Reconstruct;
+                    s.tool_prefs.liquify.mode = LiquifyMode::Reconstruct;
                 }
                 true
             }
@@ -130,6 +140,18 @@ impl App {
             return false;
         }
         match event.code {
+            Code::KeyT
+                if self
+                    .active_editor()
+                    .session
+                    .floating()
+                    .is_some_and(|f| f.mode == TransformMode::Move) =>
+            {
+                if let Err(error) = self.drawing_editor().session.begin_transform() {
+                    self.notice = error.into();
+                }
+                true
+            }
             Code::KeyA => {
                 if let Err(error) = self.drawing_editor().commit_transform() {
                     self.notice = error.into();
@@ -170,9 +192,7 @@ impl App {
                 true
             }
             Code::KeyR => {
-                self.drawing_editor()
-                    .session
-                    .update_finish(FinishDraft::reset_active);
+                self.drawing_editor().session.reset_finish();
                 true
             }
             Code::Digit1 => {

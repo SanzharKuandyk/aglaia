@@ -10,6 +10,7 @@ use crate::config::TOOL_DIAMETER;
 use super::{Brush, Category, Shelf, WorkingSettings};
 
 struct SavedTools {
+    active: Option<usize>,
     adjustments: BTreeMap<usize, WorkingSettings>,
     eraser: Option<u32>,
     unavailable: Vec<String>,
@@ -36,6 +37,11 @@ impl Shelf {
 
     pub fn encode_tools(&self, active: Brush, eraser: Option<u32>) -> String {
         let mut text = String::new();
+        if self.active != 0 {
+            let recipe = self.active();
+            writeln!(text, "active\t{:?}\t{}", recipe.category, recipe.name)
+                .expect("write to String");
+        }
         if let Some(size) = eraser {
             writeln!(text, "eraser\t{size}").expect("write to String");
         }
@@ -78,7 +84,25 @@ impl Shelf {
         // Never replace settings changed while the worker was loading.
         let active_changed =
             WorkingSettings::from(*active) != WorkingSettings::from(self.active().brush);
-        if !active_changed
+        let user_switched_brush = self.active != 0 || !self.working.is_empty();
+        if !user_switched_brush
+            && !active_changed
+            && let Some(index) = saved.active
+        {
+            self.active = index;
+            self.browse(self.dock_category.map(|_| self.active().category));
+            self.open();
+            let mut restored = self.entries[index].brush;
+            if let Some(settings) = saved.adjustments.get(&index) {
+                restored.diameter = settings.diameter;
+                restored.opacity = settings.opacity;
+                restored.smoothing = settings.smoothing;
+            }
+            *active = Brush {
+                ink: active.ink,
+                ..restored
+            };
+        } else if !active_changed
             && !self.working.contains_key(&self.active)
             && let Some(settings) = saved.adjustments.get(&self.active)
         {
@@ -98,6 +122,8 @@ impl Shelf {
     }
 
     fn parse_tools(&self, text: &str) -> Option<SavedTools> {
+        let mut active = None;
+        let mut seen_active = false;
         let mut eraser = None;
         let mut settings = BTreeMap::new();
         let mut unavailable = Vec::new();
@@ -106,6 +132,19 @@ impl Shelf {
         for line in text.lines() {
             let mut fields = line.split('\t');
             let category = fields.next()?;
+            if category == "active" {
+                let brush_cat = fields.next()?;
+                let name = fields.next()?;
+                if brush_cat.is_empty() || name.is_empty() || fields.next().is_some() || seen_active
+                {
+                    return None;
+                }
+                seen_active = true;
+                active = self.entries.iter().position(|recipe| {
+                    recipe.name == name && format!("{:?}", recipe.category) == brush_cat
+                });
+                continue;
+            }
             if category == "eraser" {
                 let size = fields.next()?.parse().ok()?;
                 if !TOOL_DIAMETER.contains(&size)
@@ -163,6 +202,7 @@ impl Shelf {
             }
         }
         Some(SavedTools {
+            active,
             adjustments: settings,
             eraser,
             unavailable,

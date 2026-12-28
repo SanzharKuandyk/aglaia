@@ -92,6 +92,9 @@ impl EditorScreen {
 
     pub fn focus_lost(&mut self) {
         self.held = None;
+        if matches!(self.gesture, Gesture::Liquify(_)) {
+            self.session.end_liquify_stroke();
+        }
         self.gesture = Gesture::Idle;
         self.pending_enclose = None;
         self.session.cancel();
@@ -119,11 +122,8 @@ impl EditorScreen {
     /// a dangling float gesture.
     pub fn commit_transform(&mut self) -> Result<(), &'static str> {
         if let Gesture::Float(drag) = std::mem::take(&mut self.gesture) {
-            if let Some(floating) = self.session.floating_mut() {
-                floating.image.placement = drag.preview;
-                floating.scale_x = drag.scale_x;
-                floating.scale_y = drag.scale_y;
-            }
+            self.session
+                .apply_floating_drag(drag.preview, drag.scale_x, drag.scale_y);
             self.gesture = Gesture::Suppressed;
         }
         self.session.commit_transform()

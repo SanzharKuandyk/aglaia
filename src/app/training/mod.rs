@@ -213,14 +213,11 @@ impl Practice {
     }
 
     pub(crate) fn reset_sheet(&mut self) {
-        let brush = self.editor.session.brush;
-        let eraser = self.editor.session.eraser_override_px;
         let size = self.editor.canvas.viewport.view_rect().size();
         let doc = Document::new(self.spec().title.into(), PRACTICE_WIDTH, PRACTICE_HEIGHT)
             .expect("practice preset");
         let mut editor = EditorScreen::new(doc);
-        editor.session.brush = brush;
-        editor.session.eraser_override_px = eraser;
+        editor.session.copy_tool_state_from(&self.editor.session);
         editor.canvas.resize(size);
         self.editor = editor;
         self.saved = None;
@@ -439,18 +436,19 @@ impl App {
 
     fn start_practice_instance(&mut self, mut practice: Practice) {
         self.training.release_thumbs();
-        // Start with the artist's actual editor brush & size so Training feels
+        // Start with the artist's actual editor tools & sizes so Training feels
         // identical to the main canvas; keep the drill's locked swatch ink if any.
-        let mut brush = self.editor.session.brush;
+        practice
+            .editor
+            .session
+            .copy_tool_state_from(&self.editor.session);
         if let Some(swatches) = practice.drill.palette()
             && let Some(&first) = swatches.first()
         {
-            brush.ink = first;
+            practice.editor.session.brush.ink = first;
         }
-        practice.editor.session.brush = brush;
         practice.editor.session.secondary_ink = self.color.secondary;
         practice.editor.session.configure(self.config);
-        practice.editor.session.eraser_override_px = self.editor.session.eraser_override_px;
         let size = self
             .training
             .practice
@@ -480,7 +478,6 @@ impl App {
         let preferred_compare = prev.session.preferred_compare;
         let compare_opacity = prev.session.compare.opacity;
         let compare_construction = prev.session.compare.show_construction;
-        let brush = prev.editor.session.brush;
         let value_check = prev.value_check;
         let sidebar_open = prev.sidebar_open;
         let sidebar_tab = prev.sidebar_tab;
@@ -505,9 +502,10 @@ impl App {
         next.value_check = value_check;
         next.sidebar_open = sidebar_open;
         next.sidebar_tab = sidebar_tab;
-        next.editor.session.brush = brush;
+        next.editor
+            .session
+            .copy_tool_state_from(&prev.editor.session);
         next.editor.session.configure(self.config);
-        next.editor.session.eraser_override_px = self.editor.session.eraser_override_px;
         let size = prev.editor.canvas.viewport.view_rect().size();
         if size.width > 0. && size.height > 0. {
             next.editor.canvas.resize(size);
@@ -569,8 +567,18 @@ impl App {
     }
 
     pub(crate) fn close_practice_to_hub(&mut self) {
+        if let Some(practice) = self.training.practice.take() {
+            // Carry brush/tool adjustments made during practice back to the main canvas,
+            // preserving the main canvas's ink color if the drill used a locked swatch palette.
+            let canvas_ink = self.editor.session.brush.ink;
+            self.editor
+                .session
+                .copy_tool_state_from(&practice.editor.session);
+            if practice.drill.palette().is_some() {
+                self.editor.session.brush.ink = canvas_ink;
+            }
+        }
         self.training.sheet_generation = self.training.sheet_generation.wrapping_add(1);
-        self.training.practice = None;
         self.flush_activity(false);
         if self.training.hub_tab == HubTab::Sessions {
             self.training.thumbs_requested = false;

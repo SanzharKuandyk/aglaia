@@ -6,7 +6,7 @@ use crate::{
     app::widgets::{PointerAreaAction, PointerSample},
     brush::{Sample, Stylus},
     document::MAX_PATH_POINTS,
-    editor::{FillMode, Selection, Tool},
+    editor::{FillMode, Selection, Tool, TransformMode},
 };
 
 use super::{EditorScreen, transform::ImageDrag};
@@ -208,6 +208,13 @@ impl EditorScreen {
         if !matches!(tool, Tool::Zoom | Tool::Hand | Tool::Rotate)
             && let Some(floating) = self.session.floating()
         {
+            if floating.mode == TransformMode::Move {
+                if floating.original_selection().is_none() || floating.contains(at) {
+                    return Ok(Gesture::Float(ImageDrag::begin_floating_move(floating, at)));
+                }
+                self.session.commit_transform()?;
+                return Ok(Gesture::Suppressed);
+            }
             if let Some(drag) = ImageDrag::begin_floating(floating, at, self.canvas.viewport.zoom())
             {
                 return Ok(Gesture::Float(drag));
@@ -224,15 +231,15 @@ impl EditorScreen {
             Tool::Hand => Ok(Gesture::Pan(point)),
             Tool::Rotate => Ok(Gesture::Rotate(point)),
             Tool::Lasso | Tool::Select => {
-                // Clicking inside an active selection immediately lifts painted
-                // pixels into a live 8-handle transform (no Ctrl+T required).
+                // Dragging inside an active selection lifts painted pixels for
+                // free move with only the selection outline (no transform cage).
                 if let Some(selection) = &self.session.selection
                     && selection.contains(at.x.floor() as i32, at.y.floor() as i32)
                     && layer.is_raster()
                     && layer.visible
                     && !layer.locked
                     && !layer.alpha_locked
-                    && self.session.begin_transform().is_ok()
+                    && self.session.begin_move().is_ok()
                 {
                     let floating = self.session.floating().expect("just created");
                     return Ok(Gesture::Float(ImageDrag::begin_floating_move(floating, at)));
@@ -281,7 +288,7 @@ impl EditorScreen {
             _ if layer.locked => Err("Unlock the layer first"),
             _ if !layer.visible => Err("Show the selected layer first"),
             Tool::Object if layer.is_raster() => {
-                if self.session.begin_transform().is_ok() {
+                if self.session.begin_move().is_ok() {
                     let floating = self.session.floating().expect("just created");
                     Ok(Gesture::Float(ImageDrag::begin_floating_move(floating, at)))
                 } else {
@@ -429,15 +436,17 @@ impl EditorScreen {
             }
             Float(drag) => {
                 drag.update(at);
-                if end && let Some(floating) = self.session.floating_mut() {
-                    floating.image.placement = drag.preview;
-                    floating.scale_x = drag.scale_x;
-                    floating.scale_y = drag.scale_y;
+                if end {
+                    self.session
+                        .apply_floating_drag(drag.preview, drag.scale_x, drag.scale_y);
                 }
             }
             Liquify(previous) => {
                 self.session.liquify_dab(*previous, at, pressure);
                 *previous = at;
+                if end {
+                    self.session.end_liquify_stroke();
+                }
             }
             MovePath { start, offset } => {
                 *offset = at - *start;

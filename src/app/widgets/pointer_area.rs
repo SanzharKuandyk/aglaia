@@ -240,6 +240,7 @@ impl PointerArea {
     #[cfg(test)]
     pub(crate) fn footprint_position(&self) -> Option<Point> {
         self.cursor
+            .as_ref()
             .filter(|c| c.has_footprint())
             .and(self.cursor_at.get())
     }
@@ -247,26 +248,44 @@ impl PointerArea {
     /// Returns `None` while hovering or painting on the canvas with an active
     /// brush/eraser circle so Masonry hides the redundant OS crosshair.
     fn cursor_icon(&self) -> Option<CursorIcon> {
-        if self.cursor.is_some_and(PointerCursor::has_footprint) && self.cursor_at.get().is_some() {
+        if self
+            .cursor
+            .as_ref()
+            .is_some_and(PointerCursor::has_footprint)
+            && self.cursor_at.get().is_some()
+        {
             return None;
         }
         if let (Some(PointerCursor::Transform(handles)), Some(at)) =
-            (self.cursor, self.cursor_at.get())
+            (self.cursor.as_ref(), self.cursor_at.get())
         {
             return Some(handles.cursor(at));
         }
-        if let (Some(PointerCursor::Selection(bounds)), Some(at)) =
-            (self.cursor, self.cursor_at.get())
+        if let (
+            Some(PointerCursor::Selection {
+                selection,
+                inverse,
+                outside,
+            }),
+            Some(at),
+        ) = (self.cursor.as_ref(), self.cursor_at.get())
         {
-            return Some(if bounds.contains(at) {
-                CursorIcon::Move
-            } else {
-                CursorIcon::Crosshair
-            });
+            let local = *inverse * at;
+            return Some(
+                if selection.contains(local.x.floor() as i32, local.y.floor() as i32) {
+                    CursorIcon::Move
+                } else {
+                    *outside
+                },
+            );
         }
-        Some(self.cursor.map_or(CursorIcon::Crosshair, |cursor| {
-            cursor.icon(self.contact.is_some())
-        }))
+        Some(
+            self.cursor
+                .as_ref()
+                .map_or(CursorIcon::Crosshair, |cursor| {
+                    cursor.icon(self.contact.is_some())
+                }),
+        )
     }
 
     // The contact keeps its original identity so motion and release still
@@ -299,7 +318,7 @@ impl PointerArea {
     }
 
     fn update_cursor_position(&mut self, ctx: &mut EventCtx<'_>, event: &PointerEvent, pen: bool) {
-        let Some(cursor) = self.cursor else {
+        let Some(cursor) = self.cursor.as_ref() else {
             return;
         };
         match event {
@@ -719,7 +738,7 @@ impl Widget for PointerArea {
     }
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, painter: &mut Painter<'_>) {
-        let Some(cursor) = self.cursor else {
+        let Some(cursor) = self.cursor.as_ref() else {
             return;
         };
         let bounds = ctx.border_box();
@@ -847,7 +866,7 @@ where
         (
             ctx.with_action_widget(|ctx| {
                 ctx.create_pod(PointerArea {
-                    cursor: self.cursor,
+                    cursor: self.cursor.clone(),
                     touch_mode: self.touch_mode,
                     track_source: self.track_source,
                     window_coordinates: self.window_coordinates,
@@ -874,7 +893,7 @@ where
         element.widget.wheel_zoom = self.wheel_zoom;
         element.widget.secondary_click = self.secondary_click;
         if element.widget.cursor != self.cursor {
-            element.widget.cursor = self.cursor;
+            element.widget.cursor = self.cursor.clone();
             element.widget.suppress_center = false;
             element.ctx.request_cursor_icon_change();
             element.ctx.request_paint_only();

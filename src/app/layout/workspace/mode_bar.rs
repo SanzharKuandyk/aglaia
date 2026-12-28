@@ -13,7 +13,7 @@ use xilem::{
 };
 
 use crate::config::Command::{Brush, Clear, Deselect, Transform};
-use crate::editor::{LiquifyMode, Tool};
+use crate::editor::{LiquifyMode, Tool, TransformMode};
 
 use super::super::{App, FG, accent, floating_bg, hairline, hinted, selected_bg};
 use super::locked;
@@ -107,7 +107,18 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
 
     if let Some(floating) = session.floating() {
         let modified = !floating.unchanged();
+        let moving = floating.mode == TransformMode::Move;
         let strip = flex_row((
+            moving.then(|| {
+                hinted(
+                    action("Transform", if compact { "" } else { "T" }, false, |a| {
+                        a.dispatch(Transform);
+                    }),
+                    "Show transform handles",
+                    "T or Ctrl+T · Scale, stretch or rotate selection",
+                )
+            }),
+            moving.then(sep),
             hinted(
                 action(
                     "Flip H",
@@ -169,8 +180,10 @@ pub(super) fn bar(app: &App) -> Option<(Box<AnyWidgetView<App>>, UnitPoint)> {
                     if compact { "" } else { key },
                     liquify.mode == mode,
                     move |a| {
-                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
+                        let s = &mut a.drawing_editor().session;
+                        if let Some(d) = s.liquify_draft_mut() {
                             d.mode = mode;
+                            s.tool_prefs.liquify.mode = mode;
                         }
                     },
                 ),

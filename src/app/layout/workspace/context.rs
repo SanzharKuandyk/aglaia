@@ -18,6 +18,7 @@ use crate::config::TOOL_DIAMETER;
 use crate::editor::{
     FillMode, LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX,
     LIQUIFY_STRENGTH_MIN, LassoFillMode, LiquifyMode, LiquifyScope, RecordingState, Sampling, Tool,
+    TransformMode,
 };
 
 use super::{
@@ -201,8 +202,10 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     LIQUIFY_DIAMETER_MIN..=LIQUIFY_DIAMETER_MAX,
                     " px",
                     |a, value| {
-                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
+                        let s = &mut a.drawing_editor().session;
+                        if let Some(d) = s.liquify_draft_mut() {
                             d.set_diameter(value);
+                            s.tool_prefs.liquify.diameter = d.diameter;
                         }
                     },
                 )
@@ -218,8 +221,10 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     u32::from(LIQUIFY_STRENGTH_MIN)..=u32::from(LIQUIFY_STRENGTH_MAX),
                     "%",
                     |a, value| {
-                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
+                        let s = &mut a.drawing_editor().session;
+                        if let Some(d) = s.liquify_draft_mut() {
                             d.set_strength(value as u8);
+                            s.tool_prefs.liquify.strength = d.strength;
                         }
                     },
                 )
@@ -233,8 +238,10 @@ fn liquify_controls(app: &App, available: f64) -> Box<AnyWidgetView<App>> {
                     if liquify.reverse { "CCW" } else { "CW" }.into(),
                     liquify.reverse,
                     |a| {
-                        if let Some(d) = a.drawing_editor().session.liquify_draft_mut() {
+                        let s = &mut a.drawing_editor().session;
+                        if let Some(d) = s.liquify_draft_mut() {
                             d.reverse = !d.reverse;
+                            s.tool_prefs.liquify.reverse = d.reverse;
                         }
                     },
                 ),
@@ -253,6 +260,24 @@ fn transform_controls(app: &App) -> Box<AnyWidgetView<App>> {
         .session
         .floating()
         .expect("floating active");
+    if floating.mode == TransformMode::Move {
+        let offset = floating.offset();
+        let dx = offset.x.round() as i32;
+        let dy = offset.y.round() as i32;
+        let title = if floating.original_selection().is_some() {
+            "Move selection"
+        } else {
+            "Move layer"
+        };
+        return flex_row((
+            label(title).text_size(12.).color(accent()),
+            label(format!("{dx:+} px, {dy:+} px"))
+                .text_size(12.)
+                .color(MUTED),
+        ))
+        .gap(8.px())
+        .boxed();
+    }
     let angle = floating.image.placement.angle.to_degrees().round() as i32;
     let sx = (floating.scale_x * 100.).round() as i32;
     let sy = (floating.scale_y * 100.).round() as i32;
@@ -262,18 +287,7 @@ fn transform_controls(app: &App) -> Box<AnyWidgetView<App>> {
         format!("{sx}% × {sy}%   {angle}°")
     };
     flex_row((
-        label(
-            if floating
-                .original_selection()
-                .is_some_and(|selection| selection.polygon().is_some())
-            {
-                "Lasso transform"
-            } else {
-                "Transform"
-            },
-        )
-        .text_size(12.)
-        .color(accent()),
+        label("Transform").text_size(12.).color(accent()),
         label(dims).text_size(12.).color(MUTED),
     ))
     .gap(8.px())
@@ -668,8 +682,8 @@ pub(super) fn bar(app: &App) -> impl WidgetView<App> + use<> {
     flex_row((
         options,
         FlexSpacer::Flex(1.),
-        history_button(Icon::Undo, "Undo", Undo, s.past().next().is_some()),
-        history_button(Icon::Redo, "Redo", Redo, s.future().next().is_some()),
+        history_button(Icon::Undo, "Undo", Undo, s.can_undo()),
+        history_button(Icon::Redo, "Redo", Redo, s.can_redo()),
         icons::icon(
             Icon::History,
             "History",

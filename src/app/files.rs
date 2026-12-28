@@ -3,6 +3,7 @@ use std::{io::ErrorKind, path::PathBuf};
 use crate::{
     config::EditorConfig,
     document::{MAX_USED_COLORS, Resolution},
+    editor::{encode_tools_file, restore_tools_file},
     workspace::export,
 };
 
@@ -79,8 +80,6 @@ impl App {
 
     pub(super) fn install(&mut self, doc: Document, target: Option<Location>) {
         self.page = Page::Canvas;
-        let brush = self.editor.session.brush;
-        let eraser = self.editor.session.eraser_override_px;
         // Replacing a page doesn't resize the window or re-fire the layout observer.
         let size = self.editor.canvas.viewport.view_rect().size();
         self.reference = Default::default();
@@ -89,11 +88,11 @@ impl App {
         self.color.hex_edit = None;
         self.color.hex_error = false;
         self.io.generation += 1;
-        self.editor = EditorScreen::new(doc);
-        self.editor.session.configure(self.config);
-        self.editor.canvas.resize(size);
-        self.editor.session.brush = brush;
-        self.editor.session.eraser_override_px = eraser;
+        let mut next = EditorScreen::new(doc);
+        next.session.configure(self.config);
+        next.canvas.resize(size);
+        next.session.copy_tool_state_from(&self.editor.session);
+        self.editor = next;
         self.color.used_colors = self
             .editor
             .session
@@ -269,15 +268,7 @@ impl App {
                 let session = &mut self.editor.session;
                 self.brushes.saved_tools = text.filter(|text| {
                     self.brushes.shelf.loaded
-                        && self
-                            .brushes
-                            .shelf
-                            .restore_tools(
-                                text,
-                                &mut session.brush,
-                                &mut session.eraser_override_px,
-                            )
-                            .is_some()
+                        && restore_tools_file(text, &mut self.brushes.shelf, session).is_some()
                 });
                 self.brushes.previews.prepare(&self.brushes.shelf);
                 if self.brushes.saved_tools.is_none() {
@@ -495,11 +486,8 @@ impl App {
     // Persist only on confirmed close. A slider drag never queues disk work.
     pub(super) fn close_with_tools(&mut self) {
         if let (Some(previous), Some(jobs)) = (&self.brushes.saved_tools, &self.io.jobs) {
-            let session = &self.editor.session;
-            let text = self
-                .brushes
-                .shelf
-                .encode_tools(session.brush, session.eraser_override_px);
+            let session = &self.active_editor().session;
+            let text = encode_tools_file(&self.brushes.shelf, session);
             if text != *previous && jobs.send(Request::WriteTools(text)).is_ok() {
                 self.brushes.saved_tools = None;
                 return;

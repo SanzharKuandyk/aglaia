@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     mem::{size_of, swap},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use xilem::kurbo::Point;
@@ -332,6 +332,10 @@ impl History {
 
     pub fn revision(&self) -> u64 {
         self.current
+    }
+
+    pub fn merge_window(&self) -> Duration {
+        self.policy.opacity_merge
     }
 
     pub fn record(&mut self, label: &'static str, change: Change, doc: &Document) {

@@ -8,6 +8,7 @@ use crate::{
 
 use super::{Selection, Tool};
 
+mod draft;
 mod finish;
 mod history;
 mod images;
@@ -18,10 +19,12 @@ mod oklab;
 mod packet_tests;
 mod paths;
 mod picking;
+mod prefs;
 mod region;
 mod stroke;
 mod transform;
 
+use draft::ActiveDraft;
 pub use finish::{CurveParams, FinishDraft, FinishMode, GradientParams, GradientPreset, HsvParams};
 use history::{Change, History};
 pub use history::{RecordingState, Replay};
@@ -30,9 +33,13 @@ pub use liquify::{
     LIQUIFY_DIAMETER_MAX, LIQUIFY_DIAMETER_MIN, LIQUIFY_STRENGTH_MAX, LIQUIFY_STRENGTH_MIN,
     LiquifyDraft, LiquifyMode, LiquifyScope,
 };
+pub use prefs::{
+    FinishPrefs, LIQUIFY_DEFAULT_DIAMETER, LIQUIFY_DEFAULT_STRENGTH, LiquifyPrefs, ToolPrefs,
+    encode_tools_file, restore_tools_file,
+};
 pub use region::{FillJob, FillMode, FillOptions, FillResult, LassoFillMode, Sampling};
 use stroke::{CoveragePool, Stroke};
-pub use transform::FloatingSelection;
+pub use transform::{FloatingSelection, TransformMode};
 
 pub struct Session {
     ellipse_error_px: f64,
@@ -40,6 +47,7 @@ pub struct Session {
     pub tool: Tool,
     pub fill_sampling: Sampling,
     pub fill_options: FillOptions,
+    pub tool_prefs: ToolPrefs,
     pub brush: Brush,
     pub secondary_ink: [u8; 4],
     default_eraser_px: u32,
@@ -48,9 +56,7 @@ pub struct Session {
     selected_path: Option<usize>,
     stroke: Option<Stroke>,
     coverage_pool: CoveragePool,
-    floating: Option<FloatingSelection>,
-    finish: Option<FinishDraft>,
-    liquify: Option<LiquifyDraft>,
+    draft: Option<ActiveDraft>,
     filtered: Option<Sample>,
     view_scale: f64,
     history: History,
@@ -75,21 +81,34 @@ impl Session {
             tool,
             fill_sampling: Sampling::Current,
             fill_options: FillOptions::default(),
+            tool_prefs: ToolPrefs::default(),
             brush: Brush::default(),
             secondary_ink: [255; 4],
             default_eraser_px: EditorConfig::default().eraser_diameter_px,
             eraser_override_px: None,
             stroke: None,
             coverage_pool: CoveragePool::default(),
-            floating: None,
-            finish: None,
-            liquify: None,
+            draft: None,
             filtered: None,
             view_scale: 1.,
             history: History::default(),
             ellipse_error_px: EditorConfig::default().ellipse_error_px,
             next_id,
             selection: None,
+        }
+    }
+
+    /// Carry persistent brush, fill, eraser and draft-mode settings onto a new
+    /// document or Training sheet without resetting the artist's tool setup.
+    pub fn copy_tool_state_from(&mut self, other: &Self) {
+        self.brush = other.brush;
+        self.secondary_ink = other.secondary_ink;
+        self.eraser_override_px = other.eraser_override_px;
+        self.fill_sampling = other.fill_sampling;
+        self.fill_options = other.fill_options;
+        self.tool_prefs = other.tool_prefs;
+        if let Some(draft) = &other.draft {
+            draft.sync_prefs(&mut self.tool_prefs);
         }
     }
 
@@ -162,25 +181,31 @@ impl Session {
     }
 
     pub fn has_draft(&self) -> bool {
-        self.floating.is_some() || self.finish.is_some() || self.liquify.is_some()
+        self.draft.is_some()
     }
 
     pub fn has_unsaved_draft(&self) -> bool {
-        self.floating.as_ref().is_some_and(|f| !f.unchanged())
-            || self.finish.as_ref().is_some_and(|f| !f.is_neutral())
-            || self.liquify.as_ref().is_some_and(|l| l.is_modified())
+        self.draft.as_ref().is_some_and(ActiveDraft::is_modified)
     }
 
     pub fn cancel_drafts(&mut self) {
-        self.cancel_liquify();
-        self.cancel_finish();
-        self.cancel_transform();
+        if let Some(draft) = self.draft.take() {
+            draft.sync_prefs(&mut self.tool_prefs);
+            draft.cancel(&mut self.document, &mut self.active, &mut self.selection);
+        }
     }
 
     pub fn commit_drafts(&mut self) -> Result<(), &'static str> {
-        self.commit_liquify();
-        self.commit_finish();
-        self.commit_transform()
+        let Some(draft) = self.draft.take() else {
+            return Ok(());
+        };
+        draft.sync_prefs(&mut self.tool_prefs);
+        draft.commit(
+            &mut self.document,
+            &mut self.active,
+            &mut self.history,
+            &mut self.selection,
+        )
     }
 
     pub fn begin(&mut self, at: Point) -> Result<(), &'static str> {
@@ -433,17 +458,27 @@ impl Session {
         self.history.future()
     }
 
+    pub fn can_undo(&self) -> bool {
+        if let Some(draft) = &self.draft {
+            draft.can_undo()
+        } else {
+            self.history.past().len() > 0
+        }
+    }
+
+    pub fn can_redo(&self) -> bool {
+        if let Some(draft) = &self.draft {
+            draft.can_redo()
+        } else {
+            self.history.future().len() > 0
+        }
+    }
+
     pub fn undo(&mut self) {
-        if self.liquify.is_some() {
-            self.cancel_liquify();
-            return;
-        }
-        if self.finish.is_some() {
-            self.cancel_finish();
-            return;
-        }
-        if self.floating.is_some() {
-            self.cancel_transform();
+        if let Some(mut draft) = self.draft.take() {
+            draft.undo(&mut self.document);
+            draft.sync_prefs(&mut self.tool_prefs);
+            self.draft = Some(draft);
             return;
         }
         if !self.drawing() {
@@ -454,7 +489,10 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
-        if self.floating.is_some() || self.finish.is_some() || self.liquify.is_some() {
+        if let Some(mut draft) = self.draft.take() {
+            draft.redo(&mut self.document);
+            draft.sync_prefs(&mut self.tool_prefs);
+            self.draft = Some(draft);
             return;
         }
         if !self.drawing() {
@@ -476,14 +514,8 @@ impl Session {
     }
 
     pub fn select(&mut self, id: LayerId) {
-        if self.liquify.is_some() {
-            self.cancel_liquify();
-        }
-        if self.finish.is_some() {
-            self.cancel_finish();
-        }
-        if self.floating.is_some() {
-            let _ = self.commit_transform();
+        if self.draft.is_some() {
+            let _ = self.commit_drafts();
         }
         if !self.drawing() && self.document.layer(id).is_some() {
             self.selected_path = None;
@@ -540,26 +572,20 @@ impl Session {
             );
         if frame_changed || resolution != self.document.resolution {
             self.commit_drafts()?;
+            if frame_changed {
+                self.set_selection("Deselect", None);
+            }
             self.apply(
                 "Canvas size",
                 Change::Frame(frame, width, height, resolution),
             );
-            if frame_changed {
-                self.selection = None;
-            }
         }
         Ok(())
     }
 
     pub fn snapshot(&mut self) -> Document {
-        if self.liquify.is_some() {
-            self.commit_liquify();
-        }
-        if self.finish.is_some() {
-            self.cancel_finish();
-        }
-        if self.floating.is_some() {
-            let _ = self.commit_transform();
+        if self.draft.is_some() {
+            let _ = self.commit_drafts();
         }
         self.history.seal();
         self.document.clone()

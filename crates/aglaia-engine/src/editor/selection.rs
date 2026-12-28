@@ -9,6 +9,17 @@ pub struct Selection {
     polygon: Option<Arc<Mask>>,
 }
 
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        self.bounds == other.bounds
+            && match (&self.polygon, &other.polygon) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
 #[derive(Debug)]
 struct Mask {
     outline: BezPath,

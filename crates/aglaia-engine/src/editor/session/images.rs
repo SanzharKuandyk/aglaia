@@ -45,6 +45,7 @@ impl Session {
             *collapsed = false;
         }
         self.next_id += 1;
+        self.set_selection("Deselect", None);
         self.apply(
             "Paste image",
             Change::Layer {
@@ -53,7 +54,6 @@ impl Session {
                 previous: id,
             },
         );
-        self.selection = None;
         self.tool = Tool::Object;
         Ok(())
     }

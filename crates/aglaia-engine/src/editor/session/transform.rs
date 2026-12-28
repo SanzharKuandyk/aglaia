@@ -1,7 +1,7 @@
 //! Lift a raster selection (or whole raster layer) into a live free-transform
 //! overlay, sharing the exact transform box and bilinear sampler as placed images.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use xilem::{
     kurbo::{Affine, Point, Rect, Vec2},
@@ -10,17 +10,44 @@ use xilem::{
 
 use crate::{
     brush::over,
-    document::{LayerId, MAX_TILES, PlacedImage, Placement, TileKey, image::rgba_len},
+    document::{Document, LayerId, MAX_TILES, PlacedImage, Placement, TileKey, image::rgba_len},
     editor::Selection,
 };
 
 use super::{
     Session,
-    history::{Change, Patch},
+    draft::{ActiveDraft, DraftHistory, DraftMode, DraftStep},
+    history::{Change, History, Patch},
+    prefs::ToolPrefs,
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TransformMode {
+    /// Free drag-move of lifted pixels with only the selection outline (no cage).
+    Move,
+    /// Full 8-handle scale, stretch, rotate and flip bounding box (`Ctrl+T`).
+    #[default]
+    Transform,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TransformState {
+    placement: Placement,
+    scale_x: f64,
+    scale_y: f64,
+    flip_x: bool,
+    flip_y: bool,
+}
+
+impl DraftStep<TransformState> for TransformState {
+    fn exchange(&mut self, target: &mut TransformState) {
+        std::mem::swap(self, target);
+    }
+}
 
 pub struct FloatingSelection {
     pub layer: LayerId,
+    pub mode: TransformMode,
     pub image: PlacedImage,
     pub scale_x: f64,
     pub scale_y: f64,
@@ -29,11 +56,58 @@ pub struct FloatingSelection {
     original: Placement,
     original_selection: Option<Selection>,
     cut_before: Patch,
+    history: DraftHistory<TransformState>,
 }
 
 impl FloatingSelection {
+    fn state(&self) -> TransformState {
+        TransformState {
+            placement: self.image.placement,
+            scale_x: self.scale_x,
+            scale_y: self.scale_y,
+            flip_x: self.flip_x,
+            flip_y: self.flip_y,
+        }
+    }
+
+    fn apply_state(&mut self, state: TransformState) {
+        self.image.placement = state.placement;
+        self.scale_x = state.scale_x;
+        self.scale_y = state.scale_y;
+        self.flip_x = state.flip_x;
+        self.flip_y = state.flip_y;
+    }
+
+    fn record_step(&mut self, previous: TransformState, merge: Option<(u8, Duration)>) {
+        if self.state() == previous {
+            return;
+        }
+        match merge {
+            Some((key, window)) => self.history.record_merged(previous, key, window),
+            None => self.history.record(previous),
+        }
+    }
     pub fn original_selection(&self) -> Option<&Selection> {
         self.original_selection.as_ref()
+    }
+
+    pub fn offset(&self) -> Vec2 {
+        self.image.placement.center - self.original.center
+    }
+
+    /// True when `at` (document space) falls inside the moved selection shape
+    /// (polygon-accurate for lasso selections) or lifted pixels.
+    pub fn contains(&self, at: Point) -> bool {
+        if let Some(selection) = &self.original_selection {
+            let local = self
+                .mask_transform(self.image.placement, self.scale_x, self.scale_y)
+                .inverse()
+                * at;
+            selection.contains(local.x.floor() as i32, local.y.floor() as i32)
+        } else {
+            let local = self.transform().inverse() * at;
+            self.image.rect().contains(local)
+        }
     }
 
     pub fn mask_transform(&self, placement: Placement, scale_x: f64, scale_y: f64) -> Affine {
@@ -89,26 +163,229 @@ impl FloatingSelection {
     }
 }
 
+impl DraftMode for FloatingSelection {
+    fn is_modified(&self) -> bool {
+        !self.unchanged()
+    }
+
+    fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    fn undo(&mut self, _doc: &mut Document) -> bool {
+        let mut current = self.state();
+        if !self.history.undo(&mut current) {
+            return false;
+        }
+        self.apply_state(current);
+        true
+    }
+
+    fn redo(&mut self, _doc: &mut Document) -> bool {
+        let mut current = self.state();
+        if !self.history.redo(&mut current) {
+            return false;
+        }
+        self.apply_state(current);
+        true
+    }
+
+    fn reset(&mut self, _doc: &mut Document) {
+        let previous = self.state();
+        self.image.placement = self.original;
+        self.scale_x = 1.;
+        self.scale_y = 1.;
+        self.flip_x = false;
+        self.flip_y = false;
+        self.record_step(previous, None);
+    }
+
+    fn sync_prefs(&self, _prefs: &mut ToolPrefs) {}
+
+    fn cancel(self, doc: &mut Document, active: &mut LayerId, selection: &mut Option<Selection>) {
+        Change::Pixels(self.layer, self.cut_before).exchange(doc, active);
+        *selection = self.original_selection;
+    }
+
+    fn commit(
+        self,
+        doc: &mut Document,
+        active: &mut LayerId,
+        history: &mut History,
+        selection: &mut Option<Selection>,
+    ) -> Result<(), &'static str> {
+        if self.unchanged() {
+            Change::Pixels(self.layer, self.cut_before).exchange(doc, active);
+            *selection = self.original_selection;
+            return Ok(());
+        }
+        let paint_bounds = doc.paint_bounds();
+        let integer_origin = self.integer_origin();
+        let transform = self.transform();
+        let inverse = transform.inverse();
+        let filter_x = (1. / self.scale_x.abs()).clamp(1., 16.);
+        let filter_y = (1. / self.scale_y.abs()).clamp(1., 16.);
+        let dest_bounds = if let Some((ox, oy)) = integer_origin {
+            Rect::new(
+                f64::from(ox),
+                f64::from(oy),
+                f64::from(ox) + f64::from(self.image.data.width),
+                f64::from(oy) + f64::from(self.image.data.height),
+            )
+            .intersect(paint_bounds)
+        } else {
+            transform
+                .transform_rect_bbox(self.image.rect())
+                .expand()
+                .intersect(paint_bounds)
+        };
+        let mut before = self.cut_before;
+        let mut tile_count = doc.tile_count();
+        let mut full = false;
+
+        if dest_bounds.area() > 0. {
+            let (min, _) = TileKey::address(dest_bounds.x0 as i32, dest_bounds.y0 as i32);
+            let (max, _) = TileKey::address(dest_bounds.x1 as i32 - 1, dest_bounds.y1 as i32 - 1);
+            let layer = doc.layer_mut(self.layer);
+            let src_bytes = self.image.data.data.as_ref();
+            let src_w = self.image.data.width as i32;
+            let src_h = self.image.data.height as i32;
+            'tiles: for ty in min.y..=max.y {
+                for tx in min.x..=max.x {
+                    let key = TileKey { x: tx, y: ty };
+                    let overlap = key.rect().intersect(dest_bounds);
+                    if overlap.area() == 0. {
+                        continue;
+                    }
+                    let old = layer.raster().get(&key).cloned();
+                    let mut next = old.clone().unwrap_or_default();
+                    let mut touched = false;
+                    for y in overlap.y0 as i32..overlap.y1 as i32 {
+                        let (_, start) = TileKey::address(overlap.x0 as i32, y);
+                        let span = &mut next.edit()[start..start + overlap.width() as usize * 4];
+                        if let Some((ox, oy)) = integer_origin {
+                            let local_y = y - oy;
+                            let sy = if self.flip_y {
+                                src_h - 1 - local_y
+                            } else {
+                                local_y
+                            };
+                            let row_start = sy as usize * src_w as usize * 4;
+                            for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                                let local_x = overlap.x0 as i32 + i as i32 - ox;
+                                let sx = if self.flip_x {
+                                    src_w - 1 - local_x
+                                } else {
+                                    local_x
+                                };
+                                let idx = row_start + sx as usize * 4;
+                                let sample = [
+                                    src_bytes[idx],
+                                    src_bytes[idx + 1],
+                                    src_bytes[idx + 2],
+                                    src_bytes[idx + 3],
+                                ];
+                                if sample[3] == 0 {
+                                    continue;
+                                }
+                                *dst = over(sample, *dst);
+                                touched = true;
+                            }
+                        } else {
+                            for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                                let x = overlap.x0 as i32 + i as i32;
+                                let sample = sample_bicubic(
+                                    &self.image.data,
+                                    inverse * Point::new(x as f64 + 0.5, y as f64 + 0.5),
+                                    filter_x,
+                                    filter_y,
+                                );
+                                if sample[3] == 0 {
+                                    continue;
+                                }
+                                *dst = over(sample, *dst);
+                                touched = true;
+                            }
+                        }
+                    }
+                    if !touched {
+                        continue;
+                    }
+                    if old.is_none() {
+                        if tile_count >= MAX_TILES {
+                            full = true;
+                            break 'tiles;
+                        }
+                        tile_count += 1;
+                    }
+                    before.entry(key).or_insert(old);
+                    next.compact();
+                    if next.is_blank() {
+                        layer.raster_mut().remove(&key);
+                    } else {
+                        layer.raster_mut().insert(key, next);
+                    }
+                }
+            }
+        }
+
+        if full {
+            Change::Pixels(self.layer, before).exchange(doc, active);
+            *selection = self.original_selection;
+            return Err("Transform exceeds document memory limit");
+        }
+        let layer = doc.layer_mut(self.layer);
+        before.retain(|key, prev| layer.raster().get(key) != prev.as_ref());
+        layer.content_epoch += 1;
+        if !before.is_empty() {
+            history.record("Transform", Change::Pixels(self.layer, before), doc);
+        }
+        Ok(())
+    }
+}
+
 impl Session {
     pub fn floating(&self) -> Option<&FloatingSelection> {
-        self.floating.as_ref()
+        match &self.draft {
+            Some(ActiveDraft::Transform(floating)) => Some(floating),
+            _ => None,
+        }
     }
 
     pub fn floating_mut(&mut self) -> Option<&mut FloatingSelection> {
-        self.floating.as_mut()
+        match &mut self.draft {
+            Some(ActiveDraft::Transform(floating)) => Some(floating),
+            _ => None,
+        }
     }
 
     /// Lift painted pixels inside the active selection (or the entire active
-    /// raster layer when no selection exists) into a live transform box.
-    pub fn begin_transform(&mut self) -> Result<(), &'static str> {
-        if self.floating.is_some() {
+    /// raster layer) for free drag-move without showing a transform cage.
+    pub fn begin_move(&mut self) -> Result<(), &'static str> {
+        if self.floating().is_some() {
             return Ok(());
         }
-        if self.liquify.is_some() {
-            self.cancel_liquify();
+        self.begin_floating(TransformMode::Move)
+    }
+
+    /// Lift painted pixels inside the active selection (or the entire active
+    /// raster layer when no selection exists) into a live 8-handle transform box.
+    /// Upgrades an active Move draft to Transform in-place without resampling.
+    pub fn begin_transform(&mut self) -> Result<(), &'static str> {
+        if let Some(floating) = self.floating_mut() {
+            floating.mode = TransformMode::Transform;
+            return Ok(());
         }
-        if self.finish.is_some() {
-            self.cancel_finish();
+        self.begin_floating(TransformMode::Transform)
+    }
+
+    fn begin_floating(&mut self, mode: TransformMode) -> Result<(), &'static str> {
+        if self.draft.is_some() {
+            self.commit_drafts()?;
         }
         if self.drawing() {
             return Err("Finish the current stroke first");
@@ -238,8 +515,9 @@ impl Session {
             placement,
         };
         let original_selection = self.selection.take();
-        self.floating = Some(FloatingSelection {
+        self.draft = Some(ActiveDraft::Transform(FloatingSelection {
             layer: layer_id,
+            mode,
             image,
             scale_x: 1.,
             scale_y: 1.,
@@ -248,181 +526,62 @@ impl Session {
             original: placement,
             original_selection,
             cut_before,
-        });
+            history: DraftHistory::default(),
+        }));
         Ok(())
     }
 
+    pub fn apply_floating_drag(&mut self, placement: Placement, scale_x: f64, scale_y: f64) {
+        if let Some(ActiveDraft::Transform(floating)) = &mut self.draft {
+            let previous = floating.state();
+            floating.image.placement = placement;
+            floating.scale_x = scale_x;
+            floating.scale_y = scale_y;
+            floating.record_step(previous, None);
+        }
+    }
+
     pub fn flip_floating(&mut self, horizontal: bool) {
-        if let Some(floating) = &mut self.floating {
+        if let Some(ActiveDraft::Transform(floating)) = &mut self.draft {
+            let previous = floating.state();
             if horizontal {
                 floating.flip_x = !floating.flip_x;
             } else {
                 floating.flip_y = !floating.flip_y;
             }
+            floating.record_step(previous, None);
         }
     }
 
     pub fn nudge_floating(&mut self, delta: Vec2) {
-        if let Some(floating) = &mut self.floating {
+        let merge = self.history.merge_window();
+        if let Some(ActiveDraft::Transform(floating)) = &mut self.draft {
+            let previous = floating.state();
             floating.image.placement.center += delta;
+            floating.record_step(previous, Some((1, merge)));
         }
     }
 
     pub fn reset_floating(&mut self) {
-        if let Some(floating) = &mut self.floating {
-            floating.image.placement = floating.original;
-            floating.scale_x = 1.;
-            floating.scale_y = 1.;
-            floating.flip_x = false;
-            floating.flip_y = false;
-        }
+        let Some(ActiveDraft::Transform(mut floating)) = self.draft.take() else {
+            return;
+        };
+        floating.reset(&mut self.document);
+        self.draft = Some(ActiveDraft::Transform(floating));
     }
 
     pub fn cancel_transform(&mut self) {
-        let Some(floating) = self.floating.take() else {
+        if !matches!(self.draft, Some(ActiveDraft::Transform(_))) {
             return;
-        };
-        Change::Pixels(floating.layer, floating.cut_before)
-            .exchange(&mut self.document, &mut self.active);
-        self.selection = floating.original_selection;
+        }
+        self.cancel_drafts();
     }
 
     pub fn commit_transform(&mut self) -> Result<(), &'static str> {
-        let Some(floating) = self.floating.take() else {
-            return Ok(());
-        };
-        if floating.unchanged() {
-            Change::Pixels(floating.layer, floating.cut_before)
-                .exchange(&mut self.document, &mut self.active);
-            self.selection = floating.original_selection;
+        if !matches!(self.draft, Some(ActiveDraft::Transform(_))) {
             return Ok(());
         }
-        let paint_bounds = self.document.paint_bounds();
-        let integer_origin = floating.integer_origin();
-        let transform = floating.transform();
-        let inverse = transform.inverse();
-        let filter_x = (1. / floating.scale_x.abs()).clamp(1., 16.);
-        let filter_y = (1. / floating.scale_y.abs()).clamp(1., 16.);
-        let dest_bounds = if let Some((ox, oy)) = integer_origin {
-            Rect::new(
-                f64::from(ox),
-                f64::from(oy),
-                f64::from(ox) + f64::from(floating.image.data.width),
-                f64::from(oy) + f64::from(floating.image.data.height),
-            )
-            .intersect(paint_bounds)
-        } else {
-            transform
-                .transform_rect_bbox(floating.image.rect())
-                .expand()
-                .intersect(paint_bounds)
-        };
-        let mut before = floating.cut_before;
-        let mut tile_count = self.document.tile_count();
-        let mut full = false;
-
-        if dest_bounds.area() > 0. {
-            let (min, _) = TileKey::address(dest_bounds.x0 as i32, dest_bounds.y0 as i32);
-            let (max, _) = TileKey::address(dest_bounds.x1 as i32 - 1, dest_bounds.y1 as i32 - 1);
-            let layer = self.document.layer_mut(floating.layer);
-            let src_bytes = floating.image.data.data.as_ref();
-            let src_w = floating.image.data.width as i32;
-            let src_h = floating.image.data.height as i32;
-            'tiles: for ty in min.y..=max.y {
-                for tx in min.x..=max.x {
-                    let key = TileKey { x: tx, y: ty };
-                    let overlap = key.rect().intersect(dest_bounds);
-                    if overlap.area() == 0. {
-                        continue;
-                    }
-                    let old = layer.raster().get(&key).cloned();
-                    let mut next = old.clone().unwrap_or_default();
-                    let mut touched = false;
-                    for y in overlap.y0 as i32..overlap.y1 as i32 {
-                        let (_, start) = TileKey::address(overlap.x0 as i32, y);
-                        let span = &mut next.edit()[start..start + overlap.width() as usize * 4];
-                        if let Some((ox, oy)) = integer_origin {
-                            let local_y = y - oy;
-                            let sy = if floating.flip_y {
-                                src_h - 1 - local_y
-                            } else {
-                                local_y
-                            };
-                            let row_start = sy as usize * src_w as usize * 4;
-                            for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                                let local_x = overlap.x0 as i32 + i as i32 - ox;
-                                let sx = if floating.flip_x {
-                                    src_w - 1 - local_x
-                                } else {
-                                    local_x
-                                };
-                                let idx = row_start + sx as usize * 4;
-                                let sample = [
-                                    src_bytes[idx],
-                                    src_bytes[idx + 1],
-                                    src_bytes[idx + 2],
-                                    src_bytes[idx + 3],
-                                ];
-                                if sample[3] == 0 {
-                                    continue;
-                                }
-                                *dst = over(sample, *dst);
-                                touched = true;
-                            }
-                        } else {
-                            for (i, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                                let x = overlap.x0 as i32 + i as i32;
-                                let sample = sample_bicubic(
-                                    &floating.image.data,
-                                    inverse * Point::new(x as f64 + 0.5, y as f64 + 0.5),
-                                    filter_x,
-                                    filter_y,
-                                );
-                                if sample[3] == 0 {
-                                    continue;
-                                }
-                                *dst = over(sample, *dst);
-                                touched = true;
-                            }
-                        }
-                    }
-                    if !touched {
-                        continue;
-                    }
-                    if old.is_none() {
-                        if tile_count >= MAX_TILES {
-                            full = true;
-                            break 'tiles;
-                        }
-                        tile_count += 1;
-                    }
-                    before.entry(key).or_insert(old);
-                    next.compact();
-                    if next.is_blank() {
-                        layer.raster_mut().remove(&key);
-                    } else {
-                        layer.raster_mut().insert(key, next);
-                    }
-                }
-            }
-        }
-
-        if full {
-            Change::Pixels(floating.layer, before).exchange(&mut self.document, &mut self.active);
-            self.selection = floating.original_selection;
-            return Err("Transform exceeds document memory limit");
-        }
-        let layer = self.document.layer_mut(floating.layer);
-        before.retain(|key, prev| layer.raster().get(key) != prev.as_ref());
-        layer.content_epoch += 1;
-        if !before.is_empty() {
-            self.history.record(
-                "Transform",
-                Change::Pixels(floating.layer, before),
-                &self.document,
-            );
-        }
-        Ok(())
+        self.commit_drafts()
     }
 }
 
@@ -674,5 +833,53 @@ mod tests {
             max_alpha >= 200,
             "downscaled rotated line lost too much opacity: {max_alpha}"
         );
+    }
+
+    #[test]
+    fn transform_edits_and_reset_undo_redo_without_exiting_mode() {
+        let mut s = Session::new(Document::new("TransformUndo".into(), 64, 64).unwrap());
+        let id = s.active();
+        let mut tile = Tile::default();
+        let (_, off) = TileKey::address(20, 20);
+        tile.edit()[off..off + 4].copy_from_slice(&[200, 40, 40, 255]);
+        s.document
+            .layer_mut(id)
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+
+        s.begin_transform().unwrap();
+        let start = s.floating().unwrap().image.placement;
+        let moved = Placement {
+            center: start.center + Vec2::new(12., 0.),
+            ..start
+        };
+        s.apply_floating_drag(moved, 1., 1.);
+        s.flip_floating(true);
+        assert!(s.floating().unwrap().flip_x);
+
+        // Undo reverts flip while keeping drag move and staying in Transform.
+        s.undo();
+        assert!(s.floating().is_some());
+        assert!(!s.floating().unwrap().flip_x);
+        assert_eq!(s.floating().unwrap().image.placement, moved);
+
+        // Redo restores flip.
+        s.redo();
+        assert!(s.floating().unwrap().flip_x);
+
+        // Reset restores origin AND can be undone back to the moved+flipped state.
+        s.reset_floating();
+        assert!(s.floating().unwrap().unchanged());
+        s.undo();
+        assert!(s.floating().unwrap().flip_x);
+        assert_eq!(s.floating().unwrap().image.placement, moved);
+
+        // Undoing back to start stays in Transform even on extra Ctrl+Z presses.
+        s.undo();
+        s.undo();
+        assert!(s.floating().unwrap().unchanged());
+        assert!(!s.can_undo());
+        s.undo();
+        assert!(s.floating().is_some());
     }
 }

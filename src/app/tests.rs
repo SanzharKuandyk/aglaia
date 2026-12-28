@@ -179,12 +179,25 @@ fn dragging_inside_lasso_selection_lifts_and_moves_pixels_without_ctrl_t() {
         pressure: 1.,
     });
     assert!(app.editor.session.floating().is_some());
+    assert_eq!(
+        app.editor.session.floating().unwrap().mode,
+        crate::editor::TransformMode::Move
+    );
     app.pointer(Released {
         point: center + (60., 0.),
         pressure: 1.,
     });
     let floating = app.editor.session.floating().unwrap();
-    assert!(floating.image.placement.center.x > doc_center.x + 20.);
+    assert_eq!(floating.mode, crate::editor::TransformMode::Move);
+    let moved_center = floating.image.placement.center;
+    assert!(moved_center.x > doc_center.x + 20.);
+
+    // Pressing Ctrl+T upgrades Move to full Transform in-place without losing offset or undo.
+    app.dispatch(Command::Transform);
+    let floating = app.editor.session.floating().unwrap();
+    assert_eq!(floating.mode, crate::editor::TransformMode::Transform);
+    assert_eq!(floating.image.placement.center, moved_center);
+    assert!(app.editor.session.can_undo());
 }
 
 #[test]
@@ -614,15 +627,16 @@ fn working_tools_survive_switches_documents_and_clean_close() {
     let mut b = App::new();
     b.receive(Reply::BrushesLoaded(Ok(b.brushes.shelf.encode())));
     b.receive(Reply::ToolsLoaded(Ok(data)));
+    assert_eq!(b.brushes.shelf.active, 1);
+    assert_eq!(b.editor.session.tool_diameter(), 17);
+    b.dispatch(Command::Eraser);
+    assert_eq!(b.editor.session.tool_diameter(), 24);
+    b.select_brush(0);
     assert_eq!(b.brushes.shelf.active().name, "Pencil");
     assert_eq!(b.editor.session.tool_diameter(), 9);
     assert_eq!(b.editor.session.brush.opacity, 43);
-    b.dispatch(Command::Eraser);
-    assert_eq!(b.editor.session.tool_diameter(), 24);
     b.select_brush(1);
     assert_eq!(b.editor.session.tool_diameter(), 17);
-    b.select_brush(0);
-    assert_eq!(b.editor.session.brush.opacity, 43);
     assert!(!b.dirty());
 }
 

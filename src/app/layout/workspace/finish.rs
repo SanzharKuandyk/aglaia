@@ -167,7 +167,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                 scrub("Hue", (hsv.hue + 180) as u32, 0..=360, "°", |a, v| {
                     a.drawing_editor()
                         .session
-                        .update_finish(|d| d.hsv.hue = v as i16 - 180);
+                        .update_finish_scrub(1, |d| d.hsv.hue = v as i16 - 180);
                 })
                 .signed_offset(-180)
                 .height(24.px()),
@@ -179,7 +179,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     |a, v| {
                         a.drawing_editor()
                             .session
-                            .update_finish(|d| d.hsv.saturation = (v as i32 - 100) as i8);
+                            .update_finish_scrub(2, |d| d.hsv.saturation = (v as i32 - 100) as i8);
                     },
                 )
                 .signed_offset(-100)
@@ -192,7 +192,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     |a, v| {
                         a.drawing_editor()
                             .session
-                            .update_finish(|d| d.hsv.lightness = (v as i32 - 100) as i8);
+                            .update_finish_scrub(3, |d| d.hsv.lightness = (v as i32 - 100) as i8);
                     },
                 )
                 .signed_offset(-100)
@@ -262,7 +262,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     |a, v| {
                         a.drawing_editor()
                             .session
-                            .update_finish(|d| d.curve.shadows = (v as i32 - 50) as i8);
+                            .update_finish_scrub(4, |d| d.curve.shadows = (v as i32 - 50) as i8);
                     },
                 )
                 .signed_offset(-50)
@@ -275,7 +275,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     |a, v| {
                         a.drawing_editor()
                             .session
-                            .update_finish(|d| d.curve.midtones = (v as i32 - 50) as i8);
+                            .update_finish_scrub(5, |d| d.curve.midtones = (v as i32 - 50) as i8);
                     },
                 )
                 .signed_offset(-50)
@@ -288,7 +288,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     |a, v| {
                         a.drawing_editor()
                             .session
-                            .update_finish(|d| d.curve.highlights = (v as i32 - 50) as i8);
+                            .update_finish_scrub(6, |d| d.curve.highlights = (v as i32 - 50) as i8);
                     },
                 )
                 .signed_offset(-50)
@@ -301,7 +301,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     |a, v| {
                         a.drawing_editor()
                             .session
-                            .update_finish(|d| d.curve.split_tone = (v as i32 - 50) as i8);
+                            .update_finish_scrub(7, |d| d.curve.split_tone = (v as i32 - 50) as i8);
                     },
                 )
                 .signed_offset(-50)
@@ -320,7 +320,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                 |a, v| {
                     a.drawing_editor()
                         .session
-                        .update_finish(|d| d.blur_radius = v as u8);
+                        .update_finish_scrub(8, |d| d.blur_radius = v as u8);
                 },
             )
             .height(24.px()),
@@ -339,9 +339,12 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                     .iter()
                     .map(|&(preset, name)| {
                         chip(name, g.preset == preset, move |a| {
-                            a.drawing_editor()
-                                .session
-                                .update_finish(|d| d.gradient.preset = preset);
+                            a.drawing_editor().session.update_finish(|d| {
+                                d.gradient.preset = preset;
+                                if d.gradient.strength == 0 {
+                                    d.gradient.strength = 100;
+                                }
+                            });
                         })
                         .flex(1.)
                     })
@@ -355,7 +358,7 @@ fn body(app: &App, draft: &FinishDraft) -> impl WidgetView<App> + use<> {
                 scrub("Strength", u32::from(g.strength), 0..=100, "%", |a, v| {
                     a.drawing_editor()
                         .session
-                        .update_finish(|d| d.gradient.strength = v as u8);
+                        .update_finish_scrub(9, |d| d.gradient.strength = v as u8);
                 })
                 .height(24.px()),
             ))
@@ -451,9 +454,7 @@ pub(super) fn panel(app: &App) -> Option<impl WidgetView<App> + use<>> {
     let footer = flex_row((
         hinted(
             footer_btn("Reset", "R", MUTED, raised_bg(), hairline(), |a| {
-                a.drawing_editor()
-                    .session
-                    .update_finish(FinishDraft::reset_active);
+                a.drawing_editor().session.reset_finish();
             }),
             "Reset finish",
             "R · Reset active Finish adjustments",

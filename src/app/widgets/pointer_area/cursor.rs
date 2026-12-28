@@ -12,6 +12,7 @@ use crate::brush::{
     BRISTLES, Brush, FLAT_MAJOR_RATIO, FLAT_MINOR_RATIO, Tip, WEDGE_ALONG_RATIO, WEDGE_HARD_OFFSET,
     tilt_shading_amount, tilt_shading_axes,
 };
+use crate::editor::Selection;
 
 // Keep ultra-fine tips legible even when zoomed far out (and with the OS
 // crosshair hidden) by clamping the drawn ring to a visible minimum radius.
@@ -57,7 +58,7 @@ impl TipOutline {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PointerCursor {
     Brush {
         outline: TipOutline,
@@ -71,27 +72,31 @@ pub enum PointerCursor {
     },
     Icon(CursorIcon),
     Transform(Handles),
-    /// Active selection bounds in viewport coordinates: hovering inside shows
-    /// `Move` to hint instant drag-to-transform; outside stays `Crosshair`.
-    Selection(Rect),
+    /// Active or moving selection mask mapped from viewport into mask space:
+    /// hovering inside the exact polygon shows `Move`; outside shows `outside`.
+    Selection {
+        selection: Selection,
+        inverse: Affine,
+        outside: CursorIcon,
+    },
 }
 
 impl PointerCursor {
-    pub(super) fn icon(self, pressed: bool) -> CursorIcon {
+    pub(super) fn icon(&self, pressed: bool) -> CursorIcon {
         match self {
             Self::Icon(CursorIcon::Grab) if pressed => CursorIcon::Grabbing,
-            Self::Icon(icon) => icon,
+            Self::Icon(icon) => *icon,
             Self::Transform(_) => CursorIcon::Default,
-            Self::Selection(_) => CursorIcon::Crosshair,
+            Self::Selection { outside, .. } => *outside,
             Self::Brush { .. } | Self::Eraser { .. } => CursorIcon::Crosshair,
         }
     }
 
-    pub(super) fn has_footprint(self) -> bool {
+    pub(super) fn has_footprint(&self) -> bool {
         matches!(self, Self::Brush { .. } | Self::Eraser { .. })
     }
 
-    pub(super) fn preview_at_center(self) -> bool {
+    pub(super) fn preview_at_center(&self) -> bool {
         matches!(
             self,
             Self::Brush {
@@ -105,7 +110,7 @@ impl PointerCursor {
     }
 
     pub(super) fn paint(
-        self,
+        &self,
         painter: &mut Painter<'_>,
         bounds: Rect,
         center: Point,
@@ -120,7 +125,7 @@ impl PointerCursor {
                     outline
                         .fixed_angle
                         .unwrap_or(if tilt > 0.08 { azimuth } else { travel_angle });
-                draw_tip_outline(painter, center, outline, angle, tilt, Color::WHITE, 1.15);
+                draw_tip_outline(painter, center, *outline, angle, tilt, Color::WHITE, 1.15);
             }
             Self::Eraser {
                 radius,
@@ -130,16 +135,16 @@ impl PointerCursor {
             } => {
                 let outline = TipOutline {
                     tip: Tip::Round,
-                    radius,
+                    radius: *radius,
                     roundness: 1.,
                     fixed_angle: None,
                     tilt_shading: 0.,
                     shape_mode: false,
-                    show_dot,
+                    show_dot: *show_dot,
                 };
-                draw_tip_outline(painter, center, outline, FRAC_PI_4, 0., accent, 1.45);
+                draw_tip_outline(painter, center, outline, FRAC_PI_4, 0., *accent, 1.45);
             }
-            Self::Transform(_) | Self::Selection(_) | Self::Icon(_) => {}
+            Self::Transform(_) | Self::Selection { .. } | Self::Icon(_) => {}
         }
         painter.pop_clip();
     }

@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use xilem::kurbo::{Point, Rect, Vec2};
 
 use crate::{
-    document::{Document, EDGE, LayerId, MAX_TILES, Tile, TileKey},
+    document::{Document, EDGE, LayerId, MAX_TILES, Tile, TileKey, clip_group_end},
     editor::Selection,
 };
 
 use super::{
     Session,
-    history::{Change, Patch},
+    draft::{ActiveDraft, DraftHistory, DraftMode, DraftStep},
+    history::{Change, History, Patch},
+    prefs::{LIQUIFY_DEFAULT_DIAMETER, ToolPrefs},
 };
 
 const GRID_STEP: i32 = 4;
@@ -87,6 +89,39 @@ struct LiquifyTarget {
     alpha_locked: bool,
 }
 
+type FieldTile = Box<[[f32; 2]; GRID_CELLS]>;
+type FieldMap = BTreeMap<TileKey, FieldTile>;
+
+struct LiquifyFieldDelta {
+    tiles: BTreeMap<TileKey, Option<FieldTile>>,
+}
+
+struct LiquifyFieldTarget<'a> {
+    field: &'a mut FieldMap,
+    dirty: &'a mut BTreeSet<TileKey>,
+}
+
+impl DraftStep<LiquifyFieldTarget<'_>> for LiquifyFieldDelta {
+    fn exchange(&mut self, target: &mut LiquifyFieldTarget<'_>) {
+        for (key, saved) in &mut self.tiles {
+            *saved = match saved.take() {
+                Some(tile) => target.field.insert(*key, tile),
+                None => target.field.remove(key),
+            };
+            // Bilinear field sampling reads (gx+1, gy+1), so a grid tile edit
+            // can also influence the adjacent west/north pixel tiles.
+            for dy in -1..=0 {
+                for dx in -1..=0 {
+                    target.dirty.insert(TileKey {
+                        x: key.x + dx,
+                        y: key.y + dy,
+                    });
+                }
+            }
+        }
+    }
+}
+
 pub struct LiquifyDraft {
     pub mode: LiquifyMode,
     pub scope: LiquifyScope,
@@ -94,10 +129,12 @@ pub struct LiquifyDraft {
     pub strength: u8,
     pub reverse: bool,
     targets: Vec<LiquifyTarget>,
-    field: BTreeMap<TileKey, Box<[[f32; 2]; GRID_CELLS]>>,
+    field: FieldMap,
     touched_tiles: BTreeSet<TileKey>,
     selection: Option<Selection>,
     modified: bool,
+    history: DraftHistory<LiquifyFieldDelta>,
+    pending_stroke: Option<BTreeMap<TileKey, Option<FieldTile>>>,
 }
 
 impl LiquifyDraft {
@@ -130,6 +167,146 @@ impl LiquifyDraft {
     pub fn set_strength(&mut self, strength: u8) {
         self.strength = strength.clamp(LIQUIFY_STRENGTH_MIN, LIQUIFY_STRENGTH_MAX);
     }
+
+    pub(super) fn finish_stroke(&mut self) {
+        let Some(mut before_tiles) = self.pending_stroke.take() else {
+            return;
+        };
+        let keys: Vec<TileKey> = before_tiles.keys().copied().collect();
+        for key in keys {
+            if self
+                .field
+                .get(&key)
+                .is_some_and(|tile| tile.iter().all(|&v| v == [0., 0.]))
+            {
+                self.field.remove(&key);
+            }
+        }
+        before_tiles.retain(|key, before| {
+            let after = self.field.get(key).map(Box::as_ref);
+            before.as_deref() != after
+        });
+        if !before_tiles.is_empty() {
+            self.history.record(LiquifyFieldDelta {
+                tiles: before_tiles,
+            });
+        }
+        self.modified = !self.field.is_empty();
+    }
+
+    fn apply_history_step(&mut self, doc: &mut Document, redo: bool) -> bool {
+        self.finish_stroke();
+        let mut dirty = BTreeSet::new();
+        let changed = {
+            let mut target = LiquifyFieldTarget {
+                field: &mut self.field,
+                dirty: &mut dirty,
+            };
+            if redo {
+                self.history.redo(&mut target)
+            } else {
+                self.history.undo(&mut target)
+            }
+        };
+        if !changed {
+            return false;
+        }
+        self.modified = !self.field.is_empty();
+        if self.field.is_empty() {
+            restore_targets(doc, &self.targets, &self.touched_tiles);
+        } else if !dirty.is_empty() {
+            let keys: Vec<TileKey> = dirty.into_iter().collect();
+            resample_keys(doc, self, &keys);
+        }
+        true
+    }
+}
+
+impl DraftMode for LiquifyDraft {
+    fn is_modified(&self) -> bool {
+        self.modified
+    }
+
+    fn can_undo(&self) -> bool {
+        self.pending_stroke.is_some() || self.history.can_undo()
+    }
+
+    fn can_redo(&self) -> bool {
+        self.pending_stroke.is_none() && self.history.can_redo()
+    }
+
+    fn undo(&mut self, doc: &mut Document) -> bool {
+        self.apply_history_step(doc, false)
+    }
+
+    fn redo(&mut self, doc: &mut Document) -> bool {
+        self.apply_history_step(doc, true)
+    }
+
+    fn reset(&mut self, doc: &mut Document) {
+        self.finish_stroke();
+        if self.field.is_empty() {
+            return;
+        }
+        let tiles = std::mem::take(&mut self.field)
+            .into_iter()
+            .map(|(k, v)| (k, Some(v)))
+            .collect();
+        self.history.record(LiquifyFieldDelta { tiles });
+        restore_targets(doc, &self.targets, &self.touched_tiles);
+        self.modified = false;
+    }
+
+    fn sync_prefs(&self, prefs: &mut ToolPrefs) {
+        prefs.liquify.mode = self.mode;
+        prefs.liquify.diameter = self.diameter;
+        prefs.liquify.strength = self.strength;
+        prefs.liquify.reverse = self.reverse;
+    }
+
+    fn cancel(self, doc: &mut Document, _active: &mut LayerId, _selection: &mut Option<Selection>) {
+        restore_targets(doc, &self.targets, &self.touched_tiles);
+    }
+
+    fn commit(
+        mut self,
+        doc: &mut Document,
+        _active: &mut LayerId,
+        history: &mut History,
+        _selection: &mut Option<Selection>,
+    ) -> Result<(), &'static str> {
+        self.finish_stroke();
+        if !self.modified || self.touched_tiles.is_empty() {
+            restore_targets(doc, &self.targets, &self.touched_tiles);
+            return Ok(());
+        }
+        let mut patches: Vec<(LayerId, Patch)> = Vec::new();
+        for target in &self.targets {
+            let layer = doc.layer(target.layer).expect("target exists");
+            let mut patch = Patch::new();
+            for &key in &self.touched_tiles {
+                let before = target.original.get(&key);
+                let after = layer.raster().get(&key);
+                if before != after {
+                    patch.insert(key, before.cloned());
+                }
+            }
+            if !patch.is_empty() {
+                patches.push((target.layer, patch));
+            }
+        }
+        if patches.is_empty() {
+            return Ok(());
+        }
+        let change = if patches.len() == 1 {
+            let (id, patch) = patches.into_iter().next().expect("checked");
+            Change::Pixels(id, patch)
+        } else {
+            Change::MultiPixels(patches)
+        };
+        history.record("Liquify", change, doc);
+        Ok(())
+    }
 }
 
 fn target_ids(doc: &Document, active: LayerId, scope: LiquifyScope) -> Vec<LayerId> {
@@ -146,15 +323,19 @@ fn target_ids(doc: &Document, active: LayerId, scope: LiquifyScope) -> Vec<Layer
             let Some(pos) = doc.layers.iter().position(|l| l.id == active) else {
                 return Vec::new();
             };
-            // Walk down to the unclipped base of this clipping group.
+            if doc.layers[pos].is_folder() {
+                return Vec::new();
+            }
+            // Walk down to the unclipped base within the same folder boundary.
             let mut base = pos;
-            while base > 0 && doc.layers[base].clipped {
+            while base > 0
+                && doc.layers[base].clipped
+                && !doc.layers[base - 1].is_folder()
+                && doc.layers[base - 1].parent == doc.layers[base].parent
+            {
                 base -= 1;
             }
-            let mut end = base + 1;
-            while end < doc.layers.len() && doc.layers[end].clipped {
-                end += 1;
-            }
+            let end = clip_group_end(&doc.layers, base);
             doc.layers[base..end]
                 .iter()
                 .filter(|l| editable_raster(l))
@@ -404,6 +585,13 @@ fn apply_substep(
     if updates.is_empty() {
         return None;
     }
+    let pending = draft.pending_stroke.get_or_insert_with(BTreeMap::new);
+    for &(gx, gy, _) in &updates {
+        let (key, _) = grid_key(gx, gy);
+        pending
+            .entry(key)
+            .or_insert_with(|| draft.field.get(&key).cloned());
+    }
     for (gx, gy, val) in updates {
         grid_set(&mut draft.field, gx, gy, val);
     }
@@ -543,29 +731,36 @@ fn restore_targets(doc: &mut Document, targets: &[LiquifyTarget], touched: &BTre
 
 impl Session {
     pub fn liquify_draft(&self) -> Option<&LiquifyDraft> {
-        self.liquify.as_ref()
+        match &self.draft {
+            Some(ActiveDraft::Liquify(draft)) => Some(draft),
+            _ => None,
+        }
     }
 
     pub fn liquify_draft_mut(&mut self) -> Option<&mut LiquifyDraft> {
-        self.liquify.as_mut()
+        match &mut self.draft {
+            Some(ActiveDraft::Liquify(draft)) => Some(draft),
+            _ => None,
+        }
     }
 
     pub fn begin_liquify(&mut self) -> Result<(), &'static str> {
-        if self.liquify.is_some() {
+        if self.liquify_draft().is_some() {
             return Ok(());
         }
-        if self.finish.is_some() {
-            self.cancel_finish();
-        }
-        if self.floating.is_some() {
-            self.commit_transform()?;
+        if self.draft.is_some() {
+            self.commit_drafts()?;
         }
         if self.drawing() {
             return Err("Finish the current stroke first");
         }
-        // Prefer Active layer if editable raster, else fall back to All visible.
-        let mut scope = LiquifyScope::Active;
+        let prefs = self.tool_prefs.liquify;
+        let mut scope = prefs.scope;
         let mut ids = target_ids(&self.document, self.active, scope);
+        if ids.is_empty() && scope != LiquifyScope::Active {
+            scope = LiquifyScope::Active;
+            ids = target_ids(&self.document, self.active, scope);
+        }
         if ids.is_empty() {
             scope = LiquifyScope::Visible;
             ids = target_ids(&self.document, self.active, scope);
@@ -574,18 +769,20 @@ impl Session {
             return Err("Show and unlock at least one raster layer to liquify");
         }
         let targets = snapshot_targets(&self.document, &ids);
-        self.liquify = Some(LiquifyDraft {
-            mode: LiquifyMode::Push,
+        self.draft = Some(ActiveDraft::Liquify(LiquifyDraft {
+            mode: prefs.mode,
             scope,
-            diameter: 120,
-            strength: 55,
-            reverse: false,
+            diameter: prefs.diameter,
+            strength: prefs.strength,
+            reverse: prefs.reverse,
             targets,
             field: BTreeMap::new(),
             touched_tiles: BTreeSet::new(),
             selection: self.selection.clone(),
             modified: false,
-        });
+            history: DraftHistory::default(),
+            pending_stroke: None,
+        }));
         Ok(())
     }
 
@@ -594,11 +791,13 @@ impl Session {
         if ids.is_empty() {
             return Err("No editable raster layers in that scope");
         }
-        let Some(mut draft) = self.liquify.take() else {
+        let Some(ActiveDraft::Liquify(mut draft)) = self.draft.take() else {
             return Ok(());
         };
+        draft.finish_stroke();
+        self.tool_prefs.liquify.scope = scope;
         if draft.scope == scope {
-            self.liquify = Some(draft);
+            self.draft = Some(ActiveDraft::Liquify(draft));
             return Ok(());
         }
         // Restore previously warped layers before switching target set.
@@ -606,15 +805,15 @@ impl Session {
         draft.scope = scope;
         draft.targets = snapshot_targets(&self.document, &ids);
         let keys: Vec<TileKey> = draft.touched_tiles.iter().copied().collect();
-        if !keys.is_empty() {
+        if !keys.is_empty() && !draft.field.is_empty() {
             resample_keys(&mut self.document, &mut draft, &keys);
         }
-        self.liquify = Some(draft);
+        self.draft = Some(ActiveDraft::Liquify(draft));
         Ok(())
     }
 
     pub fn liquify_dab(&mut self, from: Point, to: Point, pressure: f64) {
-        let Some(mut draft) = self.liquify.take() else {
+        let Some(ActiveDraft::Liquify(mut draft)) = self.draft.take() else {
             return;
         };
         let bounds = self.document.paint_bounds();
@@ -640,60 +839,44 @@ impl Session {
             let keys = keys_in_rect(rect);
             resample_keys(&mut self.document, &mut draft, &keys);
         }
-        self.liquify = Some(draft);
+        self.draft = Some(ActiveDraft::Liquify(draft));
+    }
+
+    pub fn end_liquify_stroke(&mut self) {
+        if let Some(ActiveDraft::Liquify(draft)) = &mut self.draft {
+            draft.finish_stroke();
+            draft.sync_prefs(&mut self.tool_prefs);
+        }
+    }
+
+    pub fn reset_liquify_diameter(&mut self) {
+        if let Some(ActiveDraft::Liquify(draft)) = &mut self.draft {
+            draft.set_diameter(LIQUIFY_DEFAULT_DIAMETER);
+            draft.sync_prefs(&mut self.tool_prefs);
+        }
     }
 
     pub fn reset_liquify(&mut self) {
-        let Some(mut draft) = self.liquify.take() else {
+        let Some(ActiveDraft::Liquify(mut draft)) = self.draft.take() else {
             return;
         };
-        restore_targets(&mut self.document, &draft.targets, &draft.touched_tiles);
-        draft.field.clear();
-        draft.touched_tiles.clear();
-        draft.modified = false;
-        self.liquify = Some(draft);
+        draft.reset(&mut self.document);
+        draft.sync_prefs(&mut self.tool_prefs);
+        self.draft = Some(ActiveDraft::Liquify(draft));
     }
 
     pub fn cancel_liquify(&mut self) {
-        let Some(draft) = self.liquify.take() else {
+        if !matches!(self.draft, Some(ActiveDraft::Liquify(_))) {
             return;
-        };
-        restore_targets(&mut self.document, &draft.targets, &draft.touched_tiles);
+        }
+        self.cancel_drafts();
     }
 
     pub fn commit_liquify(&mut self) {
-        let Some(draft) = self.liquify.take() else {
-            return;
-        };
-        if !draft.modified || draft.touched_tiles.is_empty() {
-            restore_targets(&mut self.document, &draft.targets, &draft.touched_tiles);
+        if !matches!(self.draft, Some(ActiveDraft::Liquify(_))) {
             return;
         }
-        let mut patches: Vec<(LayerId, Patch)> = Vec::new();
-        for target in &draft.targets {
-            let layer = self.document.layer(target.layer).expect("target exists");
-            let mut patch = Patch::new();
-            for &key in &draft.touched_tiles {
-                let before = target.original.get(&key);
-                let after = layer.raster().get(&key);
-                if before != after {
-                    patch.insert(key, before.cloned());
-                }
-            }
-            if !patch.is_empty() {
-                patches.push((target.layer, patch));
-            }
-        }
-        if patches.is_empty() {
-            return;
-        }
-        let change = if patches.len() == 1 {
-            let (id, patch) = patches.into_iter().next().expect("checked");
-            Change::Pixels(id, patch)
-        } else {
-            Change::MultiPixels(patches)
-        };
-        self.history.record("Liquify", change, &self.document);
+        let _ = self.commit_drafts();
     }
 }
 
@@ -877,5 +1060,67 @@ mod tests {
             locked_before,
             "pixels outside selection must stay untouched"
         );
+    }
+
+    #[test]
+    fn liquify_strokes_and_reset_undo_redo_in_place_and_remember_prefs() {
+        let mut s = Session::new(Document::new("LiquifyUndo".into(), 256, 256).unwrap());
+        paint_dot(&mut s, Point::new(80., 128.), 24, [20, 40, 220, 255]);
+
+        s.begin_liquify().unwrap();
+        s.liquify_draft_mut().unwrap().set_diameter(168);
+        s.liquify_draft_mut().unwrap().set_strength(95);
+        s.liquify_draft_mut().unwrap().mode = LiquifyMode::Push;
+
+        // Stroke 1: push rightward toward x=112.
+        s.liquify_dab(Point::new(80., 128.), Point::new(112., 128.), 1.);
+        s.end_liquify_stroke();
+        let after_stroke_1 = s.current_layer().pixel(106, 128).map_or(0, |p| p[3]);
+        assert!(after_stroke_1 > 60);
+
+        // Stroke 2: push further rightward toward x=144.
+        s.liquify_dab(Point::new(112., 128.), Point::new(144., 128.), 1.);
+        s.end_liquify_stroke();
+        let after_stroke_2 = s.current_layer().pixel(136, 128).map_or(0, |p| p[3]);
+        assert!(after_stroke_2 > 40);
+
+        // Undo stroke 2: stays inside Liquify and keeps stroke 1 intact.
+        assert!(s.can_undo());
+        s.undo();
+        assert!(s.liquify_draft().is_some());
+        assert_eq!(s.liquify_draft().unwrap().diameter, 168);
+        assert!(s.current_layer().pixel(136, 128).map_or(0, |p| p[3]) < 15);
+        assert!(s.current_layer().pixel(106, 128).map_or(0, |p| p[3]) > 60);
+
+        // Redo restores stroke 2 inside Liquify.
+        assert!(s.can_redo());
+        s.redo();
+        assert!(s.liquify_draft().is_some());
+        assert!(s.current_layer().pixel(136, 128).map_or(0, |p| p[3]) > 40);
+
+        // Reset clears pixels AND is itself undoable with Ctrl+Z.
+        s.reset_liquify();
+        assert!(!s.liquify_draft().unwrap().is_modified());
+        assert_eq!(s.current_layer().pixel(136, 128).map_or(0, |p| p[3]), 0);
+        s.undo();
+        assert!(s.liquify_draft().unwrap().is_modified());
+        assert!(s.current_layer().pixel(136, 128).map_or(0, |p| p[3]) > 40);
+
+        // Undoing past step 0 stays cleanly in Liquify without exiting to Brush.
+        s.undo();
+        s.undo();
+        assert!(!s.can_undo());
+        s.undo();
+        assert!(s.liquify_draft().is_some());
+
+        // Exiting and re-entering Liquify remembers diameter, strength, and mode.
+        s.liquify_draft_mut().unwrap().mode = LiquifyMode::Expand;
+        s.cancel_liquify();
+        assert!(s.liquify_draft().is_none());
+        s.begin_liquify().unwrap();
+        let reopened = s.liquify_draft().unwrap();
+        assert_eq!(reopened.diameter, 168);
+        assert_eq!(reopened.strength, 95);
+        assert_eq!(reopened.mode, LiquifyMode::Expand);
     }
 }
