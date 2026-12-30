@@ -2,7 +2,7 @@
 //! along smooth cubic Hermite curves instead of rotating overlapping stamps.
 use xilem::kurbo::{Point, Rect, Vec2};
 
-use super::{Brush, Sample, Tip};
+use super::{Brush, Sample};
 
 mod dynamics;
 mod raster;
@@ -30,25 +30,6 @@ pub(crate) struct Ribbon {
     // and pen-up taper re-evaluation across crossings.
     links: Vec<Link>,
     leg_start: usize,
-}
-
-impl Tip {
-    pub(crate) fn directional(self) -> bool {
-        matches!(
-            self,
-            Self::Flick
-                | Self::Lock
-                | Self::Silk
-                | Self::Rake
-                | Self::Shine
-                | Self::OutlineLock
-                | Self::ShadeRibbon
-        )
-    }
-
-    pub(crate) fn dual_color(self) -> bool {
-        matches!(self, Self::OutlineLock | Self::ShadeRibbon)
-    }
 }
 
 // Lateral offset, relative width and strength. The asymmetry is intentional.
@@ -148,17 +129,7 @@ impl Ribbon {
 
     pub fn tail(&self, brush: Brush, bounds: Rect) -> Option<Tail> {
         let end = self.last?;
-        if end.length < 1.
-            || !matches!(
-                brush.tip,
-                Tip::Flick
-                    | Tip::Lock
-                    | Tip::Silk
-                    | Tip::Shine
-                    | Tip::OutlineLock
-                    | Tip::ShadeRibbon
-            )
-        {
+        if end.length < 1. || !brush.tip.spec().tapers_end {
             return None;
         }
         let reach = fade_length(brush) + brush.diameter as f64 * 0.5 + 3.;

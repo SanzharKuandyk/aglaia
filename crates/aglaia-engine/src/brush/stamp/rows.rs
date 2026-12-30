@@ -3,7 +3,6 @@ use xilem::kurbo::{Point, Rect};
 
 use crate::config::TOOL_DIAMETER;
 
-use super::super::Tip;
 use super::Stamp;
 
 /// At constant pressure a circular dab only increases coverage where its
@@ -65,8 +64,7 @@ impl Stamp {
         let core = self.radius * f64::from(self.brush.hardness) / 100. - 0.5;
         let radial = previous.filter(|_| isotropic);
         let bisector = radial.map(|p| Bisector::between(p, point));
-        let previous =
-            radial.filter(|_| core >= 4. && !matches!(self.brush.tip, Tip::Air | Tip::Blender));
+        let previous = radial.filter(|_| core >= 4. && !self.brush.tip.spec().radial_falloff);
         for y in top..bottom {
             let dy = y as f64 + 0.5 - point.y;
             let reach = (outer * outer - dy * dy).max(0.).sqrt();

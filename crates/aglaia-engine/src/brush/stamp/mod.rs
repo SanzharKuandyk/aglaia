@@ -4,7 +4,7 @@ use xilem::kurbo::Point;
 use super::{
     Brush, Tip,
     dynamics::{
-        TILT_SOFTNESS_BOOST, VELOCITY_REFERENCE_PX_MS, tilt_shading_amount, tilt_shading_axes,
+        TILT_SOFTNESS_BOOST, tilt_shading_amount, tilt_shading_axes, velocity_taper_amount,
     },
 };
 
@@ -89,7 +89,8 @@ impl Stamp {
         let tilt_amount = tilt_shading_amount(tilt, f64::from(brush.tilt_shading) / 100.);
         let axes = tilt_shading_axes(tilt_amount);
         let roundness = (f64::from(brush.roundness) / 100.).clamp(0.15, 1.);
-        let oriented = matches!(brush.tip, Tip::Flat | Tip::Bristle | Tip::Wedge);
+        let spec = brush.tip.spec();
+        let oriented = spec.oriented;
         let scale_x = if oriented { axes.x } else { axes.x * roundness };
         let scale_y = if oriented { 1. } else { axes.y };
         let isotropic_circle = !oriented && roundness == 1. && tilt_amount == 0.;
@@ -110,9 +111,8 @@ impl Stamp {
         if tilt_amount > 0. {
             gain *= 1. - 0.35 * tilt_amount;
         }
-        if brush.velocity_taper > 0 && brush.grain > 0 && velocity > 0. {
-            let speed = (velocity / VELOCITY_REFERENCE_PX_MS).clamp(0., 1.);
-            gain *= 1. - 0.32 * speed * f64::from(brush.velocity_taper) / 100.;
+        if brush.grain > 0 {
+            gain *= 1. - 0.32 * velocity_taper_amount(velocity, brush.velocity_taper);
         }
         // Tilting a pencil spreads force over a wider lead face, exposing more paper tooth.
         let contact_reach =
@@ -138,8 +138,7 @@ impl Stamp {
                 / (COARSE_TOOTH_DIAMETER - FINE_TOOTH_DIAMETER))
                 .clamp(0., 1.),
             contact_reach,
-            dither: brush.hardness < 80
-                || matches!(brush.tip, Tip::Air | Tip::Wash | Tip::Blender | Tip::Wedge),
+            dither: brush.hardness < 80 || spec.dither,
         }
     }
 

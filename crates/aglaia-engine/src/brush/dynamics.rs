@@ -20,13 +20,25 @@ const TILT_STRETCH_MAX: f64 = 1.65;
 const TILT_SQUEEZE_MAX: f64 = 0.30;
 const TILT_SQUEEZE_FLOOR: f64 = 0.45;
 pub(super) const TILT_SOFTNESS_BOOST: f64 = 0.25;
-pub(super) const VELOCITY_TAPER_FLOOR_PX_MS: f64 = 0.35;
-pub(super) const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
+const VELOCITY_TAPER_FLOOR_PX_MS: f64 = 0.35;
+const VELOCITY_REFERENCE_PX_MS: f64 = 2.2;
 const VELOCITY_TAPER_MAX: f64 = 0.68;
 
 pub(super) fn smoothstep(t: f64) -> f64 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// Normalized velocity taper in `[0.0, 1.0]` shared by size tapering and grain dry-out.
+/// Keeps slow careful strokes below `VELOCITY_TAPER_FLOOR_PX_MS` completely unaffected.
+pub(super) fn velocity_taper_amount(velocity: f64, strength: u8) -> f64 {
+    if strength == 0 || velocity <= VELOCITY_TAPER_FLOOR_PX_MS {
+        return 0.;
+    }
+    let speed = ((velocity - VELOCITY_TAPER_FLOOR_PX_MS)
+        / (VELOCITY_REFERENCE_PX_MS - VELOCITY_TAPER_FLOOR_PX_MS))
+        .clamp(0., 1.);
+    smoothstep(speed) * f64::from(strength) / 100.
 }
 
 pub fn tilt_shading_amount(tilt: f64, strength: f64) -> f64 {
@@ -71,14 +83,8 @@ impl Brush {
             SIZE_PRESSURE_GAMMA
         };
         let curve = pressure.powf(gamma);
-        let speed_factor = if self.velocity_taper > 0 && velocity > VELOCITY_TAPER_FLOOR_PX_MS {
-            let speed = ((velocity - VELOCITY_TAPER_FLOOR_PX_MS)
-                / (VELOCITY_REFERENCE_PX_MS - VELOCITY_TAPER_FLOOR_PX_MS))
-                .clamp(0., 1.);
-            1. - VELOCITY_TAPER_MAX * smoothstep(speed) * f64::from(self.velocity_taper) / 100.
-        } else {
-            1.
-        };
+        let speed_factor =
+            1. - VELOCITY_TAPER_MAX * velocity_taper_amount(velocity, self.velocity_taper);
         (self.diameter.min(*TOOL_DIAMETER.end()) as f64
             * 0.5
             * (1. - self.sensitivity as f64 / 100. * (1. - curve))

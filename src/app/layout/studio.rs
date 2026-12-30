@@ -374,7 +374,19 @@ pub(super) fn content(app: &App, brush: Brush) -> impl WidgetView<App> + use<> {
             ))
             .gap(10.px()),
             flex_row(quality).gap(6.px()),
-            label(app.notice.clone()).text_size(13.).color(accent()),
+            label(if !app.notice.is_empty() {
+                app.notice.clone()
+            } else if brush.tip.is_ribbon() {
+                "Ribbon tips ignore Flow, Wet, Tilt, Scatter, Jitter, Roundness and Angle.".into()
+            } else {
+                String::new()
+            })
+            .text_size(13.)
+            .color(if app.notice.is_empty() {
+                MUTED
+            } else {
+                accent()
+            }),
             flex_row((
                 control("Library", false, |a| a.run_key(Brushes)),
                 FlexSpacer::Flex(1.),

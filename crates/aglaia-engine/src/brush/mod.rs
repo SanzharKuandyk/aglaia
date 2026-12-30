@@ -45,6 +45,108 @@ pub enum Tip {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipBackend {
+    Stamp,
+    Ribbon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DualBlend {
+    /// Union max coverage and fill mix across overlapping edges (`OutlineLock`).
+    Union,
+    /// Keep the top-most color mix where new alpha exceeds stored alpha (`ShadeRibbon`).
+    Top,
+}
+
+/// Declarative capability table for every [`Tip`], keeping backend dispatch,
+/// dry-media contact, dither, and dual-color rules in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TipSpec {
+    pub backend: TipBackend,
+    pub dual_blend: Option<DualBlend>,
+    pub tapers_end: bool,
+    pub oriented: bool,
+    pub radial_falloff: bool,
+    pub dry_heightmap: bool,
+    pub dither: bool,
+}
+
+impl Tip {
+    const STAMP: TipSpec = TipSpec {
+        backend: TipBackend::Stamp,
+        dual_blend: None,
+        tapers_end: false,
+        oriented: false,
+        radial_falloff: false,
+        dry_heightmap: false,
+        dither: false,
+    };
+
+    const RIBBON: TipSpec = TipSpec {
+        backend: TipBackend::Ribbon,
+        dual_blend: None,
+        tapers_end: true,
+        oriented: false,
+        radial_falloff: false,
+        dry_heightmap: false,
+        dither: false,
+    };
+
+    pub const fn spec(self) -> TipSpec {
+        match self {
+            Self::Round | Self::Nib => Self::STAMP,
+            Self::Pencil | Self::Pastel => TipSpec {
+                dry_heightmap: true,
+                ..Self::STAMP
+            },
+            Self::Wash => TipSpec {
+                dither: true,
+                ..Self::STAMP
+            },
+            Self::Air | Self::Blender => TipSpec {
+                radial_falloff: true,
+                dither: true,
+                ..Self::STAMP
+            },
+            Self::Flat | Self::Bristle => TipSpec {
+                oriented: true,
+                ..Self::STAMP
+            },
+            Self::Wedge => TipSpec {
+                oriented: true,
+                dither: true,
+                ..Self::STAMP
+            },
+            Self::Rake => TipSpec {
+                tapers_end: false,
+                ..Self::RIBBON
+            },
+            Self::Flick | Self::Lock | Self::Silk | Self::Shine => Self::RIBBON,
+            Self::OutlineLock => TipSpec {
+                dual_blend: Some(DualBlend::Union),
+                ..Self::RIBBON
+            },
+            Self::ShadeRibbon => TipSpec {
+                dual_blend: Some(DualBlend::Top),
+                ..Self::RIBBON
+            },
+        }
+    }
+
+    pub const fn is_ribbon(self) -> bool {
+        matches!(self.spec().backend, TipBackend::Ribbon)
+    }
+
+    pub(crate) const fn directional(self) -> bool {
+        self.is_ribbon()
+    }
+
+    pub(crate) const fn dual_color(self) -> bool {
+        self.spec().dual_blend.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
     Fast,
     Balanced,
@@ -119,10 +221,10 @@ impl Brush {
     }
 
     pub fn is_wet(self) -> bool {
-        self.wet > 0 || self.tip == Tip::Blender
+        !self.tip.is_ribbon() && (self.wet > 0 || self.tip == Tip::Blender)
     }
 
     pub fn uses_flow(self) -> bool {
-        self.flow < 100 || self.is_wet() || self.jitter > 0
+        !self.tip.is_ribbon() && (self.flow < 100 || self.is_wet() || self.jitter > 0)
     }
 }

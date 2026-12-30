@@ -113,7 +113,7 @@ impl Stamp {
                 Tip::Pastel => pastel_height(x, y),
                 _ => paper_height(x, y),
             };
-            if matches!(b.tip, Tip::Pencil | Tip::Pastel) {
+            if b.tip.spec().dry_heightmap {
                 // Graphite and pastel only transfer where local pressure reaches past
                 // the paper valley depth, naturally breaking up light touches and edges.
                 let depth = (1. - height) * self.grain_scale * MAX_TOOTH_DEPTH;

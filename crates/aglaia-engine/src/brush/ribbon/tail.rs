@@ -3,7 +3,7 @@ use std::thread;
 
 use xilem::kurbo::Rect;
 
-use super::super::{Brush, Tip};
+use super::super::{Brush, DualBlend};
 use super::{
     Link, Ribbon,
     raster::{draw_link, draw_link_dual},
@@ -126,7 +126,7 @@ fn raster_band(
                     .zip(mix_buf[offset..].iter_mut())
                     .zip(row)
                 {
-                    if brush.tip == Tip::OutlineLock {
+                    if brush.tip.spec().dual_blend == Some(DualBlend::Union) {
                         *dst = (*dst).max(src_a);
                         *dst_mix = (*dst_mix).max(src_m);
                     } else if src_a > *dst {
