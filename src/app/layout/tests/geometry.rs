@@ -748,9 +748,16 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     assert_eq!(pump(&mut root, &mut app, false), 0);
     let _ = root.redraw();
     assert_eq!(subwindows.load(Ordering::Relaxed), 1);
-    assert_eq!(
-        root.get_subwindow_root(1).get_debug_text().as_deref(),
-        Some("Brush")
+    let tooltip_root = root.get_subwindow_root(1);
+    assert_eq!(tooltip_root.get_debug_text().as_deref(), Some("Brush"));
+    let tooltip_card = bounds(tooltip_root.children()[0]);
+    assert!(
+        tooltip_card.height() > 20. && tooltip_card.height() < 90.,
+        "tooltip card must fit its text, got {tooltip_card:?}"
+    );
+    assert!(
+        tooltip_card.width() > 40. && tooltip_card.width() <= 248.,
+        "tooltip card width out of range: {tooltip_card:?}"
     );
     assert_eq!(app.editor.canvas.scene_builds, builds);
     let choice = action_bounds(root.get_subwindow_root(0), "Multiply").center();
@@ -1542,4 +1549,102 @@ fn cursor_updates_from_move_to_hidden_brush_across_focus_switch() {
     replay::hover(&mut root, (center.to_vec2() * 1.5).to_point());
     pump(&mut root, &mut app, false);
     assert_eq!(root.cursor_icon(), None);
+}
+
+#[test]
+fn context_bar_fits_all_tools_without_overlap_across_widths() {
+    use crate::editor::{FillMode, LassoFillMode, LiquifyMode};
+
+    let runtime = Arc::new(Builder::new_current_thread().build().unwrap());
+    for width in [520, 720, 960, 1280] {
+        let mut app = App::new();
+        let (mut root, mut pump) =
+            mount(&mut app, PhysicalSize::new(width, 800), 1., runtime.clone());
+        pump(&mut root, &mut app, true);
+
+        let verify_bar = |root: &xilem::masonry::app::RenderRoot, label: &str| {
+            let tree = root.get_subwindow_root(0);
+            let canvas = bounds(find_named(tree, "Drawing surface").unwrap());
+            let undo = action_bounds(tree, "Undo");
+            let redo = action_bounds(tree, "Redo");
+            let history = action_bounds(tree, "History");
+            assert!(
+                undo.x1 <= redo.x0 && redo.x1 <= history.x0 && history.x1 <= canvas.x1 + 1.,
+                "{label} at {width}: right controls overflowed canvas {canvas:?} ({undo:?}, {redo:?}, {history:?})"
+            );
+            assert!(
+                history.y1 <= canvas.y0 + 1.,
+                "{label} at {width}: history below bar ({history:?} vs {canvas:?})"
+            );
+            (canvas, undo)
+        };
+
+        for (name, cmd) in [
+            ("brush", Command::Brush),
+            ("eraser", Command::Eraser),
+            ("line", Command::Line),
+            ("fill-bucket", Command::Fill),
+            ("select", Command::Select),
+            ("lasso", Command::Lasso),
+            ("object", Command::Object),
+            ("rotate", Command::Rotate),
+        ] {
+            app.dispatch(cmd);
+            pump(&mut root, &mut app, true);
+            verify_bar(&root, name);
+        }
+
+        // Check Lasso Fill (Paint / Gradient / Cut) never pushes History out.
+        app.dispatch(Command::Fill);
+        app.editor.session.fill_options.mode = FillMode::Lasso;
+        for lasso_mode in [
+            LassoFillMode::Paint,
+            LassoFillMode::Gradient,
+            LassoFillMode::Cut,
+        ] {
+            app.editor.session.fill_options.lasso_mode = lasso_mode;
+            pump(&mut root, &mut app, true);
+            verify_bar(&root, "fill-lasso");
+        }
+
+        // Liquify must keep Size and Strength scrubbers visible and non-overlapping at every width.
+        app.dispatch(Command::Liquify);
+        for mode in [LiquifyMode::Push, LiquifyMode::Twirl] {
+            if let Some(d) = app.editor.session.liquify_draft_mut() {
+                d.mode = mode;
+            }
+            pump(&mut root, &mut app, true);
+            let (canvas, undo) = verify_bar(&root, "liquify");
+            let tree = root.get_subwindow_root(0);
+            let mut scrubbers = Vec::new();
+            let mut collect = |w: WidgetRef<'_, dyn Widget>| {
+                if w.downcast::<Scrubber>().is_some() {
+                    let b = bounds(w);
+                    if b.y1 <= canvas.y0 + 1. {
+                        scrubbers.push(b);
+                    }
+                }
+            };
+            fn walk<'w>(
+                w: WidgetRef<'w, dyn Widget>,
+                f: &mut impl FnMut(WidgetRef<'w, dyn Widget>),
+            ) {
+                f(w);
+                for c in w.children() {
+                    walk(c, f);
+                }
+            }
+            walk(tree, &mut collect);
+            assert_eq!(
+                scrubbers.len(),
+                2,
+                "liquify at {width} ({mode:?}) should show Size and Strength scrubbers, got {scrubbers:?}"
+            );
+            assert!(
+                scrubbers[0].x1 <= scrubbers[1].x0 && scrubbers[1].x1 <= undo.x0,
+                "liquify scrubbers overlapped at {width} ({mode:?}): {scrubbers:?} vs undo {undo:?}"
+            );
+        }
+        app.editor.session.cancel_liquify();
+    }
 }

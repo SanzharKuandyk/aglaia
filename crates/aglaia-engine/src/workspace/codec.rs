@@ -24,8 +24,91 @@ const LOCKED: u8 = 1 << 1;
 const ALPHA_LOCKED: u8 = 1 << 2;
 const FILL_REFERENCE: u8 = 1 << 3;
 const CLIPPED: u8 = 1 << 4;
-const ALL_FLAGS: u8 = VISIBLE | LOCKED | ALPHA_LOCKED | FILL_REFERENCE | CLIPPED;
+const TILED_FLAGS: u8 = VISIBLE | LOCKED | ALPHA_LOCKED;
+const ALL_FLAGS: u8 = TILED_FLAGS | FILL_REFERENCE | CLIPPED;
 const RLE_THRESHOLD_BYTES: usize = TILE_BYTES * 4 / 5;
+
+#[derive(Clone, Copy)]
+struct DraftFormat {
+    tiled: bool,
+    has_opacity: bool,
+    allowed_flags: u8,
+    extended_blends: bool,
+    compressed_rle: bool,
+    with_folders: bool,
+    with_resolution: bool,
+    with_palettes: bool,
+    variable_widths: bool,
+}
+
+impl DraftFormat {
+    fn from_magic(magic: &[u8; 8]) -> io::Result<Self> {
+        let legacy = Self {
+            tiled: false,
+            has_opacity: false,
+            allowed_flags: VISIBLE,
+            extended_blends: false,
+            compressed_rle: false,
+            with_folders: false,
+            with_resolution: false,
+            with_palettes: false,
+            variable_widths: false,
+        };
+        let tiled = Self {
+            tiled: true,
+            has_opacity: true,
+            allowed_flags: TILED_FLAGS,
+            ..legacy
+        };
+        let extended = Self {
+            allowed_flags: ALL_FLAGS,
+            extended_blends: true,
+            ..tiled
+        };
+        let compressed = Self {
+            compressed_rle: true,
+            ..extended
+        };
+        let folders = Self {
+            with_folders: true,
+            ..compressed
+        };
+        let resolution = Self {
+            with_resolution: true,
+            ..folders
+        };
+        let palettes = Self {
+            with_palettes: true,
+            ..resolution
+        };
+        Ok(match magic {
+            b"INSOMN01" => legacy,
+            b"INSOMN02" => Self {
+                has_opacity: true,
+                ..legacy
+            },
+            b"INSOMN03" => tiled,
+            b"INSOMN04" => Self {
+                allowed_flags: TILED_FLAGS | FILL_REFERENCE,
+                ..tiled
+            },
+            b"INSOMN05" => extended,
+            b"INSOMN06" => compressed,
+            b"INSOMN07" => folders,
+            b"INSOMN08" => resolution,
+            b"INSOMN09" => palettes,
+            b"INSOMN10" => Self {
+                variable_widths: true,
+                ..palettes
+            },
+            _ => return Err(invalid()),
+        })
+    }
+}
+
+fn is_legacy_blend(blend: Blend) -> bool {
+    matches!(blend, Blend::Normal | Blend::Multiply | Blend::Screen)
+}
 
 pub(super) fn encode(doc: &Document, mut w: impl Write) -> io::Result<()> {
     fn name(w: &mut impl Write, s: &str) -> io::Result<()> {
@@ -166,66 +249,73 @@ fn name(r: &mut impl Read) -> io::Result<String> {
     Ok(s)
 }
 
-fn check_magic(r: &mut impl Read) -> io::Result<()> {
-    if &bytes::<8>(r)? != MAGIC {
-        return Err(invalid());
-    }
-    Ok(())
-}
-
 /// Read the dimensions without allocating document layers or pixel data.
 pub(super) fn dimensions(mut r: impl Read) -> io::Result<(u32, u32)> {
-    check_magic(&mut r)?;
+    DraftFormat::from_magic(&bytes::<8>(&mut r)?)?;
     Ok((number(&mut r)?, number(&mut r)?))
 }
 
 pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
-    check_magic(&mut r)?;
+    let format = DraftFormat::from_magic(&bytes::<8>(&mut r)?)?;
     let width = number(&mut r)?;
     let height = number(&mut r)?;
-    let x = number(&mut r)? as i32;
-    let y = number(&mut r)? as i32;
-    if x.unsigned_abs().max(y.unsigned_abs()) > WORLD_LIMIT as u32 - MAX_SIDE {
-        return Err(invalid());
-    }
-    let frame = Frame {
-        x,
-        y,
-        infinite: match byte(&mut r)? {
-            0 => false,
-            1 => true,
-            _ => return Err(invalid()),
-        },
+    let frame = if format.tiled {
+        let x = number(&mut r)? as i32;
+        let y = number(&mut r)? as i32;
+        if x.unsigned_abs().max(y.unsigned_abs()) > WORLD_LIMIT as u32 - MAX_SIDE {
+            return Err(invalid());
+        }
+        Frame {
+            x,
+            y,
+            infinite: match byte(&mut r)? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            },
+        }
+    } else {
+        Frame::default()
     };
-    let resolution = Resolution::new(number(&mut r)?).map_err(|_| invalid())?;
+    let resolution = if format.with_resolution {
+        Resolution::new(number(&mut r)?).map_err(|_| invalid())?
+    } else {
+        Resolution::default()
+    };
     let mut doc = Document::new(name(&mut r)?, width, height).map_err(|_| invalid())?;
     doc.resolution = resolution;
     doc.frame = frame;
 
-    let set_count = byte(&mut r)? as usize;
-    if set_count > MAX_COLOR_SETS {
-        return Err(invalid());
-    }
-    let mut set_ids = BTreeSet::new();
-    for _ in 0..set_count {
-        let raw_id = number(&mut r)?;
-        if raw_id == 0 || !set_ids.insert(raw_id) {
+    if format.with_palettes {
+        let set_count = byte(&mut r)? as usize;
+        if set_count > MAX_COLOR_SETS {
             return Err(invalid());
         }
-        let set_name = name(&mut r)?;
-        let color_count = byte(&mut r)? as usize;
-        if color_count > MAX_SET_SWATCHES {
-            return Err(invalid());
+        let mut set_ids = BTreeSet::new();
+        for _ in 0..set_count {
+            let raw_id = number(&mut r)?;
+            if raw_id == 0 || !set_ids.insert(raw_id) {
+                return Err(invalid());
+            }
+            let set_name = name(&mut r)?;
+            let color_count = byte(&mut r)? as usize;
+            if color_count > MAX_SET_SWATCHES {
+                return Err(invalid());
+            }
+            let mut colors = Vec::with_capacity(color_count);
+            for _ in 0..color_count {
+                colors.push(bytes::<3>(&mut r)?);
+            }
+            doc.color_sets
+                .push(ColorSet::new(ColorSetId(raw_id), set_name, colors).map_err(|_| invalid())?);
         }
-        let mut colors = Vec::with_capacity(color_count);
-        for _ in 0..color_count {
-            colors.push(bytes::<3>(&mut r)?);
-        }
-        doc.color_sets
-            .push(ColorSet::new(ColorSetId(raw_id), set_name, colors).map_err(|_| invalid())?);
     }
 
-    let count = usize::from(u16::from_le_bytes(bytes::<2>(&mut r)?));
+    let count = if format.with_folders {
+        usize::from(u16::from_le_bytes(bytes::<2>(&mut r)?))
+    } else {
+        usize::from(byte(&mut r)?)
+    };
     if !(1..=MAX_LAYERS).contains(&count) {
         return Err(invalid());
     }
@@ -233,25 +323,35 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
     let mut remaining = MAX_TILES;
     let mut points_left = MAX_POINTS;
     let range = -(WORLD_LIMIT / EDGE as i32)..(WORLD_LIMIT / EDGE as i32);
-    for _ in 0..count {
-        let raw_id = number(&mut r)?;
-        let raw_parent = number(&mut r)?;
-        if raw_id == 0 {
-            return Err(invalid());
-        }
-        let mut layer = Layer::new(LayerId(raw_id));
-        layer.parent = (raw_parent != 0).then_some(LayerId(raw_parent));
-        let raw_set = number(&mut r)?;
-        if raw_set != 0 {
-            let set_id = ColorSetId(raw_set);
-            if doc.color_set(set_id).is_none() {
+    for index in 1..=count {
+        let (id, parent) = if format.with_folders {
+            let raw_id = number(&mut r)?;
+            let raw_parent = number(&mut r)?;
+            if raw_id == 0 {
                 return Err(invalid());
             }
-            layer.color_set = Some(set_id);
+            (
+                LayerId(raw_id),
+                (raw_parent != 0).then_some(LayerId(raw_parent)),
+            )
+        } else {
+            (LayerId(index as u32), None)
+        };
+        let mut layer = Layer::new(id);
+        layer.parent = parent;
+        if format.with_palettes {
+            let raw_set = number(&mut r)?;
+            if raw_set != 0 {
+                let set_id = ColorSetId(raw_set);
+                if doc.color_set(set_id).is_none() {
+                    return Err(invalid());
+                }
+                layer.color_set = Some(set_id);
+            }
         }
         layer.name = name(&mut r)?;
         let flags = byte(&mut r)?;
-        if flags & !ALL_FLAGS != 0 {
+        if flags & !format.allowed_flags != 0 {
             return Err(invalid());
         }
         layer.visible = flags & VISIBLE != 0;
@@ -259,34 +359,42 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         layer.alpha_locked = flags & ALPHA_LOCKED != 0;
         layer.fill_reference = flags & FILL_REFERENCE != 0;
         layer.clipped = flags & CLIPPED != 0;
-        layer.opacity = byte(&mut r)?;
-        if layer.opacity > 100 {
-            return Err(invalid());
+        if format.has_opacity {
+            layer.opacity = byte(&mut r)?;
+            if layer.opacity > 100 {
+                return Err(invalid());
+            }
         }
-        layer.blend = Blend::from_byte(byte(&mut r)?).ok_or_else(invalid)?;
-        match byte(&mut r)? {
-            0 => {}
-            2 if !layer.alpha_locked => {
-                layer.content = read_image(&mut r, &mut remaining)?;
-                doc.layers.push(layer);
-                continue;
+        if format.tiled {
+            let blend = Blend::from_byte(byte(&mut r)?).ok_or_else(invalid)?;
+            if !format.extended_blends && !is_legacy_blend(blend) {
+                return Err(invalid());
             }
-            1 if !layer.alpha_locked => {
-                layer.content = read_paths(&mut r, &mut points_left)?;
-                doc.layers.push(layer);
-                continue;
+            layer.blend = blend;
+            match byte(&mut r)? {
+                0 => {}
+                2 if !layer.alpha_locked => {
+                    layer.content = read_image(&mut r, &mut remaining)?;
+                    doc.layers.push(layer);
+                    continue;
+                }
+                1 if !layer.alpha_locked => {
+                    layer.content = read_paths(&mut r, &mut points_left, format.variable_widths)?;
+                    doc.layers.push(layer);
+                    continue;
+                }
+                3 if format.with_folders && !layer.alpha_locked && layer.parent.is_none() => {
+                    let collapsed = match byte(&mut r)? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(invalid()),
+                    };
+                    layer.content = LayerContent::Folder { collapsed };
+                    doc.layers.push(layer);
+                    continue;
+                }
+                _ => return Err(invalid()),
             }
-            3 if !layer.alpha_locked && layer.parent.is_none() => {
-                let collapsed = match byte(&mut r)? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(invalid()),
-                };
-                layer.content = LayerContent::Folder { collapsed };
-                doc.layers.push(layer);
-                continue;
-            }
-            _ => return Err(invalid()),
         }
         let tiles = number(&mut r)? as usize;
         remaining = remaining.checked_sub(tiles).ok_or_else(invalid)?;
@@ -295,20 +403,24 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
                 x: number(&mut r)? as i32,
                 y: number(&mut r)? as i32,
             };
-            if !range.contains(&key.x)
+            let legacy_oob = !format.tiled
+                && (key.x as u32 >= width.div_ceil(EDGE) || key.y as u32 >= height.div_ceil(EDGE));
+            if legacy_oob
+                || !range.contains(&key.x)
                 || !range.contains(&key.y)
                 || layer.raster().contains_key(&key)
             {
                 return Err(invalid());
             }
-            let tile = match byte(&mut r)? {
+            let tag = if format.tiled { byte(&mut r)? } else { 0 };
+            let tile = match tag {
                 0 => {
                     let mut tile = vec![0; TILE_BYTES];
                     r.read_exact(&mut tile)?;
                     Tile::Pixels(Arc::new(tile))
                 }
                 1 => Tile::Solid(bytes(&mut r)?),
-                2 => Tile::Pixels(Arc::new(decode_rle_tile(&mut r)?)),
+                2 if format.compressed_rle => Tile::Pixels(Arc::new(decode_rle_tile(&mut r)?)),
                 _ => return Err(invalid()),
             };
             layer.raster_mut().insert(key, tile);
@@ -316,24 +428,26 @@ pub(super) fn decode(mut r: impl Read) -> io::Result<Document> {
         doc.layers.push(layer);
     }
 
-    let mut ids = BTreeSet::new();
-    for layer in &doc.layers {
-        if !ids.insert(layer.id) {
+    if format.with_folders {
+        let mut ids = BTreeSet::new();
+        for layer in &doc.layers {
+            if !ids.insert(layer.id) {
+                return Err(invalid());
+            }
+        }
+        for layer in &doc.layers {
+            if let Some(parent_id) = layer.parent
+                && !doc
+                    .layers
+                    .iter()
+                    .any(|f| f.id == parent_id && f.is_folder())
+            {
+                return Err(invalid());
+            }
+        }
+        if !doc.layers.iter().any(|l| !l.is_folder()) {
             return Err(invalid());
         }
-    }
-    for layer in &doc.layers {
-        if let Some(parent_id) = layer.parent
-            && !doc
-                .layers
-                .iter()
-                .any(|f| f.id == parent_id && f.is_folder())
-        {
-            return Err(invalid());
-        }
-    }
-    if !doc.layers.iter().any(|l| !l.is_folder()) {
-        return Err(invalid());
     }
     if r.read(&mut [0])? != 0 {
         return Err(invalid());
@@ -471,7 +585,11 @@ fn write_paths(layer: &Layer, w: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
-fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerContent> {
+fn read_paths(
+    r: &mut impl Read,
+    points_left: &mut usize,
+    variable_widths: bool,
+) -> io::Result<LayerContent> {
     let count = number(r)? as usize;
     if count > MAX_PATHS {
         return Err(invalid());
@@ -495,16 +613,20 @@ fn read_paths(r: &mut impl Read, points_left: &mut usize) -> io::Result<LayerCon
                 f64::from_le_bytes(bytes(r)?),
             ));
         }
-        let path = match byte(r)? {
-            0 => InkPath::new(points, width, color),
-            1 => {
-                let mut widths = Vec::with_capacity(size);
-                for _ in 0..size {
-                    widths.push(f32::from_le_bytes(bytes(r)?));
+        let path = if variable_widths {
+            match byte(r)? {
+                0 => InkPath::new(points, width, color),
+                1 => {
+                    let mut widths = Vec::with_capacity(size);
+                    for _ in 0..size {
+                        widths.push(f32::from_le_bytes(bytes(r)?));
+                    }
+                    InkPath::with_widths(points, widths, color)
                 }
-                InkPath::with_widths(points, widths, color)
+                _ => return Err(invalid()),
             }
-            _ => return Err(invalid()),
+        } else {
+            InkPath::new(points, width, color)
         };
         paths.push(Arc::new(path.map_err(|_| invalid())?));
     }
@@ -518,26 +640,87 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_legacy_headers() {
-        let doc = Document::new("Legacy".into(), 64, 64).unwrap();
-        let mut bytes = Vec::new();
-        encode(&doc, &mut bytes).unwrap();
-        assert_eq!(&bytes[..8], MAGIC);
-        for legacy in [
-            b"INSOMN01",
-            b"INSOMN02",
-            b"INSOMN03",
-            b"INSOMN04",
-            b"INSOMN05",
-            b"INSOMN06",
-            b"INSOMN07",
-            b"INSOMN08",
-            b"INSOMN09",
-        ] {
-            let mut copy = bytes.clone();
-            copy[..8].copy_from_slice(legacy);
+    fn decodes_legacy_headers_and_rejects_unknown_magic() {
+        let mut doc = Document::new("Legacy".into(), 64, 64).unwrap();
+        let mut tile = Tile::default();
+        tile.edit()[..4].copy_from_slice(&[20, 40, 80, 255]);
+        doc.layers[0]
+            .raster_mut()
+            .insert(TileKey { x: 0, y: 0 }, tile);
+
+        let mut v10 = Vec::new();
+        encode(&doc, &mut v10).unwrap();
+        assert_eq!(&v10[..8], MAGIC);
+
+        // Unknown / future magic headers are still rejected.
+        for bad in [b"INSOMN00", b"INSOMN11", b"NOTAGL00"] {
+            let mut copy = v10.clone();
+            copy[..8].copy_from_slice(bad);
             assert!(decode(&copy[..]).is_err());
+            assert!(dimensions(&copy[..]).is_err());
         }
+
+        // INSOMN03..INSOMN06 raster draft (u8 layer count, no id/parent/resolution/palettes).
+        let mut v6 = Vec::new();
+        v6.extend_from_slice(b"INSOMN06");
+        v6.extend_from_slice(&64u32.to_le_bytes());
+        v6.extend_from_slice(&64u32.to_le_bytes());
+        v6.extend_from_slice(&0i32.to_le_bytes());
+        v6.extend_from_slice(&0i32.to_le_bytes());
+        v6.push(0); // infinite = false
+        v6.push(6);
+        v6.extend_from_slice(b"Sketch");
+        v6.push(1); // 1 layer
+        v6.push(7);
+        v6.extend_from_slice(b"Layer 1");
+        v6.push(VISIBLE);
+        v6.push(100);
+        v6.push(Blend::Normal as u8);
+        v6.push(0); // raster
+        v6.extend_from_slice(&1u32.to_le_bytes()); // 1 tile
+        v6.extend_from_slice(&0i32.to_le_bytes());
+        v6.extend_from_slice(&0i32.to_le_bytes());
+        v6.push(1); // Solid tile
+        v6.extend_from_slice(&[20, 40, 80, 255]);
+        assert_eq!(dimensions(&v6[..]).unwrap(), (64, 64));
+        let decoded_v6 = decode(&v6[..]).unwrap();
+        assert_eq!(decoded_v6.name, "Sketch");
+        assert_eq!(decoded_v6.resolution, Resolution::DEFAULT);
+        assert_eq!(decoded_v6.layers[0].pixel(0, 0), Some([20, 40, 80, 255]));
+
+        // INSOMN09 draft with a uniform-width vector path (no trailing width-tag byte).
+        let mut v9 = Vec::new();
+        v9.extend_from_slice(b"INSOMN09");
+        v9.extend_from_slice(&64u32.to_le_bytes());
+        v9.extend_from_slice(&64u32.to_le_bytes());
+        v9.extend_from_slice(&0i32.to_le_bytes());
+        v9.extend_from_slice(&0i32.to_le_bytes());
+        v9.push(0);
+        v9.extend_from_slice(&300u32.to_le_bytes());
+        v9.push(3);
+        v9.extend_from_slice(b"Ink");
+        v9.push(0); // 0 color sets
+        v9.extend_from_slice(&1u16.to_le_bytes()); // 1 layer
+        v9.extend_from_slice(&1u32.to_le_bytes()); // id
+        v9.extend_from_slice(&0u32.to_le_bytes()); // parent
+        v9.extend_from_slice(&0u32.to_le_bytes()); // color_set
+        v9.push(6);
+        v9.extend_from_slice(b"Vector");
+        v9.push(VISIBLE);
+        v9.push(100);
+        v9.push(Blend::Normal as u8);
+        v9.push(1); // vector
+        v9.extend_from_slice(&1u32.to_le_bytes()); // 1 path
+        v9.push(6); // width
+        v9.extend_from_slice(&[10, 20, 30, 255]); // color
+        v9.extend_from_slice(&2u32.to_le_bytes()); // 2 points
+        for coord in [4.0f64, 8.0, 28.0, 36.0] {
+            v9.extend_from_slice(&coord.to_le_bytes());
+        }
+        let decoded_v9 = decode(&v9[..]).unwrap();
+        assert_eq!(decoded_v9.layers[0].paths().len(), 1);
+        assert_eq!(decoded_v9.layers[0].paths()[0].width, 6);
+        assert!(decoded_v9.layers[0].paths()[0].widths.is_none());
     }
 
     #[test]

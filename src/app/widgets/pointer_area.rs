@@ -325,6 +325,14 @@ impl PointerArea {
         let Some(cursor) = self.cursor.as_ref() else {
             return;
         };
+        // While a contact is active, ignore moves from other pointers (such as
+        // Windows-synthesized mouse moves during a pen stroke) so the brush
+        // ring never jumps away from the active drawing pointer.
+        if let (Some(active), PointerEvent::Move(e)) = (self.contact, event)
+            && e.pointer != active
+        {
+            return;
+        }
         match event {
             PointerEvent::Move(e) => {
                 self.pointer_hover = pen || e.pointer.pointer_type != PointerType::Touch;

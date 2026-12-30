@@ -449,30 +449,33 @@ impl EditorScreen {
                 if zoom > 1. {
                     next.velocity /= zoom;
                 }
-                let out = if end {
-                    if let Some(last) = filter.last()
-                        && next.pressure <= 0.05
-                    {
-                        Sample {
-                            pressure: next.pressure,
-                            ..last
+                if end && self.session.brush.smoothing > 0 && filter.last().is_some() {
+                    for step in filter.drain_release(next, zoom) {
+                        let prev_len = points.len();
+                        append(points, step.position, 0.001)?;
+                        let w =
+                            (self.session.brush.radius(step.pressure, step.velocity) * 2.) as f32;
+                        if points.len() != prev_len {
+                            widths.push(w);
+                        } else if points.len() > 1
+                            && let Some(last_w) = widths.last_mut()
+                        {
+                            *last_w = last_w.min(w);
                         }
-                    } else {
-                        filter.push(next, self.session.brush.smoothing / 2, zoom)
                     }
                 } else {
-                    filter.push(next, self.session.brush.smoothing, zoom)
-                };
-                let prev_len = points.len();
-                append(points, out.position, if end { 0.001 } else { 0.45 / zoom })?;
-                let w = (self.session.brush.radius(out.pressure, out.velocity) * 2.) as f32;
-                if points.len() != prev_len {
-                    widths.push(w);
-                } else if end
-                    && points.len() > 1
-                    && let Some(last_w) = widths.last_mut()
-                {
-                    *last_w = last_w.min(w);
+                    let out = filter.push(next, self.session.brush.smoothing, zoom);
+                    let prev_len = points.len();
+                    append(points, out.position, if end { 0.001 } else { 0.45 / zoom })?;
+                    let w = (self.session.brush.radius(out.pressure, out.velocity) * 2.) as f32;
+                    if points.len() != prev_len {
+                        widths.push(w);
+                    } else if end
+                        && points.len() > 1
+                        && let Some(last_w) = widths.last_mut()
+                    {
+                        *last_w = last_w.min(w);
+                    }
                 }
                 if end {
                     self.session.add_path_with_widths(

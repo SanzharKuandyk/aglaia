@@ -370,6 +370,23 @@ impl Session {
         if !self.drawing() {
             return Ok(());
         }
+        if released
+            && self.tool == Tool::Brush
+            && self.brush.smoothing > 0
+            && self.contains(sample.position)
+            && self.filter.last().is_some()
+        {
+            let mut release = sample;
+            if self.view_scale > 1. {
+                release.velocity /= self.view_scale;
+            }
+            let tail = self.filter.drain_release(release, self.view_scale);
+            let last_idx = tail.len().saturating_sub(1);
+            for (i, step) in tail.into_iter().enumerate() {
+                self.apply_sample(Some(step), i == last_idx)?;
+            }
+            return Ok(());
+        }
         let sample = self.filter_input(sample, released);
         self.apply_sample(sample, released)
     }
@@ -402,28 +419,10 @@ impl Session {
         if self.view_scale > 1. {
             sample.velocity /= self.view_scale;
         }
-        if self.tool == Tool::Brush && self.brush.smoothing > 0 {
-            if released {
-                if let Some(last) = self.filter.last() {
-                    if sample.pressure <= 0.05 {
-                        // Stylus lifted cleanly: end smoothly where the stabilized
-                        // tip rests instead of snapping a blunt tail to raw release.
-                        return Some(Sample {
-                            pressure: sample.pressure,
-                            ..last
-                        });
-                    }
-                    // Mouse / firm release: pull smoothly toward the release point
-                    // without a sudden straight-line jump.
-                    sample = self
-                        .filter
-                        .push(sample, self.brush.smoothing / 2, self.view_scale);
-                }
-            } else {
-                sample = self
-                    .filter
-                    .push(sample, self.brush.smoothing, self.view_scale);
-            }
+        if !released && self.tool == Tool::Brush && self.brush.smoothing > 0 {
+            sample = self
+                .filter
+                .push(sample, self.brush.smoothing, self.view_scale);
         }
         Some(sample)
     }

@@ -4,10 +4,12 @@ use xilem::kurbo::Point;
 
 // Maximum two-stage stabilizer lag in screen pixels at 100% smoothing.
 // Two cascaded stages of `MAX_LAG_PX * 0.5` give C2-smooth trajectories
-// independent of tablet polling rate (60–500 Hz) and canvas zoom.
-const MAX_LAG_PX: f64 = 42.0;
-const MAX_PRESSURE_LAG_PX: f64 = 14.0;
+// independent of tablet polling rate (60–500 Hz) and canvas zoom without
+// detaching the painted tip far behind the cursor.
+const MAX_LAG_PX: f64 = 20.0;
+const MAX_PRESSURE_LAG_PX: f64 = 12.0;
 const VELOCITY_LAG_PX: f64 = 18.0;
+const MAX_RELEASE_STEPS: usize = 10;
 
 /// Real-time stylus dynamics accompanying a pointer position and pressure.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -191,6 +193,45 @@ impl StrokeFilter {
         self.out = Some(filtered);
         filtered
     }
+
+    /// Emit tangent-continuous quadratic Bezier catch-up samples from the
+    /// stabilized tip through `mid_pos` to `release`, so lifting the pen at
+    /// high smoothing never leaves an undrawn gap behind the cursor.
+    pub fn drain_release(&mut self, release: Sample, view_scale: f64) -> Vec<Sample> {
+        let Some(last) = self.out else {
+            return vec![release];
+        };
+        let p0 = last.position;
+        let p1 = self.mid_pos;
+        let p2 = release.position;
+        let screen_gap = p0.distance(p2) * view_scale.max(1e-3);
+        let steps = if screen_gap < 1.0 {
+            1
+        } else {
+            ((screen_gap / 3.0).ceil() as usize).clamp(2, MAX_RELEASE_STEPS)
+        };
+        let mut out = Vec::with_capacity(steps);
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            let inv = 1. - t;
+            // Quadratic Bezier (p0, p1, p2) stays tangent to the stabilized curve.
+            let pos = Point::new(
+                inv * inv * p0.x + 2. * inv * t * p1.x + t * t * p2.x,
+                inv * inv * p0.y + 2. * inv * t * p1.y + t * t * p2.y,
+            );
+            out.push(Sample {
+                position: pos,
+                pressure: (last.pressure + (release.pressure - last.pressure) * t).clamp(0., 1.),
+                tilt: last.tilt + (release.tilt - last.tilt) * t,
+                azimuth: lerp_angle(last.azimuth, release.azimuth, t),
+                velocity: (last.velocity + (release.velocity - last.velocity) * t).max(0.),
+            });
+        }
+        self.raw = Some(release);
+        self.mid_pos = release.position;
+        self.out = Some(release);
+        out
+    }
 }
 
 pub(super) fn lerp_angle(from: f64, to: f64, t: f64) -> f64 {
@@ -258,4 +299,18 @@ fn high_smoothing_damps_pressure_tremor_and_is_polling_rate_independent() {
         "pressure tremor should be damped at 100% smoothing: span={}",
         max_p - min_p
     );
+
+    // Releasing the pen at 100% smoothing smoothly catches up to the cursor tip.
+    let mut filter = StrokeFilter::default();
+    filter.push(Sample::at(Point::ORIGIN, 0.7), 100, 1.);
+    for i in 1..=20 {
+        filter.push(Sample::at(Point::new(f64::from(i) * 4., 0.), 0.7), 100, 1.);
+    }
+    let before_release = filter.last().unwrap().position;
+    assert!(before_release.x < 75. && before_release.x > 55.);
+    let release = Sample::at(Point::new(80., 0.), 0.0);
+    let tail = filter.drain_release(release, 1.);
+    assert!(tail.len() >= 2);
+    assert!(tail.last().unwrap().position.distance(release.position) < 1e-6);
+    assert_eq!(tail.last().unwrap().pressure, 0.0);
 }

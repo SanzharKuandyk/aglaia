@@ -20,7 +20,7 @@ use xilem::{
             Subwindow, SubwindowType, TimerKey, Update, UpdateCtx, Widget, WidgetMut, WidgetPod,
         },
         imaging::Painter,
-        layout::{AsUnit, LenReq, Length, SizeDef},
+        layout::{AsUnit, LenDef, LenReq, Length},
         properties::{
             Background, BorderColor, BorderWidth, BoxShadow, ContentColor, CornerRadius,
             LineBreaking, Padding, types::CrossAxisAlignment,
@@ -266,15 +266,46 @@ impl Widget for HintTooltip {
     }
 
     fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _: &PropertiesRef<'_>, size: Size) {
-        let limit = Size::new(
-            self.max_width
-                .min((size.width - 2. * TOOLTIP_MARGIN).max(0.)),
-            (size.height - 2. * TOOLTIP_MARGIN).max(0.),
-        );
-        let card_size = ctx.compute_size(&mut self.card, SizeDef::fit(limit), size.into());
+        // Measure the card with `MaxContent` instead of `SizeDef::fit`: in Masonry,
+        // `Flex::measure` treats `FitContent(space)` as `space.max(MinContent)`,
+        // which would stretch the tooltip column to fill the entire window height.
+        let max_width = self
+            .max_width
+            .min((size.width - 2. * TOOLTIP_MARGIN).max(0.));
+        let max_height = (size.height - 2. * TOOLTIP_MARGIN).max(0.);
+        let card_width = ctx
+            .compute_length(
+                &mut self.card,
+                LenDef::MaxContent,
+                size.into(),
+                Axis::Horizontal,
+                None,
+            )
+            .get()
+            .min(max_width);
+        let card_height = ctx
+            .compute_length(
+                &mut self.card,
+                LenDef::MaxContent,
+                size.into(),
+                Axis::Vertical,
+                Some(card_width.px()),
+            )
+            .get()
+            .min(max_height);
+        let card_size = Size::new(card_width, card_height);
         ctx.run_layout(&mut self.card, card_size);
 
         let anchor = self.anchor;
+        let below_or_above = || {
+            let below = anchor.y1 + 6.;
+            let y = if below + card_size.height <= size.height - TOOLTIP_MARGIN {
+                below
+            } else {
+                anchor.y0 - card_size.height - 6.
+            };
+            (anchor.center().x - card_size.width * 0.5, y)
+        };
         let (mut x, mut y) = if anchor.x0 < 56. {
             (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
         } else if anchor.y0 < 76. {
@@ -287,7 +318,7 @@ impl Widget for HintTooltip {
         } else if anchor.x0 > size.width * 0.55 {
             (anchor.x0 - card_size.width - TOOLTIP_MARGIN, anchor.y0)
         } else {
-            (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
+            below_or_above()
         };
         x = x.clamp(
             TOOLTIP_MARGIN,

@@ -214,10 +214,13 @@ fn divider() -> impl WidgetView<App> {
 
 fn tools(app: &App) -> impl WidgetView<App> + use<> {
     let editor = app.active_editor();
+    let liquify_active = editor.session.liquify_draft().is_some();
     let key = |cmd: Command| app.shortcuts.map.binding(cmd).chord.clone();
     let tool = |cmd: Command, tool, glyph, desc: &'static str| {
-        let on = editor.tool() == tool
-            || (tool == Tool::Line && matches!(editor.tool(), Tool::Rectangle | Tool::Ellipse));
+        let on = !liquify_active
+            && (editor.tool() == tool
+                || (tool == Tool::Line
+                    && matches!(editor.tool(), Tool::Rectangle | Tool::Ellipse)));
         let chord = key(cmd);
         let detail = if chord.is_empty() {
             desc.to_owned()
@@ -261,7 +264,6 @@ fn tools(app: &App) -> impl WidgetView<App> + use<> {
         "Color mixer",
         format!("{} · Pick shades and light variants", key(Colors)),
     );
-    let liquify_active = editor.session.liquify_draft().is_some();
     flex_col((
         vec![
             tool(Brush, Tool::Brush, Icon::Brush, "Paint with active brush"),

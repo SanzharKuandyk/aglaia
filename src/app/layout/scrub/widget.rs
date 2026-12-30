@@ -357,9 +357,9 @@ impl Widget for Scrubber {
         let border = if editing {
             accent
         } else if highlighted {
-            self.scale.hairline.with_alpha(0.95)
+            accent.with_alpha(0.75)
         } else {
-            self.scale.hairline.with_alpha(0.72)
+            self.scale.hairline
         };
         painter.fill(bounds.to_rounded_rect(6.), border).draw();
         painter
@@ -373,11 +373,11 @@ impl Widget for Scrubber {
                 let fill_x1 = inner.x0 + fill_w;
                 let fill_rect = Rect::new(inner.x0, inner.y0, fill_x1, inner.y1);
                 let fill_alpha = if ctx.is_active() {
-                    0.26
+                    0.34
                 } else if highlighted {
-                    0.21
+                    0.28
                 } else {
-                    0.16
+                    0.22
                 };
                 let right_r = (fill_x1 - (inner.x1 - 5.)).clamp(0., 5.);
                 let fill_shape = RoundedRect::from_rect(fill_rect, (5., right_r, right_r, 5.));
@@ -385,17 +385,25 @@ impl Widget for Scrubber {
                     .fill(fill_shape, accent.with_alpha(fill_alpha))
                     .draw();
 
+                // Crisp bottom accent rail shows the exact fill position clearly
+                // without cutting a bright vertical line across centered text.
+                let bar_y0 = (inner.y1 - 2.0).max(inner.y0);
+                let bar_rect = Rect::new(inner.x0, bar_y0, fill_x1.min(inner.x1), inner.y1);
+                let bar_shape = RoundedRect::from_rect(bar_rect, (0., 0., right_r, 5.));
+                let bar_color = if ctx.is_active() {
+                    FG
+                } else if highlighted {
+                    accent
+                } else {
+                    accent.with_alpha(0.75)
+                };
+                painter.fill(bar_shape, bar_color).draw();
+
                 if fraction < 0.995 {
-                    let edge_x0 = (fill_x1 - 1.5).max(inner.x0);
-                    let edge = Rect::new(edge_x0, inner.y0, fill_x1.min(inner.x1), inner.y1);
-                    let edge_color = if ctx.is_active() {
-                        FG
-                    } else if highlighted {
-                        accent
-                    } else {
-                        accent.with_alpha(0.55)
-                    };
-                    painter.fill(edge, edge_color).draw();
+                    let edge_x0 = (fill_x1 - 1.0).max(inner.x0);
+                    let edge = Rect::new(edge_x0, inner.y0, fill_x1.min(inner.x1), bar_y0);
+                    let edge_alpha = if highlighted { 0.38 } else { 0.22 };
+                    painter.fill(edge, accent.with_alpha(edge_alpha)).draw();
                 }
             }
         }
