@@ -28,6 +28,7 @@ pub(super) enum Gesture {
     LassoFill(LassoTrace),
     Ink {
         points: Vec<Point>,
+        widths: Vec<f32>,
         filter: StrokeFilter,
     },
     Image(ImageDrag),
@@ -37,6 +38,12 @@ pub(super) enum Gesture {
         start: Point,
         offset: Vec2,
     },
+    PinchPath {
+        grab: Point,
+        offset: Vec2,
+        radius: f64,
+    },
+    ErasePath,
     Suppressed,
 }
 
@@ -301,13 +308,10 @@ impl EditorScreen {
             Tool::Object => self.pick_path(at),
             _ if layer.image().is_some() => Err("Rasterize the image or paint on a new layer"),
             Tool::Eraser if layer.is_vector() => {
-                if self
+                let _ = self
                     .session
-                    .select_path(at, 2. / self.canvas.viewport.zoom())
-                {
-                    self.session.remove_path()?
-                }
-                Ok(Gesture::Suppressed)
+                    .erase_path_segment(at, 4. / self.canvas.viewport.zoom())?;
+                Ok(Gesture::ErasePath)
             }
             _ if layer.is_vector() && self.session.selection.is_some() => {
                 Err("Deselect before drawing a vector path")
@@ -316,14 +320,17 @@ impl EditorScreen {
                 Ok(Gesture::Line(tool, at, at))
             }
             Tool::Brush if layer.is_vector() => {
+                let zoom = self.canvas.viewport.zoom();
                 let mut filter = StrokeFilter::default();
-                filter.push(
-                    Sample::with_stylus(at, pressure, stylus),
-                    self.session.brush.smoothing,
-                    self.canvas.viewport.zoom(),
-                );
+                let mut start = Sample::with_stylus(at, pressure, stylus);
+                if zoom > 1. {
+                    start.velocity /= zoom;
+                }
+                let out = filter.push(start, self.session.brush.smoothing, zoom);
+                let width = (self.session.brush.radius(out.pressure, out.velocity) * 2.) as f32;
                 Ok(Gesture::Ink {
                     points: vec![at],
+                    widths: vec![width],
                     filter,
                 })
             }
@@ -345,10 +352,19 @@ impl EditorScreen {
             .session
             .select_path(at, 4. / self.canvas.viewport.zoom())
         {
-            Ok(Gesture::MovePath {
-                start: at,
-                offset: Vec2::ZERO,
-            })
+            if self.pinch_path {
+                let radius = (self.session.brush.diameter as f64 * 2.5).max(36.);
+                Ok(Gesture::PinchPath {
+                    grab: at,
+                    offset: Vec2::ZERO,
+                    radius,
+                })
+            } else {
+                Ok(Gesture::MovePath {
+                    start: at,
+                    offset: Vec2::ZERO,
+                })
+            }
         } else {
             Ok(Gesture::Idle)
         }
@@ -424,20 +440,45 @@ impl EditorScreen {
                     self.session.set_selection(label, next);
                 }
             }
-            Ink { points, filter } => {
-                let next = Sample::with_stylus(at, pressure, stylus);
-                let target = if end {
-                    filter
-                        .push(next, self.session.brush.smoothing / 2, zoom)
-                        .position
+            Ink {
+                points,
+                widths,
+                filter,
+            } => {
+                let mut next = Sample::with_stylus(at, pressure, stylus);
+                if zoom > 1. {
+                    next.velocity /= zoom;
+                }
+                let out = if end {
+                    if let Some(last) = filter.last()
+                        && next.pressure <= 0.05
+                    {
+                        Sample {
+                            pressure: next.pressure,
+                            ..last
+                        }
+                    } else {
+                        filter.push(next, self.session.brush.smoothing / 2, zoom)
+                    }
                 } else {
-                    filter
-                        .push(next, self.session.brush.smoothing, zoom)
-                        .position
+                    filter.push(next, self.session.brush.smoothing, zoom)
                 };
-                append(points, target, if end { 0.001 } else { 0.45 / zoom })?;
+                let prev_len = points.len();
+                append(points, out.position, if end { 0.001 } else { 0.45 / zoom })?;
+                let w = (self.session.brush.radius(out.pressure, out.velocity) * 2.) as f32;
+                if points.len() != prev_len {
+                    widths.push(w);
+                } else if end
+                    && points.len() > 1
+                    && let Some(last_w) = widths.last_mut()
+                {
+                    *last_w = last_w.min(w);
+                }
                 if end {
-                    self.session.add_path(std::mem::take(points))?
+                    self.session.add_path_with_widths(
+                        std::mem::take(points),
+                        Some(std::mem::take(widths)),
+                    )?
                 }
             }
             Image(drag) => {
@@ -465,6 +506,19 @@ impl EditorScreen {
                 if end {
                     self.session.adjust_path(Some(*offset))?
                 }
+            }
+            PinchPath {
+                grab,
+                offset,
+                radius,
+            } => {
+                *offset = at - *grab;
+                if end {
+                    self.session.pinch_selected_path(*grab, *offset, *radius)?
+                }
+            }
+            ErasePath => {
+                let _ = self.session.erase_path_segment(at, 4. / zoom)?;
             }
             Idle => {
                 self.session

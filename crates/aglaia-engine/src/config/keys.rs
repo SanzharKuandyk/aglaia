@@ -51,8 +51,8 @@ impl Command {
             | Rotate | HoldZoom | HoldPan | HoldRotate | Hand | PasteReference | Reference
             | ToggleReference | ValueCheck | QuickActions | Cookbook | Palette => Group::View,
             Brush | Eraser | Fill | Picker | HoldPick | Lasso | Select | Transform | Liquify
-            | Object | Line | Rectangle | Ellipse | StylePath | Deselect | Clear | FillSource
-            | Colors | Swap | Swatch(_) => Group::Tools,
+            | Object | Line | Rectangle | Ellipse | StylePath | SmoothPath | ThickenPath
+            | ThinPath | Deselect | Clear | FillSource | Colors | Swap | Swatch(_) => Group::Tools,
             _ => Group::Other,
         }
     }

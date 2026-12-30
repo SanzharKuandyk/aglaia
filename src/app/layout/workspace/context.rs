@@ -11,8 +11,8 @@ use xilem::{
 
 use crate::config::Command::{
     Brushes, Clear, Ellipse, Eraser, FillSource, History, Larger, Lasso, Line, Object, PickLayer,
-    Rasterize, Rectangle, Redo, ResetSize, Select, SelectOpaque, Smaller, Straighten, StylePath,
-    Transform, Undo,
+    Rasterize, Rectangle, Redo, ResetSize, Select, SelectOpaque, Smaller, SmoothPath, Straighten,
+    StylePath, ThickenPath, ThinPath, Transform, Undo,
 };
 use crate::config::TOOL_DIAMETER;
 use crate::editor::{
@@ -640,6 +640,14 @@ pub(super) fn bar(app: &App) -> impl WidgetView<App> + use<> {
             }),
             (!app.viewport.narrow || s.selected_path().is_none())
                 .then(|| tab("Pick layer", false, PickLayer)),
+            (!app.viewport.narrow && s.selected_path().is_some())
+                .then(|| tab("Smooth", false, SmoothPath)),
+            s.selected_path()
+                .is_some()
+                .then(|| tab("−", false, ThinPath)),
+            s.selected_path()
+                .is_some()
+                .then(|| tab("+", false, ThickenPath)),
             s.selected_path()
                 .is_some()
                 .then(|| tab("Apply ink", true, StylePath)),

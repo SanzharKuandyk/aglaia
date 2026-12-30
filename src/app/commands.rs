@@ -579,6 +579,25 @@ impl App {
                     self.notice = error.into();
                 }
             }
+            SmoothPath => {
+                if let Err(error) = self.drawing_editor().session.smooth_selected_path() {
+                    self.notice = error.into();
+                }
+            }
+            ThickenPath => {
+                if let Err(error) = self.drawing_editor().session.scale_selected_path_width(1.2) {
+                    self.notice = error.into();
+                }
+            }
+            ThinPath => {
+                if let Err(error) = self
+                    .drawing_editor()
+                    .session
+                    .scale_selected_path_width(1. / 1.2)
+                {
+                    self.notice = error.into();
+                }
+            }
             SelectOpaque => match self.drawing_editor().session.select_opaque() {
                 Ok(()) => {
                     self.drawing_editor().session.tool = Tool::Brush;

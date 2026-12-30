@@ -23,7 +23,7 @@ pub use palette::{
     MAX_USED_COLORS, validate_name as validate_color_set_name,
 };
 pub use resolution::Resolution;
-pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, vector_row};
+pub use vector::{InkPath, MAX_PATH_POINTS, MAX_PATHS, MAX_POINTS, ink_outline, vector_row};
 
 pub const MAX_SIDE: u32 = 8192;
 /// Safety ceiling on total layers. The layer `Vec` grows dynamically on demand

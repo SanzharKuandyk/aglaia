@@ -242,6 +242,12 @@ impl CanvasView {
                             editor.canvas.images.placement_preview =
                                 Some((editor.session.active(), drag.preview));
                         }
+                        if matches!(editor.gesture, Gesture::PinchPath { .. })
+                            && let Some(index) = editor.session.selected_path_index()
+                        {
+                            editor.canvas.images.hidden_path =
+                                Some((editor.session.active(), index));
+                        }
                         if let Some(blend) = blend_preview {
                             editor.canvas.images.blend_preview =
                                 Some((editor.session.active(), blend));
@@ -384,6 +390,7 @@ impl CanvasView {
                             draw_ink(
                                 &mut painter,
                                 &points,
+                                None,
                                 editor.session.brush.diameter,
                                 editor.session.vector_color(),
                                 transform,
@@ -564,10 +571,11 @@ impl CanvasView {
 
 impl EditorScreen {
     fn draw_path_preview(&self, painter: &mut Painter<'_, Scene>, transform: Affine, scale: f64) {
-        if let Gesture::Ink { points, .. } = &self.gesture {
+        if let Gesture::Ink { points, widths, .. } = &self.gesture {
             draw_ink(
                 painter,
                 points,
+                Some(widths.as_slice()),
                 self.session.brush.diameter,
                 self.session.vector_color(),
                 transform,
@@ -576,13 +584,31 @@ impl EditorScreen {
         if self.tool() == Tool::Object
             && let Some(path) = self.session.selected_path()
         {
+            let mut bounds = path.bounds;
+            if let Gesture::PinchPath {
+                grab,
+                offset,
+                radius,
+            } = self.gesture
+                && let Ok(preview) = path.pinched(grab, offset, radius)
+            {
+                bounds = preview.bounds;
+                crate::render::draw_ink(
+                    painter,
+                    &preview.points,
+                    preview.widths.as_deref(),
+                    preview.width,
+                    preview.color,
+                    transform,
+                );
+            }
             let offset = match self.gesture {
                 Gesture::MovePath { offset, .. } => offset,
                 _ => Vec2::ZERO,
             };
             painter
                 .stroke(
-                    path.bounds + offset,
+                    bounds + offset,
                     &Stroke::new(1.5 / scale),
                     Color::from_rgb8(43, 180, 138),
                 )

@@ -89,8 +89,10 @@ impl App {
         }
         let stylus = self.pen.stylus;
         let secondary_ink = self.color.secondary;
+        let shift = self.shortcuts.shift;
         let editor = self.drawing_editor();
         editor.session.secondary_ink = secondary_ink;
+        editor.pinch_path = shift;
         let before = editor.session.revision();
         let lasso_fill =
             editor.tool() == Tool::Fill && editor.session.fill_options.mode == FillMode::Lasso;
@@ -152,6 +154,7 @@ impl App {
                 self.brushes.test_pad.cancel();
                 self.restore_pen_tool();
                 self.color.drag = None;
+                self.drawing_editor().pinch_path = false;
                 self.drawing_editor().focus_lost();
                 true
             }

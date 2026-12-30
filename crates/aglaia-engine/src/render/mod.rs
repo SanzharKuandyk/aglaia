@@ -26,6 +26,7 @@ use sampling::{PlacedMip, Sampling, TileImage};
 pub struct Images {
     pub placement_preview: Option<(LayerId, Placement)>,
     pub blend_preview: Option<(LayerId, Blend)>,
+    pub hidden_path: Option<(LayerId, usize)>,
     visible: BTreeMap<(LayerId, TileKey), TileImage>,
     placed: BTreeMap<LayerId, PlacedMip>,
 }
@@ -41,6 +42,7 @@ impl Images {
     ) {
         let preview = self.placement_preview.take();
         let blend_preview = self.blend_preview.take();
+        let hidden_path = self.hidden_path.take();
         let sampling = Sampling::for_camera(transform, device_scale);
         let visible = transform.inverse().transform_rect_bbox(clip);
         self.visible.retain(|(id, key), _| {
@@ -81,6 +83,7 @@ impl Images {
                     base,
                     base_composite,
                     preview,
+                    hidden_path,
                     transform,
                     clip,
                     visible,
@@ -99,6 +102,7 @@ impl Images {
                 base,
                 normal,
                 preview,
+                hidden_path,
                 transform,
                 clip,
                 visible,
@@ -121,6 +125,7 @@ impl Images {
                         child,
                         child_composite,
                         preview,
+                        hidden_path,
                         transform,
                         clip,
                         visible,
@@ -147,6 +152,7 @@ impl Images {
                     child,
                     child_normal,
                     preview,
+                    hidden_path,
                     transform,
                     clip,
                     visible,
@@ -161,6 +167,7 @@ impl Images {
                     base,
                     normal,
                     preview,
+                    hidden_path,
                     transform,
                     clip,
                     visible,
@@ -180,6 +187,7 @@ impl Images {
         layer: &Layer,
         composite: Composite,
         preview: Option<(LayerId, Placement)>,
+        hidden_path: Option<(LayerId, usize)>,
         transform: Affine,
         clip: Rect,
         visible: Rect,
@@ -212,7 +220,8 @@ impl Images {
             if grouped {
                 painter.push_group(GroupRef::new().with_composite(composite));
             }
-            draw_paths(painter, layer, transform, visible);
+            let skip = hidden_path.and_then(|(id, idx)| (id == layer.id).then_some(idx));
+            draw_paths_skipping(painter, layer, transform, visible, skip);
             if grouped {
                 painter.pop_group();
             }
@@ -326,45 +335,68 @@ pub fn draw_paths(
     transform: Affine,
     visible: Rect,
 ) {
-    for path in layer
+    draw_paths_skipping(painter, layer, transform, visible, None);
+}
+
+fn draw_paths_skipping(
+    painter: &mut Painter<'_, Scene>,
+    layer: &Layer,
+    transform: Affine,
+    visible: Rect,
+    skip: Option<usize>,
+) {
+    for (_, path) in layer
         .paths()
         .iter()
-        .filter(|p| p.bounds.intersect(visible).area() > 0.)
+        .enumerate()
+        .filter(|&(index, p)| skip != Some(index) && p.bounds.intersect(visible).area() > 0.)
     {
-        draw_ink(painter, &path.points, path.width, path.color, transform);
+        draw_ink(
+            painter,
+            &path.points,
+            path.widths.as_deref(),
+            path.width,
+            path.color,
+            transform,
+        );
     }
 }
 
 pub fn draw_ink(
     painter: &mut Painter<'_, Scene>,
     points: &[Point],
+    widths: Option<&[f32]>,
     width: u32,
     ink: [u8; 4],
     transform: Affine,
 ) {
-    use xilem::kurbo::{BezPath, Cap, Circle, Join, Stroke};
+    use crate::document::ink_outline;
+    use xilem::kurbo::{Cap, Circle, Join, Stroke};
     let Some((&first, rest)) = points.split_first() else {
         return;
     };
     let [r, g, b, a] = ink;
     let color = Color::from_rgba8(r, g, b, a);
     if rest.is_empty() {
+        let radius = widths
+            .and_then(|ws| ws.first().copied())
+            .map_or(width as f64 * 0.5, |w| f64::from(w) * 0.5);
         painter
-            .fill(Circle::new(first, width as f64 * 0.5), color)
+            .fill(Circle::new(first, radius), color)
             .transform(transform)
             .draw();
         return;
     }
-    let mut line = BezPath::new();
-    line.move_to(first);
-    for &point in rest {
-        line.line_to(point)
+    let outline = ink_outline(points, widths, width);
+    if widths.is_some() {
+        painter.fill(&outline, color).transform(transform).draw();
+    } else {
+        let style = Stroke::new(width as f64)
+            .with_caps(Cap::Round)
+            .with_join(Join::Round);
+        painter
+            .stroke(&outline, &style, color)
+            .transform(transform)
+            .draw();
     }
-    let style = Stroke::new(width as f64)
-        .with_caps(Cap::Round)
-        .with_join(Join::Round);
-    painter
-        .stroke(&line, &style, color)
-        .transform(transform)
-        .draw();
 }

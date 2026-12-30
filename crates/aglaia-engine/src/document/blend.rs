@@ -94,10 +94,6 @@ impl Blend {
         })
     }
 
-    pub fn is_legacy(self) -> bool {
-        matches!(self, Self::Normal | Self::Multiply | Self::Screen)
-    }
-
     pub fn group(self) -> BlendGroup {
         match self {
             Self::Normal => BlendGroup::Normal,

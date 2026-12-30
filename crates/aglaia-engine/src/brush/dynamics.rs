@@ -75,7 +75,7 @@ impl Brush {
             .clamp(0., 255.) as u8
     }
 
-    pub(crate) fn radius(self, pressure: f64, velocity: f64) -> f64 {
+    pub fn radius(self, pressure: f64, velocity: f64) -> f64 {
         let pressure = pressure.clamp(0., 1.);
         let gamma = if self.tip == Tip::Nib {
             NIB_PRESSURE_GAMMA
