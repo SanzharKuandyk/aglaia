@@ -137,7 +137,6 @@ impl App {
 
     pub(super) fn pointer(&mut self, action: PointerAreaAction) {
         self.mark_chrome_dirty();
-        self.hint = None;
         self.brushes.size_preview = false;
         if (self.layer_ui.blend_open
             || self.layer_ui.quick_actions_open

@@ -90,7 +90,6 @@ impl App {
 
     fn prepare_dispatch(&mut self, command: Command) {
         use Command::*;
-        self.hint = None;
         if !matches!(command, Smaller | Larger | ResetSize) {
             self.brushes.size_preview = false;
         }

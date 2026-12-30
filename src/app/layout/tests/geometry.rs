@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use xilem::{
     dpi::PhysicalSize,
@@ -27,7 +30,7 @@ use crate::{
 use super::super::scrub::Scrubber;
 use super::{
     App, Command, Eraser, Intent, Layouts, NewLayer, Overlay, drag, drag_with_modifiers, mount,
-    panel_bg, paste, replay,
+    mount_with_clock, panel_bg, paste, replay,
 };
 
 pub(super) fn first_slider(tree: WidgetRef<'_, dyn Widget>) -> Rect {
@@ -710,7 +713,8 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     let mut app = App::new();
     app.dispatch(NewLayer);
     app.dispatch(NewLayer);
-    let (mut root, mut pump) = mount(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
+    let (mut root, mut pump, clock, subwindows) =
+        mount_with_clock(&mut app, PhysicalSize::new(1280, 800), 1., runtime);
     pump(&mut root, &mut app, true);
     let builds = app.editor.canvas.scene_builds;
     let button = action_bounds(root.get_subwindow_root(0), "Blend").center();
@@ -731,18 +735,28 @@ fn blend_menu_and_layer_motion_do_not_rebuild_artwork() {
     drag(&mut root, unclip, unclip);
     pump(&mut root, &mut app, true);
     assert!(!app.editor.session.current_layer().clipped);
-    // Holding hover over a tool reveals its delayed tooltip hint.
+    // Holding hover over a tool reveals its delayed tooltip subwindow via a
+    // Masonry timer without polling anim frames or triggering an app rebuild.
+    let builds = app.editor.canvas.scene_builds;
     let brush_tool = action_bounds(root.get_subwindow_root(0), "Brush").center();
     replay::hover(&mut root, brush_tool);
     assert_eq!(pump(&mut root, &mut app, false), 0);
-    assert!(app.hint.is_none());
-    root.handle_window_event(WindowEvent::AnimFrame(Duration::from_millis(600)));
+    assert_eq!(subwindows.load(Ordering::Relaxed), 0);
+    assert!(root.next_timer_deadline().is_some());
+    clock.advance(Duration::from_millis(600));
+    root.handle_timers();
+    assert_eq!(pump(&mut root, &mut app, false), 0);
     let _ = root.redraw();
-    assert!(pump(&mut root, &mut app, false) > 0);
-    assert_eq!(app.hint.as_ref().map(|h| h.title.as_str()), Some("Brush"));
+    assert_eq!(subwindows.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        root.get_subwindow_root(1).get_debug_text().as_deref(),
+        Some("Brush")
+    );
+    assert_eq!(app.editor.canvas.scene_builds, builds);
     let choice = action_bounds(root.get_subwindow_root(0), "Multiply").center();
     drag(&mut root, choice, choice);
     pump(&mut root, &mut app, true);
+    assert_eq!(subwindows.load(Ordering::Relaxed), 0);
     assert!(!app.layer_ui.blend_open);
     assert_eq!(app.editor.session.current_layer().blend, Blend::Multiply);
     app.dispatch(Command::Undo);

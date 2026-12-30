@@ -143,7 +143,6 @@ impl App {
                 self.layer_ui.last_click = None;
                 self.layer_ui.close_blend();
                 self.layer_ui.close_quick_actions();
-                self.hint = None;
                 self.brushes.size_preview = false;
                 self.shortcuts.prefix.clear();
                 self.layer_ui.picking_layer = false;
@@ -199,7 +198,6 @@ impl App {
         }
         self.focus_regained = None;
         self.pen.cancel_tap();
-        self.hint = None;
         if self.color.hex_edit.is_some() {
             if e.key == Key::Named(NamedKey::Escape) {
                 self.color.hex_edit = None;

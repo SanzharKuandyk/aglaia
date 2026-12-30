@@ -17,7 +17,7 @@ use xilem::masonry::widgets::Passthrough;
 use xilem::winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, StartCause, TouchPhase, WindowEvent},
-    event_loop::ActiveEventLoop,
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{Key, ModifiersState, NamedKey},
     window::WindowId,
 };
@@ -286,6 +286,8 @@ impl<D: AppDriver> ApplicationHandler<MasonryUserEvent> for WindowHandler<D> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.masonry.handle_about_to_wait(el);
+        let wakeup = self.masonry.next_timer_wakeup();
+        el.set_control_flow(wakeup.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn new_events(&mut self, el: &ActiveEventLoop, cause: StartCause) {

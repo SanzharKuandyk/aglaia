@@ -1,55 +1,67 @@
-//! Delayed hover tooltip wrapper. Waits briefly before reporting a hint so
-//! fast pointer motion across toolbars never flickers or triggers rebuilds.
+//! Delayed hover tooltip wrapper backed by a Masonry timer and attached
+//! `Subwindow`. Hovering never polls `on_anim_frame` or triggers Xilem view
+//! rebuilds, and the tooltip clamps against real measured card dimensions.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use xilem::{
-    Pod, ViewCtx, WidgetView,
+    Color, Pod, ViewCtx, WidgetView,
     core::{MessageCtx, MessageResult, Mut, View, ViewId, ViewMarker, ViewPathTracker},
     kurbo::{Axis, Point, Rect, Size},
     masonry::{
         accesskit::{Node, Role},
         core::{
-            AccessCtx, ChildrenIds, LayoutCtx, MeasureCtx, PaintCtx, PropertiesMut, PropertiesRef,
-            RegisterCtx, Update, UpdateCtx, Widget, WidgetMut, WidgetPod,
+            AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
+            PointerEvent, PropertiesMut, PropertiesRef, PropertySet, RegisterCtx, StyleProperty,
+            Subwindow, SubwindowType, TimerKey, Update, UpdateCtx, Widget, WidgetMut, WidgetPod,
         },
         imaging::Painter,
-        layout::{LenReq, Length},
+        layout::{AsUnit, LenReq, Length, SizeDef},
+        properties::{
+            Background, BorderColor, BorderWidth, BoxShadow, ContentColor, CornerRadius,
+            LineBreaking, Padding, types::CrossAxisAlignment,
+        },
+        widgets::{Flex, Label},
     },
 };
 
 use crate::app::App;
 
 const CHILD_VIEW_ID: ViewId = ViewId::new(0x4849_4E54);
+const SHOW_TIMER: TimerKey = TimerKey::new(1);
 const SHOW_DELAY: Duration = Duration::from_millis(550);
+const TOOLTIP_MARGIN: f64 = 8.;
+const TOOLTIP_NARROW_WIDTH: f64 = 200.;
+const TOOLTIP_WIDE_WIDTH: f64 = 248.;
+const TOOLTIP_WRAP_THRESHOLD: usize = 34;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ActiveHint {
-    pub title: String,
-    pub detail: String,
-    pub anchor: Rect,
-}
-
-#[derive(Clone, Debug)]
-pub enum HintAction {
-    Show(ActiveHint),
-    Hide(String),
+#[derive(Clone, Copy, PartialEq)]
+pub struct HintStyle {
+    pub bg: Color,
+    pub border: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub shadow: BoxShadow,
 }
 
 pub struct Hint<V> {
     pub child: V,
     pub title: String,
     pub detail: String,
+    pub style: HintStyle,
 }
 
 pub struct HintChild {
     child: WidgetPod<dyn Widget>,
     title: String,
     detail: String,
-    hovered: bool,
-    shown: bool,
-    elapsed: Duration,
+    style: HintStyle,
     size: Size,
+    dismissed: Option<Arc<AtomicBool>>,
 }
 
 impl HintChild {
@@ -58,17 +70,23 @@ impl HintChild {
     }
 
     fn dismiss(&mut self, ctx: &mut UpdateCtx<'_>) {
-        self.hovered = false;
-        self.elapsed = Duration::ZERO;
-        if self.shown {
-            self.shown = false;
-            ctx.submit_action::<HintAction>(HintAction::Hide(self.title.clone()));
+        ctx.cancel_timer(SHOW_TIMER);
+        if let Some(id) = ctx.get_attached_subwindow::<HintTooltip>() {
+            let already = self
+                .dismissed
+                .take()
+                .is_some_and(|flag| flag.swap(true, Ordering::Relaxed));
+            if !already {
+                ctx.remove_subwindow(id);
+            }
+        } else {
+            self.dismissed = None;
         }
     }
 }
 
 impl Widget for HintChild {
-    type Action = HintAction;
+    type Action = NoAction;
 
     fn accepts_pointer_interaction(&self) -> bool {
         false
@@ -77,36 +95,43 @@ impl Widget for HintChild {
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _: &mut PropertiesMut<'_>, event: &Update) {
         match event {
             Update::ChildHoveredChanged(true) => {
-                self.hovered = true;
-                self.elapsed = Duration::ZERO;
-                ctx.request_anim_frame();
+                if !ctx.is_disabled() && ctx.is_window_focused() {
+                    ctx.set_timer(SHOW_TIMER, SHOW_DELAY);
+                }
             }
-            Update::ChildHoveredChanged(false) | Update::DisabledChanged(true) => {
+            Update::ChildHoveredChanged(false)
+            | Update::DisabledChanged(true)
+            | Update::ChildActiveChanged(true) => {
                 self.dismiss(ctx);
             }
-            Update::ChildActiveChanged(true) => {
-                // Pressing a button immediately clears its tooltip so menus stay uncluttered.
-                self.dismiss(ctx);
+            Update::TimerFired(key)
+                if *key == SHOW_TIMER
+                    && ctx.has_hovered()
+                    && !ctx.is_disabled()
+                    && ctx.is_window_focused() =>
+            {
+                let anchor = Rect::from_origin_size(ctx.to_window(Point::ORIGIN), self.size);
+                let dismissed = Arc::new(AtomicBool::new(false));
+                let tooltip = HintTooltip::new(
+                    &self.title,
+                    &self.detail,
+                    self.style,
+                    anchor,
+                    dismissed.clone(),
+                );
+                self.dismissed = Some(dismissed);
+                let summary = if self.detail.is_empty() {
+                    self.title.clone()
+                } else {
+                    format!("{} — {}", self.title, self.detail)
+                };
+                ctx.create_attached_subwindow(
+                    SubwindowType::Tooltip(summary),
+                    tooltip.prepare(),
+                    Point::ZERO,
+                );
             }
             _ => {}
-        }
-    }
-
-    fn on_anim_frame(&mut self, ctx: &mut UpdateCtx<'_>, _: &mut PropertiesMut<'_>, interval: u64) {
-        if !self.hovered || self.shown {
-            return;
-        }
-        self.elapsed += Duration::from_nanos(interval);
-        if self.elapsed >= SHOW_DELAY {
-            self.shown = true;
-            let anchor = Rect::from_origin_size(ctx.to_window(Point::ORIGIN), self.size);
-            ctx.submit_action::<HintAction>(HintAction::Show(ActiveHint {
-                title: self.title.clone(),
-                detail: self.detail.clone(),
-                anchor,
-            }));
-        } else {
-            ctx.request_anim_frame();
         }
     }
 
@@ -145,6 +170,167 @@ impl Widget for HintChild {
     fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, _: &mut Node) {}
 }
 
+struct HintTooltip {
+    card: WidgetPod<dyn Widget>,
+    anchor: Rect,
+    max_width: f64,
+    title: String,
+    dismissed: Arc<AtomicBool>,
+}
+
+impl HintTooltip {
+    fn new(
+        title: &str,
+        detail: &str,
+        style: HintStyle,
+        anchor: Rect,
+        dismissed: Arc<AtomicBool>,
+    ) -> Self {
+        let max_width = if detail.len() > TOOLTIP_WRAP_THRESHOLD {
+            TOOLTIP_WIDE_WIDTH
+        } else {
+            TOOLTIP_NARROW_WIDTH
+        };
+        let mut column = Flex::column()
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_fixed(tooltip_label(title, 12., style.fg));
+        if !detail.is_empty() {
+            column = column.with_fixed_spacer(2.px()).with_fixed(tooltip_label(
+                detail,
+                11.,
+                style.muted,
+            ));
+        }
+        let card = column.prepare().with_props(
+            PropertySet::new()
+                .with(Padding::from_vh(6.px(), 9.px()))
+                .with(Background::Color(style.bg))
+                .with(BorderColor::new(style.border))
+                .with(BorderWidth::all(1.px()))
+                .with(CornerRadius::all(7.px()))
+                .with(style.shadow),
+        );
+        Self {
+            card: card.erased().to_pod(),
+            anchor,
+            max_width,
+            title: title.to_owned(),
+            dismissed,
+        }
+    }
+}
+
+fn tooltip_label(text: &str, size: f32, color: Color) -> NewWidget<Label> {
+    Label::new(text)
+        .with_style(StyleProperty::FontSize(size))
+        .prepare()
+        .with_props(
+            PropertySet::new()
+                .with(ContentColor::new(color))
+                .with(LineBreaking::WordWrap),
+        )
+}
+
+impl Widget for HintTooltip {
+    type Action = NoAction;
+
+    fn accepts_pointer_interaction(&self) -> bool {
+        false
+    }
+
+    fn propagates_pointer_interaction(&self) -> bool {
+        false
+    }
+
+    fn as_subwindow(&mut self) -> Option<&mut dyn Subwindow> {
+        Some(self)
+    }
+
+    fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
+        ctx.register_child(&mut self.card);
+    }
+
+    fn children_ids(&self) -> ChildrenIds {
+        ChildrenIds::from_slice(&[self.card.id()])
+    }
+
+    fn measure(
+        &mut self,
+        ctx: &mut MeasureCtx<'_>,
+        _: &PropertiesRef<'_>,
+        axis: Axis,
+        _: LenReq,
+        _: Option<Length>,
+    ) -> Length {
+        ctx.context_size().length(axis).unwrap_or(Length::ZERO)
+    }
+
+    fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _: &PropertiesRef<'_>, size: Size) {
+        let limit = Size::new(
+            self.max_width
+                .min((size.width - 2. * TOOLTIP_MARGIN).max(0.)),
+            (size.height - 2. * TOOLTIP_MARGIN).max(0.),
+        );
+        let card_size = ctx.compute_size(&mut self.card, SizeDef::fit(limit), size.into());
+        ctx.run_layout(&mut self.card, card_size);
+
+        let anchor = self.anchor;
+        let (mut x, mut y) = if anchor.x0 < 56. {
+            (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
+        } else if anchor.y0 < 76. {
+            (anchor.center().x - card_size.width * 0.5, anchor.y1 + 6.)
+        } else if anchor.y1 > size.height - 84. {
+            (
+                anchor.center().x - card_size.width * 0.5,
+                anchor.y0 - card_size.height - 6.,
+            )
+        } else if anchor.x0 > size.width * 0.55 {
+            (anchor.x0 - card_size.width - TOOLTIP_MARGIN, anchor.y0)
+        } else {
+            (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
+        };
+        x = x.clamp(
+            TOOLTIP_MARGIN,
+            (size.width - card_size.width - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
+        );
+        y = y.clamp(
+            TOOLTIP_MARGIN,
+            (size.height - card_size.height - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
+        );
+        ctx.place_child(&mut self.card, Point::new(x, y));
+    }
+
+    fn paint(&mut self, _: &mut PaintCtx<'_>, _: &PropertiesRef<'_>, _: &mut Painter<'_>) {}
+
+    fn accessibility_role(&self) -> Role {
+        Role::Tooltip
+    }
+
+    fn accessibility(&mut self, _: &mut AccessCtx<'_>, _: &PropertiesRef<'_>, _: &mut Node) {}
+
+    fn get_debug_text(&self) -> Option<String> {
+        Some(self.title.clone())
+    }
+}
+
+impl Subwindow for HintTooltip {
+    fn capture_pointer_event(
+        &mut self,
+        ctx: &mut EventCtx<'_>,
+        _: &mut PropertiesMut<'_>,
+        event: &PointerEvent,
+    ) {
+        if matches!(
+            event,
+            PointerEvent::Down(_) | PointerEvent::Leave(_) | PointerEvent::Cancel(_)
+        ) && !self.dismissed.swap(true, Ordering::Relaxed)
+            && let Some(id) = ctx.subwindow_id()
+        {
+            ctx.remove_subwindow(id);
+        }
+    }
+}
+
 impl<V> ViewMarker for Hint<V> {}
 
 impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
@@ -154,16 +340,13 @@ impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
 
     fn build(&self, ctx: &mut ViewCtx, app: &mut App) -> (Self::Element, Self::ViewState) {
         let (child, state) = ctx.with_id(CHILD_VIEW_ID, |ctx| self.child.build(ctx, app));
-        let pod = ctx.with_action_widget(|ctx| {
-            ctx.create_pod(HintChild {
-                child: child.new_widget.erased().to_pod(),
-                title: self.title.clone(),
-                detail: self.detail.clone(),
-                hovered: false,
-                shown: false,
-                elapsed: Duration::ZERO,
-                size: Size::ZERO,
-            })
+        let pod = ctx.create_pod(HintChild {
+            child: child.new_widget.erased().to_pod(),
+            title: self.title.clone(),
+            detail: self.detail.clone(),
+            style: self.style,
+            size: Size::ZERO,
+            dismissed: None,
         });
         (pod, state)
     }
@@ -176,11 +359,28 @@ impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
         mut element: Mut<'_, Self::Element>,
         app: &mut App,
     ) {
+        let mut changed = false;
         if element.widget.title != self.title {
             element.widget.title.clone_from(&self.title);
+            changed = true;
         }
         if element.widget.detail != self.detail {
             element.widget.detail.clone_from(&self.detail);
+            changed = true;
+        }
+        if element.widget.style != self.style {
+            element.widget.style = self.style;
+            changed = true;
+        }
+        if changed && let Some(id) = element.ctx.get_attached_subwindow::<HintTooltip>() {
+            let already = element
+                .widget
+                .dismissed
+                .take()
+                .is_some_and(|flag| flag.swap(true, Ordering::Relaxed));
+            if !already {
+                element.ctx.remove_subwindow(id);
+            }
         }
         ctx.with_id(CHILD_VIEW_ID, |ctx| {
             self.child.rebuild(
@@ -203,7 +403,6 @@ impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
             self.child
                 .teardown(state, ctx, HintChild::child_mut(&mut element).downcast());
         });
-        ctx.teardown_action_source(element);
     }
 
     fn message(
@@ -220,31 +419,12 @@ impl<V: WidgetView<App>> View<App, (), ViewCtx> for Hint<V> {
                 HintChild::child_mut(&mut element).downcast(),
                 app,
             ),
-            None => match message.take_message::<HintAction>().map(|b| *b) {
-                Some(HintAction::Show(next)) => {
-                    if app.hint.as_ref() != Some(&next) {
-                        app.hint = Some(next);
-                        MessageResult::Action(())
-                    } else {
-                        MessageResult::Nop
-                    }
-                }
-                Some(HintAction::Hide(title)) => {
-                    if app.hint.as_ref().is_some_and(|h| h.title == title) {
-                        app.hint = None;
-                        MessageResult::Action(())
-                    } else {
-                        MessageResult::Nop
-                    }
-                }
-                None => MessageResult::Stale,
-            },
-            Some(_) => MessageResult::Stale,
+            _ => MessageResult::Stale,
         }
     }
 }
 
-/// Non-interactive floating wrapper so a tooltip never steals pointer events.
+/// Non-interactive floating wrapper so a toast never steals pointer events.
 pub struct Passive<V>(pub V);
 
 pub struct PassiveChild {
@@ -261,6 +441,10 @@ impl Widget for PassiveChild {
     type Action = ();
 
     fn accepts_pointer_interaction(&self) -> bool {
+        false
+    }
+
+    fn propagates_pointer_interaction(&self) -> bool {
         false
     }
 

@@ -21,7 +21,7 @@ use crate::{
     app::widgets::{
         PointerAreaAction, PointerAreaView,
         backdrop::Backdrop,
-        hint::{ActiveHint, Hint, Passive},
+        hint::{Hint, HintStyle, Passive},
     },
     config::Command::{self, *},
     editor::Tool,
@@ -109,79 +109,14 @@ pub(super) fn hinted<V: WidgetView<App>>(
         child: view,
         title: title.into(),
         detail: detail.into(),
+        style: HintStyle {
+            bg: raised_bg().with_alpha(0.94),
+            border: hairline(),
+            fg: FG,
+            muted: MUTED,
+            shadow: floating_shadow(),
+        },
     }
-}
-
-const TOOLTIP_MARGIN: f64 = 8.;
-const TOOLTIP_NARROW_WIDTH: f64 = 200.;
-const TOOLTIP_WIDE_WIDTH: f64 = 248.;
-const TOOLTIP_WRAP_THRESHOLD: usize = 34;
-
-fn tooltip(app: &App, hint: &ActiveHint) -> (impl WidgetView<App> + use<>, (f64, f64)) {
-    let long = hint.detail.len() > TOOLTIP_WRAP_THRESHOLD;
-    let max_width = if long {
-        TOOLTIP_WIDE_WIDTH
-    } else {
-        TOOLTIP_NARROW_WIDTH
-    };
-    let detail_lines = if hint.detail.is_empty() {
-        0
-    } else {
-        hint.detail.len().div_ceil(32).clamp(1, 4)
-    };
-    let estimated_h = 28. + detail_lines as f64 * 15.;
-    let anchor = hint.anchor;
-    let (mut x, mut y) = if anchor.x0 < 56. {
-        (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
-    } else if anchor.y0 < 76. {
-        (anchor.center().x - max_width * 0.5, anchor.y1 + 6.)
-    } else if anchor.y1 > app.viewport.height - 84. {
-        (
-            anchor.center().x - max_width * 0.5,
-            anchor.y0 - estimated_h - 6.,
-        )
-    } else if anchor.x0 > app.viewport.width * 0.55 {
-        (anchor.x0 - max_width - TOOLTIP_MARGIN, anchor.y0)
-    } else {
-        (anchor.x1 + TOOLTIP_MARGIN, anchor.y0)
-    };
-    x = x.clamp(
-        TOOLTIP_MARGIN,
-        (app.viewport.width - max_width - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
-    );
-    y = y.clamp(
-        TOOLTIP_MARGIN,
-        (app.viewport.height - estimated_h - TOOLTIP_MARGIN).max(TOOLTIP_MARGIN),
-    );
-    let has_detail = !hint.detail.is_empty();
-    let card = flex_col((
-        label(hint.title.clone())
-            .text_size(12.)
-            .color(FG)
-            .line_break_mode(LineBreaking::WordWrap),
-        has_detail.then(|| {
-            label(hint.detail.clone())
-                .text_size(11.)
-                .color(MUTED)
-                .line_break_mode(LineBreaking::WordWrap)
-        }),
-    ))
-    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-    .gap(2.px())
-    .padding(Padding::from_vh(6.px(), 9.px()))
-    .background_color(raised_bg().with_alpha(0.94))
-    .border(hairline(), 1.px())
-    .corner_radius(7.px())
-    .box_shadow(floating_shadow());
-    let width = if long {
-        Dim::Fixed(TOOLTIP_WIDE_WIDTH.px())
-    } else {
-        Dim::MaxContent
-    };
-    (
-        Passive(sized_box(card).dims((width, Dim::MaxContent))),
-        (x, y),
-    )
 }
 
 pub(super) fn control(
@@ -438,16 +373,6 @@ fn workspace_tree(app: &App) -> impl WidgetView<App> + use<> {
                 covered: modal,
             },
             toast,
-            (!modal)
-                .then(|| {
-                    app.hint.as_ref().map(|h| {
-                        let (view, offset) = tooltip(app, h);
-                        transformed(view)
-                            .translate(offset)
-                            .alignment(UnitPoint::TOP_LEFT)
-                    })
-                })
-                .flatten(),
             dim,
             overlay,
         )),

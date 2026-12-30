@@ -1,7 +1,12 @@
 //! Exercise the real Xilem view, including layout changes and action routing,
 //! without opening a window or reading user preferences.
 use std::fmt::Debug;
-use std::sync::{Arc, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
+use std::time::{Duration, Instant};
 
 use xilem::{
     ViewCtx,
@@ -13,8 +18,8 @@ use xilem::{
     masonry::{
         app::{RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
         core::{
-            PointerButtonEvent, PointerEvent, PointerState, PointerUpdate, TextEvent, Widget,
-            WidgetRef,
+            NewWidget, PointerButtonEvent, PointerEvent, PointerState, PointerUpdate, SubwindowId,
+            TextEvent, Widget, WidgetRef,
             keyboard::{Key, Modifiers, NamedKey},
             pointer::{PointerId, PointerInfo, PointerType},
         },
@@ -168,6 +173,23 @@ fn timed_native_drags() {
     exercise_ui(true);
 }
 
+#[derive(Clone)]
+struct TestClock(Arc<Mutex<Instant>>);
+
+impl TestClock {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+
+    fn now(&self) -> Instant {
+        *self.0.lock().unwrap()
+    }
+
+    fn advance(&self, delta: Duration) {
+        *self.0.lock().unwrap() += delta;
+    }
+}
+
 fn mount(
     app: &mut App,
     size: PhysicalSize<u32>,
@@ -176,6 +198,21 @@ fn mount(
 ) -> (
     RenderRoot,
     impl FnMut(&mut RenderRoot, &mut App, bool) -> usize + use<>,
+) {
+    let (root, pump, _, _) = mount_with_clock(app, size, scale_factor, runtime);
+    (root, pump)
+}
+
+fn mount_with_clock(
+    app: &mut App,
+    size: PhysicalSize<u32>,
+    scale_factor: f64,
+    runtime: Arc<Runtime>,
+) -> (
+    RenderRoot,
+    impl FnMut(&mut RenderRoot, &mut App, bool) -> usize + use<>,
+    TestClock,
+    Arc<AtomicUsize>,
 ) {
     let mut ctx = ViewCtx::new(Arc::new(Local), runtime);
     let mut view = AppRootView(content(app), App::event);
@@ -186,10 +223,17 @@ fn mount(
             xilem::masonry::core::WidgetId,
         ),
         UnhandledText(TextEvent),
+        NewSubwindow(SubwindowId, Box<NewWidget<dyn Widget>>, Point),
+        RemoveSubwindow(SubwindowId),
+        RepositionSubwindow(SubwindowId, Point),
     }
 
+    let clock = TestClock::new();
+    let clock_reader = clock.clone();
+    let subwindows = Arc::new(AtomicUsize::new(0));
+    let subwindow_count = subwindows.clone();
     let (tx, rx) = mpsc::channel();
-    let root = RenderRoot::new(
+    let root = RenderRoot::new_with_clock(
         pod.new_widget,
         move |sig| match sig {
             RenderRootSignal::Action(action, id) => {
@@ -197,6 +241,16 @@ fn mount(
             }
             RenderRootSignal::UnhandledTextEvent(event) => {
                 tx.send(RootSignal::UnhandledText(event)).unwrap();
+            }
+            RenderRootSignal::NewSubwindow(id, _, widget, pos) => {
+                tx.send(RootSignal::NewSubwindow(id, Box::new(widget), pos))
+                    .unwrap();
+            }
+            RenderRootSignal::RemoveSubwindow(id) => {
+                tx.send(RootSignal::RemoveSubwindow(id)).unwrap();
+            }
+            RenderRootSignal::RepositionSubwindow(id, pos) => {
+                tx.send(RootSignal::RepositionSubwindow(id, pos)).unwrap();
             }
             _ => {}
         },
@@ -208,6 +262,7 @@ fn mount(
             scale_factor,
             test_font: None,
         },
+        move || clock_reader.now(),
     );
     let pump = move |root: &mut RenderRoot, app: &mut App, force: bool| {
         let mut rebuilds = 0;
@@ -221,6 +276,20 @@ fn mount(
                             continue;
                         };
                         (Box::new(action) as _, root.get_subwindow_root(0).id())
+                    }
+                    RootSignal::NewSubwindow(id, widget, pos) => {
+                        root.add_subwindow(id, *widget, pos);
+                        subwindow_count.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    RootSignal::RemoveSubwindow(id) => {
+                        root.remove_subwindow(id);
+                        subwindow_count.fetch_sub(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    RootSignal::RepositionSubwindow(id, pos) => {
+                        root.reposition_subwindow(id, pos);
+                        continue;
                     }
                 };
                 if !root.has_widget(id) {
@@ -253,7 +322,7 @@ fn mount(
         }
         panic!("layout did not settle")
     };
-    (root, pump)
+    (root, pump, clock, subwindows)
 }
 
 fn exercise_ui(timed: bool) {
